@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"errors"
 	"flag"
 	"os"
 
@@ -29,7 +30,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	infrav1beta1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1beta1"
-	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	// +kubebuilder:scaffold:imports
 )
@@ -45,17 +46,25 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+
 func main() {
 	var metricsAddr string
 	var enableLeaderElection bool
 	var probeAddr string
-	var limactlPath string
+	var limaAgentEndpoint string
+	var limaAgentToken string
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
-	flag.StringVar(&limactlPath, "limactl-path", limactl.DefaultBinary, "The path of the limactl binary.")
+	flag.StringVar(&limaAgentEndpoint, "lima-agent-endpoint", os.Getenv("LIMA_AGENT_ENDPOINT"),
+		"Endpoint of the host-side lima-agent: http(s)://host:port or unix:///path/to.sock. "+
+			"Defaults to the LIMA_AGENT_ENDPOINT environment variable.")
+	flag.StringVar(&limaAgentToken, "lima-agent-token", os.Getenv("LIMA_AGENT_TOKEN"),
+		"Bearer token for the lima-agent. Defaults to the LIMA_AGENT_TOKEN environment variable.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -63,6 +72,16 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	// The manager manages Lima instances exclusively through the host-side
+	// lima-agent; the endpoint is the single integration point.
+	if limaAgentEndpoint == "" {
+		setupLog.Error(errors.New("no lima-agent endpoint configured"),
+			"the manager requires a lima-agent endpoint: set --lima-agent-endpoint or LIMA_AGENT_ENDPOINT "+
+				"(e.g. http://host.docker.internal:7788 or unix:///lima-agent/agent.sock)")
+		os.Exit(1)
+	}
+	limaClient := adapter.New(limaAgentEndpoint, limaAgentToken)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
@@ -86,7 +105,7 @@ func main() {
 	if err = (&controllers.LimaMachineReconciler{
 		Client:     mgr.GetClient(),
 		Scheme:     mgr.GetScheme(),
-		LimaClient: limactl.NewExecClientWithPath(limactlPath),
+		LimaClient: limaClient,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaMachine")
 		os.Exit(1)
@@ -102,7 +121,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupLog.Info("starting manager", "limactl-path", limactlPath)
+	setupLog.Info("starting manager", "lima-agent-endpoint", limaAgentEndpoint)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)

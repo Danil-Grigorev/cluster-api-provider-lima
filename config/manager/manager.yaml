@@ -4,13 +4,13 @@ metadata:
   labels:
     control-plane: controller-manager
     cluster.x-k8s.io/provider: infrastructure-lima
-  name: capa-system
+  name: cali-system
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: controller-manager
-  namespace: capa-system
+  namespace: cali-system
   labels:
     control-plane: controller-manager
     cluster.x-k8s.io/provider: infrastructure-lima
@@ -32,7 +32,22 @@ spec:
         args:
         - --leader-elect
         - --metrics-bind-address=127.0.0.1:8080
+        # The manager manages Lima instances exclusively through the
+        # host-side lima-agent; the endpoint is the single integration
+        # point. macOS/Docker Desktop:
+        - --lima-agent-endpoint=http://host.docker.internal:7788
+        # Linux host with the agent socket mounted into the node instead:
+        # - --lima-agent-endpoint=unix:///lima-agent/agent.sock
+        env:
+        # The token is secret material: keep it in a Secret via env, never
+        # in args.
+        - name: LIMA_AGENT_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: lima-agent-token
+              key: token
         image: controller:latest
+        imagePullPolicy: IfNotPresent
         name: manager
         resources:
           requests:

@@ -14,25 +14,30 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package limactl provides a client for the Lima container/VM manager
-// (https://lima-vm.io). The provider shells out to the limactl binary,
-// similar to how CAPD talks to the Docker daemon.
+// Package limactl defines the provider's contract for managing Lima
+// instances: the Client interface, the Instance/StartOptions types, and
+// the wire-protocol types shared with the host-side lima-agent
+// (cmd/lima-agent).
+//
+// Lima has no daemon or API of its own; the lima-agent fills that role,
+// the same way the Docker daemon does for CAPD. The only production
+// implementation of Client is cloud/limactl/adapter, which talks to the
+// agent over a Unix socket or HTTP. The manager never invokes limactl
+// directly.
 package limactl
 
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os/exec"
-	"strings"
 )
-
-// DefaultBinary is the default name/path of the limactl binary.
-const DefaultBinary = "limactl"
 
 // ErrInstanceNotFound is returned when the requested Lima instance does
 // not exist.
 var ErrInstanceNotFound = errors.New("lima instance not found")
+
+// ErrBusy means an operation for this instance is still running on the
+// host; the caller should retry later.
+var ErrBusy = errors.New("lima-agent: operation in progress")
 
 // Instance is a Lima instance as reported by "limactl list".
 type Instance struct {
@@ -55,7 +60,7 @@ func (i Instance) IsRunning() bool {
 type StartOptions struct {
 	// Name is the Lima instance name.
 	Name string
-	// Image is the instance template, file or URL passed to "limactl start".
+	// Image is the instance template, file or URL to start from.
 	Image string
 	// CPUs is the number of CPU cores. 0 means "use the template default".
 	CPUs int32
@@ -63,11 +68,21 @@ type StartOptions struct {
 	MemoryGiB float32
 	// DiskGiB is the disk size in GiB. 0 means "use the template default".
 	DiskGiB float32
-	// Args are extra arguments passed verbatim to "limactl start".
+	// Args are extra arguments for "limactl start". Note: the lima-agent
+	// does not forward arbitrary arguments (security), so this is ignored
+	// in adapter mode.
 	Args []string
 }
 
 // Client is the interface used by the provider to manage Lima instances.
+// The only production implementation is cloud/limactl/adapter, which
+// routes requests to a host-side lima-agent.
+//
+// Start, Stop and Delete issue an operation on the host and return
+// immediately; they do not wait for it to finish. If another operation
+// is already in flight for the instance, they return ErrBusy and the
+// caller is expected to requeue and retry. Callers observe progress
+// with Get/GetStatus.
 type Client interface {
 	// Version returns the limactl version string.
 	Version(ctx context.Context) (string, error)
@@ -75,141 +90,14 @@ type Client interface {
 	List(ctx context.Context) ([]Instance, error)
 	// Get returns a single Lima instance, or ErrInstanceNotFound.
 	Get(ctx context.Context, name string) (*Instance, error)
-	// Start creates (if needed) and starts a Lima instance. It blocks
-	// until the instance is running, like "limactl start".
-	Start(ctx context.Context, opts StartOptions) (*Instance, error)
+	// GetStatus returns the full instance status, including any operation
+	// in flight. Status.Exists is false when the instance is not present
+	// on the host.
+	GetStatus(ctx context.Context, name string) (*InstanceStatus, error)
+	// Start creates (if needed) and starts a Lima instance.
+	Start(ctx context.Context, opts StartOptions) error
 	// Stop stops a running Lima instance.
 	Stop(ctx context.Context, name string, force bool) error
 	// Delete removes a Lima instance.
 	Delete(ctx context.Context, name string, force bool) error
-}
-
-// Compile-time check.
-var _ Client = &ExecClient{}
-
-// ExecClient is a Client that manages Lima instances by invoking the
-// limactl binary.
-type ExecClient struct {
-	// BinaryPath is the path to the limactl binary. Defaults to
-	// "limactl" (looked up in $PATH) when empty.
-	BinaryPath string
-}
-
-// NewExecClient returns an ExecClient using the default limactl binary.
-func NewExecClient() *ExecClient {
-	return &ExecClient{BinaryPath: DefaultBinary}
-}
-
-// NewExecClientWithPath returns an ExecClient using the given limactl
-// binary path.
-func NewExecClientWithPath(path string) *ExecClient {
-	return &ExecClient{BinaryPath: path}
-}
-
-func (c *ExecClient) binary() string {
-	if c.BinaryPath == "" {
-		return DefaultBinary
-	}
-	return c.BinaryPath
-}
-
-// Version returns the limactl version string.
-func (c *ExecClient) Version(ctx context.Context) (string, error) {
-	out, err := c.run(ctx, "--version")
-	if err != nil {
-		return "", fmt.Errorf("failed to get limactl version: %w", err)
-	}
-	return strings.TrimSpace(out), nil
-}
-
-// List returns all Lima instances.
-func (c *ExecClient) List(ctx context.Context) ([]Instance, error) {
-	out, err := c.run(ctx, "list", "--format", "json")
-	if err != nil {
-		return nil, fmt.Errorf("failed to list lima instances: %w", err)
-	}
-	instances, err := parseInstances(out)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse limactl output: %w", err)
-	}
-	return instances, nil
-}
-
-// Get returns a single Lima instance by name.
-func (c *ExecClient) Get(ctx context.Context, name string) (*Instance, error) {
-	instances, err := c.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for i := range instances {
-		if instances[i].Name == name {
-			return &instances[i], nil
-		}
-	}
-	return nil, fmt.Errorf("%w: %q", ErrInstanceNotFound, name)
-}
-
-// Start creates and starts a Lima instance.
-func (c *ExecClient) Start(ctx context.Context, opts StartOptions) (*Instance, error) {
-	args := []string{"start", "--name", opts.Name}
-	if opts.CPUs > 0 {
-		args = append(args, "--cpus", fmt.Sprintf("%d", opts.CPUs))
-	}
-	if opts.MemoryGiB > 0 {
-		args = append(args, "--memory", fmt.Sprintf("%g", opts.MemoryGiB))
-	}
-	if opts.DiskGiB > 0 {
-		args = append(args, "--disk", fmt.Sprintf("%g", opts.DiskGiB))
-	}
-	args = append(args, opts.Args...)
-	image := opts.Image
-	if image == "" {
-		image = "default"
-	}
-	args = append(args, image)
-
-	if _, err := c.run(ctx, args...); err != nil {
-		return nil, fmt.Errorf("failed to start lima instance %q: %w", opts.Name, err)
-	}
-	instance, err := c.Get(ctx, opts.Name)
-	if err != nil {
-		return nil, err
-	}
-	return instance, nil
-}
-
-// Stop stops a Lima instance.
-func (c *ExecClient) Stop(ctx context.Context, name string, force bool) error {
-	args := []string{"stop"}
-	if force {
-		args = append(args, "--force")
-	}
-	args = append(args, name)
-	if _, err := c.run(ctx, args...); err != nil {
-		return fmt.Errorf("failed to stop lima instance %q: %w", name, err)
-	}
-	return nil
-}
-
-// Delete removes a Lima instance.
-func (c *ExecClient) Delete(ctx context.Context, name string, force bool) error {
-	args := []string{"delete"}
-	if force {
-		args = append(args, "--force")
-	}
-	args = append(args, name)
-	if _, err := c.run(ctx, args...); err != nil {
-		return fmt.Errorf("failed to delete lima instance %q: %w", name, err)
-	}
-	return nil
-}
-
-func (c *ExecClient) run(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, c.binary(), args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("%s %s: %w (output: %s)",
-			c.binary(), strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
 }

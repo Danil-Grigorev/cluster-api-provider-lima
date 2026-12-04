@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	infrav1beta1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1beta1"
 )
@@ -40,8 +41,7 @@ type LimaClusterReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.x-k8s.io,resources=limaclusters/status,verbs=get;update;patch
 
 // Reconcile is a no-op for now.
-func (r *LimaClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = req
+func (r *LimaClusterReconciler) Reconcile(_ context.Context, _ *infrav1beta1.LimaCluster) (ctrl.Result, error) {
 	return ctrl.Result{}, nil
 }
 
@@ -49,5 +49,5 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 func (r *LimaClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&infrav1beta1.LimaCluster{}).
-		Complete(r)
+		Complete(reconcile.AsReconciler(r.Client, r))
 }

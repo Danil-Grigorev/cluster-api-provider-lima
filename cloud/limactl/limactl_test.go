@@ -20,42 +20,6 @@ import (
 	"testing"
 )
 
-func TestParseInstances(t *testing.T) {
-	tests := map[string]struct {
-		in       string
-		wantLen  int
-		wantName string
-	}{
-		"empty": {
-			in:      "",
-			wantLen: 0,
-		},
-		"ndjson": {
-			in:      `{"name":"a","status":"Running","cpus":2}` + "\n" + `{"name":"b","status":"Stopped"}`,
-			wantLen: 2,
-		},
-		"json-array": {
-			in:       `[{"name":"a","status":"Running","cpus":2},{"name":"b","status":"Stopped"}]`,
-			wantLen:  2,
-			wantName: "a",
-		},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			instances, err := parseInstances(tt.in)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if len(instances) != tt.wantLen {
-				t.Fatalf("got %d instances, want %d", len(instances), tt.wantLen)
-			}
-			if tt.wantName != "" && instances[0].Name != tt.wantName {
-				t.Fatalf("got name %q, want %q", instances[0].Name, tt.wantName)
-			}
-		})
-	}
-}
-
 func TestInstanceIsRunning(t *testing.T) {
 	if !(Instance{Status: "Running"}).IsRunning() {
 		t.Fatal("expected Running instance to report IsRunning")
