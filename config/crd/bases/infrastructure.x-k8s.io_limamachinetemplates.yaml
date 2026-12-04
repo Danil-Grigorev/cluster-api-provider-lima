@@ -1,0 +1,116 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: limamachinetemplates.infrastructure.x-k8s.io
+spec:
+  group: infrastructure.x-k8s.io
+  names:
+    kind: LimaMachineTemplate
+    listKind: LimaMachineTemplateList
+    plural: limamachinetemplates
+    shortNames:
+    - lmt
+    singular: limamachinetemplate
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: LimaMachineTemplate is the Schema for the limamachinetemplates
+          API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: LimaMachineTemplateSpec defines the desired state of LimaMachineTemplate.
+            properties:
+              template:
+                description: Template is the resource that will be created from this
+                  template.
+                properties:
+                  metadata:
+                    description: Standard object's metadata.
+                    type: object
+                  spec:
+                    description: Spec is the machine specification used to provision
+                      Lima instances.
+                    properties:
+                      args:
+                        description: Args are additional arguments passed verbatim
+                          to "limactl start".
+                        items:
+                          type: string
+                        maxItems: 32
+                        type: array
+                      image:
+                        default: default
+                        description: |-
+                          Image is the Lima instance template to start the instance from.
+                          It can be a built-in template name (e.g. "default", "debian",
+                          "fedora"), a path to a Lima yaml file or a URL, as accepted by
+                          "limactl start".
+                          Defaults to "default" (Ubuntu).
+                        type: string
+                      resources:
+                        description: Resources describes the resources allocated to
+                          the Lima instance.
+                        properties:
+                          cpus:
+                            default: 2
+                            description: CPUs is the number of CPU cores assigned
+                              to the instance.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          disk:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            default: 10Gi
+                            description: Disk is the disk size assigned to the instance,
+                              e.g. "10Gi".
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                          memory:
+                            anyOf:
+                            - type: integer
+                            - type: string
+                            default: 4Gi
+                            description: Memory is the amount of memory assigned to
+                              the instance, e.g. "4Gi".
+                            pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                            x-kubernetes-int-or-string: true
+                        type: object
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources: {}

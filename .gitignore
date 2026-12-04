@@ -26,6 +26,14 @@ profile.cov
 go.work
 go.work.sum
 
+# Binaries and tools
+bin/
+tools/
+
+# Test artifacts
+cover.out
+*.test
+
 # env file
 .env
 
