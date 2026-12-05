@@ -29,7 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	infrav1beta1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1beta1"
+	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	// +kubebuilder:scaffold:imports
@@ -42,7 +42,7 @@ var (
 
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(infrav1beta1.AddToScheme(scheme))
+	utilruntime.Must(infrav1alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 
@@ -53,18 +53,11 @@ func main() {
 	var metricsAddr string
 	var enableLeaderElection bool
 	var probeAddr string
-	var limaAgentEndpoint string
-	var limaAgentToken string
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
-	flag.StringVar(&limaAgentEndpoint, "lima-agent-endpoint", os.Getenv("LIMA_AGENT_ENDPOINT"),
-		"Endpoint of the host-side lima-agent: http(s)://host:port or unix:///path/to.sock. "+
-			"Defaults to the LIMA_AGENT_ENDPOINT environment variable.")
-	flag.StringVar(&limaAgentToken, "lima-agent-token", os.Getenv("LIMA_AGENT_TOKEN"),
-		"Bearer token for the lima-agent. Defaults to the LIMA_AGENT_TOKEN environment variable.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -73,15 +66,13 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
-	// The manager manages Lima instances exclusively through the host-side
-	// lima-agent; the endpoint is the single integration point.
+	limaAgentEndpoint := os.Getenv("LIMA_AGENT_ENDPOINT")
 	if limaAgentEndpoint == "" {
 		setupLog.Error(errors.New("no lima-agent endpoint configured"),
-			"the manager requires a lima-agent endpoint: set --lima-agent-endpoint or LIMA_AGENT_ENDPOINT "+
-				"(e.g. http://host.docker.internal:7788 or unix:///lima-agent/agent.sock)")
+			"the manager requires LIMA_AGENT_ENDPOINT to be set")
 		os.Exit(1)
 	}
-	limaClient := adapter.New(limaAgentEndpoint, limaAgentToken)
+	limaClient := adapter.New(limaAgentEndpoint)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,

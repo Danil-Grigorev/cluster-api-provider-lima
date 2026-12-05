@@ -1,44 +1,20 @@
-// lima-agent is a tiny host-side HTTP API that manages Lima instances on
-// behalf of an in-cluster controller, using Lima's Go packages directly.
+// lima-agent is a host-side HTTP API that manages Lima instances on
+// behalf of an in-cluster controller, using Lima's Go packages.
 //
-// Linux host with a kind cluster: kind pods can't reach the host's
-// loopback, so the agent listens on an address reachable from the kind
-// network, and the controller uses the network's gateway IP:
-//
-//	lima-agent --listen 0.0.0.0:7788 --token-file ~/.lima-agent-token
-//	(controller endpoint: http://172.18.0.1:7788 — verify with
-//	`docker network inspect kind`; listening on 172.18.0.1:7788 instead
-//	keeps the agent off the LAN, but the cluster must exist first)
-//
-// macOS host with Docker Desktop:
-//
-//	lima-agent --listen 127.0.0.1:7788 --token-file ~/.lima-agent-token
-//	(pods reach it at http://host.docker.internal:7788)
-//
-// The wire protocol is defined by the shared types in
-// cloud/limactl (cloud/limactl.StartRequest, .InstanceStatus,
-// .Operation, ...), the same package that defines the limactl.Client
-// interface the controller uses. Clients of this API live in
-// cloud/limactl/adapter.
-//
-// API (all calls need "Authorization: Bearer <token>" when a token is set):
+// API:
 //
 //	GET    /healthz                          -> liveness probe
-//	GET    /v1/instances/{name}               -> limactl.InstanceStatus: one instance,
-//	                                             plus any operation in progress
+//	GET    /v1/instances/{name}               -> instance status, plus any operation in progress
 //	POST   /v1/instances/{name}/start         -> create+start (body limactl.StartRequest)
-//	DELETE /v1/instances/{name}                -> delete (always --force)
+//	DELETE /v1/instances/{name}                -> delete
 //
-// Start/delete are asynchronous: they return 202 and run in the
-// background, one operation per instance at a time. Poll GET /v1/instances/{name}
-// from your reconcile loop to see progress and the result.
+// Start and delete are asynchronous: they return 202 and run in the
+// background, one operation per instance at a time.
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -49,7 +25,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -60,6 +35,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/store"
+	"github.com/lima-vm/lima/v2/pkg/usrlocal"
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
 
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
@@ -67,7 +43,6 @@ import (
 
 type agent struct {
 	binary    string
-	token     []byte
 	opTimeout time.Duration
 
 	mu  sync.Mutex
@@ -75,16 +50,11 @@ type agent struct {
 }
 
 func main() {
-	socket := flag.String("socket", "", "Unix socket path to listen on (Linux hosts)")
-	listen := flag.String("listen", "", "TCP address to listen on, e.g. 127.0.0.1:7788 (macOS / Docker Desktop)")
-	tokenFile := flag.String("token-file", "", "file with a shared bearer token (strongly recommended)")
+	listen := flag.String("listen", "127.0.0.1:7788", "TCP address to listen on")
 	limactlPath := flag.String("limactl", "limactl", "path to limactl")
 	opTimeout := flag.Duration("op-timeout", 15*time.Minute, "timeout for a single limactl operation")
 	flag.Parse()
 
-	if (*socket == "") == (*listen == "") {
-		log.Fatal("set exactly one of --socket or --listen")
-	}
 	if os.Geteuid() == 0 {
 		log.Fatal("run as your normal user: Lima refuses to run as root")
 	}
@@ -93,37 +63,14 @@ func main() {
 		log.Fatalf("limactl not found: %v", err)
 	}
 
-	a := &agent{binary: path, opTimeout: *opTimeout, ops: map[string]*limactl.Operation{}}
-	if *tokenFile != "" {
-		b, err := os.ReadFile(*tokenFile)
-		if err != nil {
-			log.Fatalf("read token: %v", err)
-		}
-		a.token = bytes.TrimSpace(b)
-		if len(a.token) == 0 {
-			log.Fatal("token file is empty")
-		}
-	} else if *listen != "" {
-		log.Fatal("--token-file is required with --listen")
-	} else {
-		log.Print("WARNING: no token set; anything that can reach the socket can manage VMs")
-	}
+	// Lima resolves templates and the guest agent relative to the running
+	// executable; point its resolution at limactl's installation.
+	usrlocal.ExecutableViaArgs0 = func() (string, error) { return path, nil }
 
-	var ln net.Listener
-	if *socket != "" {
-		if err := os.MkdirAll(filepath.Dir(*socket), 0o755); err != nil {
-			log.Fatal(err)
-		}
-		_ = os.Remove(*socket)
-		if ln, err = net.Listen("unix", *socket); err != nil {
-			log.Fatal(err)
-		}
-		// Pods usually run as a different UID than you; access is limited by
-		// what is mounted where, plus the token.
-		if err := os.Chmod(*socket, 0o666); err != nil {
-			log.Fatal(err)
-		}
-	} else if ln, err = net.Listen("tcp", *listen); err != nil {
+	a := &agent{binary: path, opTimeout: *opTimeout, ops: map[string]*limactl.Operation{}}
+
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
 		log.Fatal(err)
 	}
 
@@ -133,7 +80,7 @@ func main() {
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
 
-	srv := &http.Server{Handler: a.auth(mux), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	go func() {
@@ -148,41 +95,23 @@ func main() {
 	}
 }
 
-func (a *agent) auth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(a.token) > 0 && r.URL.Path != "/healthz" {
-			got := []byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-			if subtle.ConstantTimeCompare(got, a.token) != 1 {
-				writeErr(w, http.StatusUnauthorized, "unauthorized")
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	resp := limactl.InstanceStatus{Name: name}
-	inst, err := store.Inspect(r.Context(), name)
-	switch {
-	case err == nil:
-		resp.Instance, resp.Exists = inst, true
-	case errors.Is(err, os.ErrNotExist):
-		resp.Exists = false
-	default:
+	var resp limactl.InstanceStatus
+	var err error
+	resp.Instance, err = store.Inspect(r.Context(), name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if op := a.ops[name]; op != nil {
 		resp.Operation = op
 	}
-	// Encode under the lock so the background goroutine cannot race
-	// with the JSON encoder; no snapshot copy needed.
+	// Encode under the lock: the background goroutine mutates the operation.
 	writeJSON(w, http.StatusOK, resp)
-	a.mu.Unlock()
 }
 
 func (a *agent) start(w http.ResponseWriter, r *http.Request) {
@@ -199,17 +128,20 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		// StartWithPaths checks autostart registration itself and delegates
-		// to the autostart manager when the instance is registered; Lima
-		// starts the VM by launching "limactl hostagent" in the background,
-		// so the limactl binary is still needed on the host.
+		// The host agent is a detached daemon (Setpgid) whose lifecycle
+		// belongs to the instance, not to this operation or to the agent
+		// process: limactl exits at READY and leaves it running, and the
+		// instance is torn down only by an explicit delete. Cancelling the
+		// context it was spawned with would kill it and leave the instance
+		// in Lima's recoverable "orphaned driver" broken state. Bound only
+		// the wait with Lima's own watch-timeout knob (the one behind
+		// `limactl start --timeout`), so -op-timeout still applies.
+		ctx = instance.WithWatchHostAgentTimeout(context.WithoutCancel(ctx), a.opTimeout)
 		return instance.StartWithPaths(ctx, inst, false, false, a.binary, "")
 	})
 }
 
-// createInstance materializes a new instance from a template, applying
-// the CPUs/memory/disk overrides the same way "limactl start --cpus ..."
-// does (yq expressions evaluated against the template YAML).
+// createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
 	req.Template = cmp.Or(req.Template, "default")
 	tmpl, err := limatmpl.Read(ctx, name, "template:"+req.Template)
@@ -242,11 +174,9 @@ func (a *agent) del(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	a.launch(w, name, "delete", func(ctx context.Context) error {
 		inst, err := store.Inspect(ctx, name)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				// Mirrors "limactl delete": nothing to delete.
-				return nil
-			}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		if err := instance.Delete(ctx, inst, true); err != nil {
@@ -266,8 +196,7 @@ func (a *agent) del(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// launch runs an operation in the background; at most one operation per
-// instance at a time.
+// launch runs an operation in the background, one per instance at a time.
 func (a *agent) launch(w http.ResponseWriter, name, action string, run func(context.Context) error) {
 	a.mu.Lock()
 	if op := a.ops[name]; op != nil && op.State == limactl.OperationRunning {
@@ -277,8 +206,6 @@ func (a *agent) launch(w http.ResponseWriter, name, action string, run func(cont
 	}
 	op := &limactl.Operation{Action: action, State: limactl.OperationRunning, StartedAt: time.Now()}
 	a.ops[name] = op
-	// Encode the response while still holding the lock, so the
-	// background goroutine cannot race with the JSON encoder.
 	writeJSON(w, http.StatusAccepted, op)
 	a.mu.Unlock()
 

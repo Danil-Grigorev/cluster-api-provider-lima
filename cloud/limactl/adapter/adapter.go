@@ -15,23 +15,8 @@ limitations under the License.
 */
 
 // Package adapter provides the limactl.Client implementation used by
-// the provider: it routes requests to the host-side lima-agent
-// (cmd/lima-agent) over HTTP or a Unix socket.
-//
-// Lima has no daemon of its own; the agent fills that role, the same
-// way the Docker daemon does for CAPD. The agent executes limactl on
-// the host, so the manager itself never touches limactl:
-//
-//	// macOS / Docker Desktop:
-//	limaClient := adapter.New("http://host.docker.internal:7788", token)
-//	// Linux / kind (pods can't reach the host loopback; use the kind
-//	// network's gateway IP):
-//	limaClient := adapter.New("http://172.18.0.1:7788", token)
-//
-// The agent executes operations asynchronously: Start, Stop and Delete
-// issue the operation and return immediately (ErrBusy when another
-// operation is in flight); callers observe progress with GetStatus and
-// requeue until the operation settles.
+// Package adapter implements limactl.Client by talking to the
+// host-side lima-agent (cmd/lima-agent) over HTTP.
 package adapter
 
 import (
@@ -40,7 +25,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -50,51 +34,34 @@ import (
 
 // Adapter is a limactl.Client that talks to a host-side lima-agent.
 type Adapter struct {
-	base  string
-	token string
-	http  *http.Client
+	base string
+	http *http.Client
 }
 
 // Compile-time check.
 var _ limactl.Client = &Adapter{}
 
-// New returns an Adapter for the given endpoint ("http(s)://host:port" or
-// "unix:///path/to.sock") and bearer token.
-func New(endpoint, token string) *Adapter {
-	a := &Adapter{
-		// Tokens are often read from files and carry a trailing newline;
-		// header values must not contain one.
-		token: strings.TrimSpace(token),
-		http:  &http.Client{Timeout: 30 * time.Second},
+// New returns an Adapter for the given HTTP endpoint. The agent has no
+// authentication: like the Docker daemon socket, being able to connect
+// to it is the only requirement.
+func New(endpoint string) *Adapter {
+	return &Adapter{
+		http: &http.Client{Timeout: 30 * time.Second},
+		base: strings.TrimRight(endpoint, "/"),
 	}
-	if path, ok := strings.CutPrefix(endpoint, "unix://"); ok {
-		a.base = "http://lima-agent"
-		a.http.Transport = &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", path)
-			},
-		}
-	} else {
-		a.base = strings.TrimRight(endpoint, "/")
-	}
-	return a
 }
 
-// Start creates and starts a Lima instance on the host. It returns as
-// soon as the operation is accepted; limactl.ErrBusy if another
-// operation is in flight.
-func (a *Adapter) Start(ctx context.Context, opts limactl.StartOptions) error {
-	body := limactl.StartRequest{Template: opts.Image, CPUs: opts.CPUs, Memory: opts.MemoryGiB, Disk: opts.DiskGiB}
-	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+opts.Name+"/start", body, nil, http.StatusAccepted); err != nil {
-		return fmt.Errorf("failed to start lima instance %q: %w", opts.Name, err)
+// Start issues a start operation for the instance name; ErrBusy if one
+// is already in flight.
+func (a *Adapter) Start(ctx context.Context, name string, req limactl.StartRequest) error {
+	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/start", req, nil, http.StatusAccepted); err != nil {
+		return fmt.Errorf("failed to start lima instance %q: %w", name, err)
 	}
 	return nil
 }
 
-// Delete removes a Lima instance from the host. It returns as soon as
-// the operation is accepted; limactl.ErrBusy if another operation is in
-// flight.
+// Delete issues a delete operation for the instance; ErrBusy if one is
+// already in flight.
 func (a *Adapter) Delete(ctx context.Context, name string) error {
 	if err := a.do(ctx, http.MethodDelete, "/v1/instances/"+name, nil, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to delete lima instance %q: %w", name, err)
@@ -102,8 +69,8 @@ func (a *Adapter) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-// GetStatus fetches the full instance status, including any operation
-// in flight.
+// GetStatus returns the instance status, including any operation in
+// flight.
 func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.InstanceStatus, error) {
 	var st limactl.InstanceStatus
 	if err := a.do(ctx, http.MethodGet, "/v1/instances/"+name, nil, &st, http.StatusOK); err != nil {
@@ -112,8 +79,8 @@ func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.Instance
 	return &st, nil
 }
 
-// do performs a request against the agent, expecting the given success
-// status code. A 409 response is mapped to limactl.ErrBusy.
+// do performs a request against the agent; a 409 response maps to
+// limactl.ErrBusy.
 func (a *Adapter) do(ctx context.Context, method, path string, in any, out any, want int) error {
 	var body io.Reader
 	if in != nil {
@@ -129,9 +96,6 @@ func (a *Adapter) do(ctx context.Context, method, path string, in any, out any, 
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
-	}
-	if a.token != "" {
-		req.Header.Set("Authorization", "Bearer "+a.token)
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {

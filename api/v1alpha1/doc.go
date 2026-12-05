@@ -14,6 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package v1beta1 contains api primitives for the
+// Package v1alpha1 contains api primitives for the
 // Lima infrastructure provider.
-package v1beta1
+package v1alpha1

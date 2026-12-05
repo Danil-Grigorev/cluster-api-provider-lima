@@ -15,18 +15,18 @@ BIN_DIR := $(abspath bin)
 TOOLS := $(abspath tools)
 TOOLS_BIN_DIR := $(TOOLS)/bin
 
-# Tool versions, pinned to match Cluster API v1.14.x.
-SETUP_ENVTEST_VER := v0.24.1
+# Tool versions, pinned to latest releases.
+SETUP_ENVTEST_VER := v0.25.3
 SETUP_ENVTEST_BIN := setup-envtest
 SETUP_ENVTEST := $(abspath $(TOOLS_BIN_DIR)/$(SETUP_ENVTEST_BIN)-$(SETUP_ENVTEST_VER))
 SETUP_ENVTEST_PKG := sigs.k8s.io/controller-runtime/tools/setup-envtest
 
-CONTROLLER_GEN_VER := v0.21.0
+CONTROLLER_GEN_VER := v0.23.0
 CONTROLLER_GEN_BIN := controller-gen
 CONTROLLER_GEN := $(abspath $(TOOLS_BIN_DIR)/$(CONTROLLER_GEN_BIN)-$(CONTROLLER_GEN_VER))
 CONTROLLER_GEN_PKG := sigs.k8s.io/controller-tools/cmd/controller-gen
 
-KUSTOMIZE_VER := v5.7.1
+KUSTOMIZE_VER := v5.8.3
 KUSTOMIZE_BIN := kustomize
 KUSTOMIZE := $(abspath $(TOOLS_BIN_DIR)/$(KUSTOMIZE_BIN)-$(KUSTOMIZE_VER))
 KUSTOMIZE_PKG := sigs.k8s.io/kustomize/kustomize/v5
@@ -36,8 +36,18 @@ KUBEBUILDER_ENVTEST_KUBERNETES_VERSION ?= 1.34.0
 
 # lima-agent (host-side) settings.
 LIMA_AGENT_PORT ?= 7788
-LIMA_AGENT_TOKEN_FILE ?= $(HOME)/.lima-agent-token
 LIMA_AGENT_LOG ?= $(BIN_DIR)/lima-agent.log
+
+# Where the agent listens and how the in-cluster controller reaches it.
+# Docker Desktop (macOS/Windows) resolves host.docker.internal from pods;
+# Linux runners do not, so pods reach the host via the kind network's
+# gateway IP and the agent must listen on a non-loopback interface.
+KIND_NETWORK ?= kind
+ifeq ($(shell uname -s),Linux)
+LIMA_AGENT_LISTEN ?= 0.0.0.0:$(LIMA_AGENT_PORT)
+else
+LIMA_AGENT_LISTEN ?= 127.0.0.1:$(LIMA_AGENT_PORT)
+endif
 
 ##@ General
 
@@ -69,8 +79,13 @@ test: vet ## Run tests.
 
 .PHONY: envtest
 envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
-	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(KUBEBUILDER_ENVTEST_KUBERNETES_VERSION) --print default)" \
+	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(KUBEBUILDER_ENVTEST_KUBERNETES_VERSION) --print path)" \
 		go test ./... -coverprofile=cover.out -covermode=atomic
+
+.PHONY: e2e
+e2e: ## Fast dev-loop test against the deployed controller; fails fast with diagnostics and cleans up.
+	LIMA_AGENT_LOG=$(LIMA_AGENT_LOG) LIMA_AGENT_PORT=$(LIMA_AGENT_PORT) \
+		go test -tags=e2e ./test/e2e -count=1 -timeout 10m
 
 ##@ Build
 
@@ -89,38 +104,24 @@ docker-build: ## Build the manager container image.
 .PHONY: run
 run: agent-start ## Run the manager against the cluster in ~/.kube/config (requires the host lima-agent).
 	LIMA_AGENT_ENDPOINT=http://127.0.0.1:$(LIMA_AGENT_PORT) \
-	LIMA_AGENT_TOKEN="$$(cat $(LIMA_AGENT_TOKEN_FILE))" \
 	go run -ldflags="$(BUILD_LDFLAGS)" ./main.go
 
 ##@ lima-agent (host side)
 
-.PHONY: agent-token
-agent-token: ## Create the lima-agent token file if it does not exist.
-	@test -f $(LIMA_AGENT_TOKEN_FILE) \
-		|| (head -c 32 /dev/urandom | base64 > $(LIMA_AGENT_TOKEN_FILE) && chmod 600 $(LIMA_AGENT_TOKEN_FILE) && echo "created $(LIMA_AGENT_TOKEN_FILE)")
-
 .PHONY: agent-start
-agent-start: build-agent agent-token ## Start the host-side lima-agent in the background (idempotent).
+agent-start: build-agent ## Start the host-side lima-agent in the background (idempotent).
 	@if curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1; then \
-		if curl -sf -H "Authorization: Bearer $$(cat $(LIMA_AGENT_TOKEN_FILE))" \
-			http://127.0.0.1:$(LIMA_AGENT_PORT)/version >/dev/null 2>&1; then \
-			echo "lima-agent already running on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
-		else \
-			echo "ERROR: port $(LIMA_AGENT_PORT) is occupied by an agent with a different token."; \
-			echo "Run 'make agent-stop' (or free the port), then retry."; \
-			exit 1; \
-		fi; \
+		echo "lima-agent already running on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
 	else \
 		echo "starting lima-agent (log: $(LIMA_AGENT_LOG))"; \
-		nohup $(BIN_DIR)/lima-agent --listen 127.0.0.1:$(LIMA_AGENT_PORT) \
-			--token-file $(LIMA_AGENT_TOKEN_FILE) \
+		nohup $(BIN_DIR)/lima-agent --listen $(LIMA_AGENT_LISTEN) \
 			> $(LIMA_AGENT_LOG) 2>&1 & \
 		for i in $$(seq 1 30); do \
 			curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 && break; \
 			sleep 0.5; \
 		done; \
 		curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 \
-			|| { echo "lima-agent failed to start; see $(LIMA_AGENT_LOG)"; exit 1; }; \
+			|| { echo "lima-agent failed to start; see $(LIMA_AGENT_LOG)"; cat $(LIMA_AGENT_LOG) 2>/dev/null; exit 1; }; \
 		echo "lima-agent is up on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
 	fi
 
@@ -150,9 +151,20 @@ kind-load: ## Load the manager image into the kind cluster.
 .PHONY: deploy-controller
 deploy-controller: $(KUSTOMIZE)
 	kubectl create namespace cali-system --dry-run=client -o yaml | kubectl apply -f -
-	kubectl -n cali-system create secret generic lima-agent-token \
-		--from-file=token=$(LIMA_AGENT_TOKEN_FILE) --dry-run=client -o yaml | kubectl apply -f -
 	$(KUSTOMIZE) build config/default | kubectl apply --server-side -f -
+ifeq ($(shell uname -s),Linux)
+	@# Linux: override the host.docker.internal default with the kind
+	@# network gateway so pods can reach the host lima-agent. Prefer
+	@# the IPv4 gateway; bracket the IPv6 gateway if that is all
+	@# the network has.
+	GW=$$(docker network inspect $(KIND_NETWORK) \
+		-f '{{range .IPAM.Config}}{{.Gateway}}{{"\n"}}{{end}}' | grep -v ':' | head -1); \
+	[ -n "$$GW" ] || GW=$$(docker network inspect $(KIND_NETWORK) \
+		-f '{{(index .IPAM.Config 0).Gateway}}'); \
+	case $$GW in *:*) GW="[$$GW]";; esac; \
+	kubectl -n cali-system set env deploy/controller-manager \
+		LIMA_AGENT_ENDPOINT=http://$$GW:$(LIMA_AGENT_PORT)
+endif
 
 .PHONY: deploy
 deploy: manifests kind-cluster docker-build kind-load agent-start deploy-controller ## Full dev loop: kind cluster, image, host lima-agent, controller.
@@ -165,7 +177,7 @@ $(TOOLS_BIN_DIR):
 $(CONTROLLER_GEN): | $(TOOLS_BIN_DIR)
 	TMP_DIR=$$(mktemp -d); cd $$TMP_DIR; \
 	go mod init tmp; \
-	GOBIN=$(TOOLS_BIN_DIR) go install -ldflags="-w" $(CONTROLLER_GEN_PKG)/cmd/controller-gen@$(CONTROLLER_GEN_VER); \
+	GOBIN=$(TOOLS_BIN_DIR) go install -ldflags="-w" $(CONTROLLER_GEN_PKG)@$(CONTROLLER_GEN_VER); \
 	rm -rf $$TMP_DIR; \
 	mv $(TOOLS_BIN_DIR)/controller-gen $(CONTROLLER_GEN)
 

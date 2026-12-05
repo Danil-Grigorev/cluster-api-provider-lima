@@ -22,18 +22,10 @@ import (
 	"strings"
 )
 
-// MaxInstanceNameLen is the maximum length of a Lima instance name
-// accepted by limactl and by lima-agent.
+// MaxInstanceNameLen is the maximum length of a Lima instance name.
 const MaxInstanceNameLen = 63
 
-// SanitizeInstanceName returns a Lima instance name derived from a
-// namespace and an object name. The result matches the constraint
-// enforced by lima-agent: ^[a-z0-9][a-z0-9-]{0,62}$.
-//
-// The namespace is prefixed so instances of different clusters sharing
-// one host do not collide. Names longer than MaxInstanceNameLen are
-// truncated and suffixed with a short hash of the original name, keeping
-// the result unique and deterministic.
+// SanitizeInstanceName derives a Lima instance name from a namespace and object name, matching lima-agent's constraint ^[a-z0-9][a-z0-9-]{0,62}$; over-long names are truncated and suffixed with a hash to stay unique.
 func SanitizeInstanceName(namespace, name string) string {
 	raw := strings.ToLower(namespace + "-" + name)
 	var builder strings.Builder
@@ -47,7 +39,6 @@ func SanitizeInstanceName(namespace, name string) string {
 		}
 	}
 	s := builder.String()
-	// The name must start with an alphanumeric character.
 	if s == "" || s[0] == '-' {
 		s = "l" + s
 	}

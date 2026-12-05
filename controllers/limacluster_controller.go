@@ -24,14 +24,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	infrav1beta1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1beta1"
+	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 )
 
-// LimaClusterReconciler reconciles a LimaCluster object.
-//
-// TODO: implement cluster-level reconciliation (e.g. shared networks,
-// registry mirror configuration) if the provider needs it. For now the
-// object exists for parity with CAPD's DockerCluster.
+// LimaClusterReconciler reconciles a LimaCluster object. Cluster-level
+// reconciliation is not implemented; the object exists for parity with
+// CAPD's DockerCluster.
 type LimaClusterReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -40,14 +38,14 @@ type LimaClusterReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.x-k8s.io,resources=limaclusters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=infrastructure.x-k8s.io,resources=limaclusters/status,verbs=get;update;patch
 
-// Reconcile is a no-op for now.
-func (r *LimaClusterReconciler) Reconcile(_ context.Context, _ *infrav1beta1.LimaCluster) (ctrl.Result, error) {
+// Reconcile is a no-op.
+func (r *LimaClusterReconciler) Reconcile(_ context.Context, _ *infrav1alpha1.LimaCluster) (ctrl.Result, error) {
 	return ctrl.Result{}, nil
 }
 
 // SetupWithManager registers the controller with the manager.
 func (r *LimaClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&infrav1beta1.LimaCluster{}).
+		For(&infrav1alpha1.LimaCluster{}).
 		Complete(reconcile.AsReconciler(r.Client, r))
 }

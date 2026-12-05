@@ -1,4 +1,4 @@
-apiVersion: cluster.x-k8s.io/v1beta1
+apiVersion: cluster.x-k8s.io/v1alpha1
 kind: Cluster
 metadata:
   name: quick-start
@@ -12,22 +12,22 @@ spec:
       cidrBlocks:
       - 10.128.0.0/12
   controlPlaneRef:
-    apiVersion: controlplane.cluster.x-k8s.io/v1beta1
+    apiVersion: controlplane.cluster.x-k8s.io/v1alpha1
     kind: KubeadmControlPlane
     name: quick-start-control-plane
   infrastructureRef:
-    apiVersion: infrastructure.x-k8s.io/v1beta1
+    apiVersion: infrastructure.x-k8s.io/v1alpha1
     kind: LimaCluster
     name: quick-start
 ---
-apiVersion: infrastructure.x-k8s.io/v1beta1
+apiVersion: infrastructure.x-k8s.io/v1alpha1
 kind: LimaCluster
 metadata:
   name: quick-start
   namespace: default
 spec: {}
 ---
-apiVersion: controlplane.cluster.x-k8s.io/v1beta1
+apiVersion: controlplane.cluster.x-k8s.io/v1alpha1
 kind: KubeadmControlPlane
 metadata:
   name: quick-start-control-plane
@@ -36,7 +36,7 @@ spec:
   replicas: 1
   version: v1.34.0
   infrastructureTemplate:
-    apiVersion: infrastructure.x-k8s.io/v1beta1
+    apiVersion: infrastructure.x-k8s.io/v1alpha1
     kind: LimaMachineTemplate
     name: quick-start-control-plane
   kubeadmConfigSpec:
@@ -49,7 +49,7 @@ spec:
     preKubeadmCommands:
     - echo "Hello, from Lima!"
 ---
-apiVersion: infrastructure.x-k8s.io/v1beta1
+apiVersion: infrastructure.x-k8s.io/v1alpha1
 kind: LimaMachineTemplate
 metadata:
   name: quick-start-control-plane
@@ -63,7 +63,7 @@ spec:
         memory: 4Gi
         disk: 20Gi
 ---
-apiVersion: cluster.x-k8s.io/v1beta1
+apiVersion: cluster.x-k8s.io/v1alpha1
 kind: MachineDeployment
 metadata:
   name: quick-start-md-0
@@ -78,13 +78,13 @@ spec:
       clusterName: quick-start
       version: v1.34.0
       infrastructureRef:
-        apiVersion: infrastructure.x-k8s.io/v1beta1
+        apiVersion: infrastructure.x-k8s.io/v1alpha1
         kind: LimaMachineTemplate
         name: quick-start-worker
       bootstrap:
         dataSecretName: quick-start-md-0
 ---
-apiVersion: infrastructure.x-k8s.io/v1beta1
+apiVersion: infrastructure.x-k8s.io/v1alpha1
 kind: LimaMachineTemplate
 metadata:
   name: quick-start-worker

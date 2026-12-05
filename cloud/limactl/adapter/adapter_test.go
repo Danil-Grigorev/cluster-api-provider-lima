@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 
@@ -62,9 +61,8 @@ func (f *fakeAgent) handler() http.Handler {
 			f.pendingCreate = ""
 			f.opRunning[name] = false
 		}
-		resp := map[string]any{"name": name, "exists": false}
+		resp := map[string]any{"operation": nil}
 		if inst, ok := f.instances[name]; ok {
-			resp["exists"] = true
 			resp["instance"] = inst
 		}
 		if f.opRunning[name] {
@@ -114,20 +112,13 @@ func (f *fakeAgent) handler() http.Handler {
 	return mux
 }
 
-// newTestAdapter returns an Adapter wired to a fake agent that requires
-// the "test-token" bearer token.
-func newTestAdapter(token string) (*Adapter, *fakeAgent, *httptest.Server) {
+// newTestAdapter returns an Adapter wired to a fake agent. The agent
+// has no authentication: connecting to it is the only requirement.
+func newTestAdapter() (*Adapter, *fakeAgent, *httptest.Server) {
 	f := &fakeAgent{instances: map[string]map[string]any{}, opRunning: map[string]bool{}}
-	base := f.handler()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "Bearer "+strings.TrimSpace(token) {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		base.ServeHTTP(w, r)
-	}))
+	srv := httptest.NewServer(f.handler())
 	GinkgoHelper()
-	a := New(srv.URL, token)
+	a := New(srv.URL)
 	return a, f, srv
 }
 
@@ -140,19 +131,8 @@ var _ = Describe("Adapter", func() {
 	)
 
 	BeforeEach(func() {
-		a, f, srv = newTestAdapter("test-token")
+		a, f, srv = newTestAdapter()
 		DeferCleanup(srv.Close)
-	})
-
-	It("trims tokens that carry a trailing newline", func() {
-		// Tokens read from files often carry a trailing newline; the
-		// adapter must trim it, otherwise the Authorization header is
-		// invalid.
-		a, _, srv := newTestAdapter("test-token\n")
-		DeferCleanup(srv.Close)
-		st, err := a.GetStatus(ctx, "vm1")
-		Expect(err).NotTo(HaveOccurred(), "GetStatus must succeed when the token is trimmed: %v", err)
-		Expect(st.Exists).To(BeFalse(), "a missing instance must report exists=false")
 	})
 
 	It("returns ErrBusy when an operation is already in flight", func() {
@@ -161,24 +141,23 @@ var _ = Describe("Adapter", func() {
 		f.busyOnce = true
 		f.opRunning["vm1"] = true
 
-		err := a.Start(ctx, limactl.StartOptions{
-			Name:      "vm1",
-			Image:     "default",
-			CPUs:      2,
-			MemoryGiB: 4,
-			DiskGiB:   10,
+		err := a.Start(ctx, "vm1", limactl.StartRequest{
+			Template: "default",
+			CPUs:     2,
+			Memory:   4,
+			Disk:     10,
 		})
 		Expect(err).To(MatchError(limactl.ErrBusy), "Start while an operation is in flight must return ErrBusy, got: %v", err)
 
 		// Once the agent is free, Start is accepted and the instance shows up.
-		Expect(a.Start(ctx, limactl.StartOptions{Name: "vm1", Image: "default"})).To(Succeed(), "Start must be accepted once the agent is free")
+		Expect(a.Start(ctx, "vm1", limactl.StartRequest{Template: "default"})).To(Succeed(), "Start must be accepted once the agent is free")
 		st, err := a.GetStatus(ctx, "vm1")
 		Expect(err).NotTo(HaveOccurred(), "GetStatus must succeed after a successful Start: %v", err)
-		Expect(limactl.IsRunning(st.LimaInstance())).To(BeTrue(), "expected a running instance, got %+v", st.LimaInstance())
+		Expect(limactl.IsRunning(st.Instance)).To(BeTrue(), "expected a running instance, got %+v", st.Instance)
 	})
 
 	It("deletes instances", func() {
-		Expect(a.Start(ctx, limactl.StartOptions{Name: "vm2", Image: "default"})).To(Succeed(), "Start of vm2 must be accepted by the fake agent")
+		Expect(a.Start(ctx, "vm2", limactl.StartRequest{Template: "default"})).To(Succeed(), "Start of vm2 must be accepted by the fake agent")
 
 		f.mu.Lock()
 		delete(f.instances, "vm2") // simulate the host deleting it

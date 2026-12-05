@@ -22,9 +22,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
-// Shared types for the lima-agent wire protocol (cmd/lima-agent) and its
-// clients (cloud/limactl/adapter). The agent executes operations against
-// the host; these structures keep both sides in agreement.
+// Wire-protocol types shared by lima-agent (cmd/lima-agent) and its clients (cloud/limactl/adapter).
 
 // Operation states reported by lima-agent.
 const (
@@ -33,8 +31,7 @@ const (
 	OperationFailed    = "Failed"
 )
 
-// Operation is a host-side limactl operation tracked by lima-agent. At
-// most one operation runs per instance at a time.
+// Operation is a host-side operation tracked by lima-agent.
 type Operation struct {
 	Action    string     `json:"action"` // start | delete
 	State     string     `json:"state"`  // Running | Succeeded | Failed
@@ -48,56 +45,38 @@ func (o *Operation) Failed() bool {
 	return o != nil && o.State == OperationFailed
 }
 
-// StartRequest is the body of POST /v1/instances/{name}/start.
-// Memory and Disk are in GiB, matching "limactl start --memory/--disk".
+// StartRequest is the body of POST /v1/instances/{name}/start; Memory and Disk are in GiB.
 type StartRequest struct {
-	// Template is the Lima template used when the instance does not
-	// exist yet; ignored when starting an existing instance.
+	// Template is the Lima template to start from.
 	Template string `json:"template,omitempty"`
-	// CPUs, Memory and Disk override the template defaults. Zero means
-	// "use the template default".
+	// CPUs, Memory and Disk override the template defaults; zero means "use the template default".
 	CPUs   int32   `json:"cpus,omitempty"`
 	Memory float32 `json:"memory,omitempty"` // GiB
 	Disk   float32 `json:"disk,omitempty"`   // GiB
 }
 
-// InstanceStatus is the response of GET /v1/instances/{name}.
+// InstanceStatus is the response of GET /v1/instances/{name}; Instance is nil when the instance is not on the host.
 type InstanceStatus struct {
-	Name string `json:"name"`
-	// Exists is false when the instance is not present on the host.
-	Exists bool `json:"exists"`
-	// Instance is the Lima instance as reported by "limactl list",
-	// upstream's limatype.Instance — the same struct limactl marshals
-	// for "limactl list --json". Nil when the instance does not exist.
 	Instance  *limatype.Instance `json:"instance,omitempty"`
 	Operation *Operation         `json:"operation,omitempty"`
 }
 
-// LimaInstance returns the instance record, or nil when the instance
-// does not exist.
-func (s InstanceStatus) LimaInstance() *limatype.Instance {
-	if !s.Exists {
-		return nil
-	}
-	return s.Instance
-}
-
-// OperationFailed reports whether the last operation settled with an
-// error.
+// OperationFailed reports whether the last operation settled with an error.
 func (s InstanceStatus) OperationFailed() bool {
 	return s.Operation != nil && s.Operation.Failed()
 }
 
-// OperationErrorMessage returns the error reported by the failed
-// operation, or "" when there is no failed operation.
-func (s InstanceStatus) OperationErrorMessage() string {
-	if s.OperationFailed() {
-		return s.Operation.Error
-	}
-	return ""
+// OperationInProgress reports whether an operation is currently in flight.
+func (s InstanceStatus) OperationInProgress() bool {
+	return s.Operation != nil && s.Operation.State == OperationRunning
 }
 
-// ErrorResponse is the body of error responses.
+// OperationErrorMessage returns the failed operation's error.
+func (s InstanceStatus) OperationErrorMessage() string {
+	return s.Operation.Error
+}
+
+// ErrorResponse is the body of lima-agent error responses.
 type ErrorResponse struct {
 	Error string `json:"error"`
 }

@@ -14,15 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package v1beta1
+package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// LimaCluster is the Schema for the limaclusters API.
-// It is a minimal infrastructure cluster object, similar to the
-// DockerCluster object in the Docker infrastructure provider.
+// LimaCluster is the Schema for the limaclusters API, a minimal
+// infrastructure cluster object.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=limaclusters,scope=Namespaced,shortName=lcl
@@ -37,8 +36,6 @@ type LimaCluster struct {
 }
 
 // LimaClusterSpec defines the desired state of LimaCluster.
-// Lima instances are configured per-machine; the cluster object itself
-// carries no infrastructure configuration for now.
 type LimaClusterSpec struct {
 }
 

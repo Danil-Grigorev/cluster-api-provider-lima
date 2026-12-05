@@ -14,21 +14,44 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package v1beta1
+package v1alpha1
 
 import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// LimaMachineSpec defines the desired state of a Lima instance backing a
-// CAPI Machine. It mirrors the way CAPD configures containers per machine.
+// Condition types and reasons reported on LimaMachine.
+const (
+	// ReadyCondition reports whether the Lima instance is running and
+	// reachable. It uses the same type as the CAPI Ready condition so
+	// that the core Machine controller can mirror it onto the Machine.
+	ReadyCondition = "Ready"
+
+	// ReasonRunning reports the Ready condition as True: the Lima
+	// instance is running.
+	ReasonRunning = "Running"
+
+	// ReasonCreating reports the Ready condition as False while the
+	// Lima instance is being created or started: a host-side operation
+	// is in flight and the instance is not ready yet.
+	ReasonCreating = "Creating"
+
+	// ReasonNotRunning reports the Ready condition as False because the
+	// Lima instance exists but is not running.
+	ReasonNotRunning = "NotRunning"
+
+	// ReasonOperationFailed reports the Ready condition as False because
+	// the last host-side operation failed; the condition message carries
+	// the reported error.
+	ReasonOperationFailed = "OperationFailed"
+)
+
+// LimaMachineSpec defines the desired state of a LimaMachine.
 type LimaMachineSpec struct {
-	// Image is the Lima instance template to start the instance from.
-	// It can be a built-in template name (e.g. "default", "debian",
-	// "fedora"), a path to a Lima yaml file or a URL, as accepted by
-	// "limactl start".
-	// Defaults to "default" (Ubuntu).
+	// Image is the Lima instance template to start the instance from:
+	// a built-in template name (e.g. "default", "debian"), a path to a
+	// Lima yaml file or a URL.
 	// +optional
 	// +kubebuilder:default:=default
 	Image string `json:"image,omitempty"`
@@ -65,15 +88,10 @@ type LimaMachineStatus struct {
 	// +optional
 	ProviderID *string `json:"providerID,omitempty"`
 
-	// Ready is true when the Lima instance is running and reachable.
+	// Ready is true when the Lima instance is running and reachable; it
+	// mirrors the Ready condition.
 	// +optional
 	Ready bool `json:"ready,omitempty"`
-
-	// FailureMessage will be set in the event that there is a terminal
-	// problem reconciling the machine, and will be used in a
-	// more verbose error message.
-	// +optional
-	FailureMessage *string `json:"failureMessage,omitempty"`
 
 	// Conditions is the list of conditions observed on the LimaMachine.
 	// +optional
@@ -89,8 +107,8 @@ type LimaMachineStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.ready`,description="Ready"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=`.metadata.creationTimestamp`
 
-// LimaMachine is the Schema for the limamachines API. It represents a
-// single Lima VM provisioned through limactl.
+// LimaMachine is the Schema for the limamachines API: a single Lima VM
+// provisioned by the provider.
 type LimaMachine struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -111,4 +129,17 @@ type LimaMachineList struct {
 
 func init() {
 	SchemeBuilder.Register(&LimaMachine{}, &LimaMachineList{})
+}
+
+// GetConditions returns the list of conditions observed on the
+// LimaMachine. It implements the conditions.Getter interface of
+// sigs.k8s.io/cluster-api/util/conditions.
+func (limamachine *LimaMachine) GetConditions() []metav1.Condition {
+	return limamachine.Status.Conditions
+}
+
+// SetConditions sets the conditions on the LimaMachine. It implements
+// the conditions.Setter interface of sigs.k8s.io/cluster-api/util/conditions.
+func (limamachine *LimaMachine) SetConditions(conditions []metav1.Condition) {
+	limamachine.Status.Conditions = conditions
 }

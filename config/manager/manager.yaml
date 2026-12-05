@@ -32,22 +32,12 @@ spec:
         args:
         - --leader-elect
         - --metrics-bind-address=127.0.0.1:8080
-        # The manager manages Lima instances exclusively through the
-        # host-side lima-agent; the endpoint is the single integration
-        # point. macOS/Docker Desktop:
-        - --lima-agent-endpoint=http://host.docker.internal:7788
-        # Linux host: pods can't reach the host loopback, so the agent
-        # listens on 0.0.0.0:7788 (or the gateway IP) and the endpoint is
-        # the kind network's gateway instead:
-        # - --lima-agent-endpoint=http://172.18.0.1:7788
         env:
-        # The token is secret material: keep it in a Secret via env, never
-        # in args.
-        - name: LIMA_AGENT_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: lima-agent-token
-              key: token
+        # lima-agent endpoint. macOS/Docker Desktop:
+        - name: LIMA_AGENT_ENDPOINT
+          value: http://host.docker.internal:7788
+          # Linux/kind: use the kind network's gateway instead:
+          # value: http://172.18.0.1:7788
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager

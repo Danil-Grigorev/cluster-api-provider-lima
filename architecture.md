@@ -17,7 +17,7 @@ operations the provider needs.
 ```mermaid
 flowchart TB
     subgraph HOST["host"]
-        AGENT["lima-agent<br/><i>the daemon: installed, running, exposed</i><br/>bearer-token auth · template allowlist · name validation"]
+        AGENT["lima-agent<br/><i>the daemon: installed, running, exposed</i><br/>template allowlist · name validation"]
         LIMACTL["limactl<br/><i>must be installed here — the engine under the agent,<br/>and the only thing the agent depends on</i>"]
         VM["qemu / vz · host agents<br/>~/.lima"]
         AGENT --> LIMACTL --> VM
@@ -29,15 +29,15 @@ flowchart TB
         REC --> ADAPTER
     end
 
-    ADAPTER -- "the ONLY integration point:<br/>LIMA_AGENT_ENDPOINT / --lima-agent-endpoint<br/>http://host.docker.internal:7788&nbsp;&nbsp;(macOS / Docker Desktop)<br/>http://172.18.0.1:7788&nbsp;&nbsp;(Linux, kind network gateway)" --> AGENT
+    ADAPTER -- "the ONLY integration point:<br/>LIMA_AGENT_ENDPOINT<br/>http://host.docker.internal:7788&nbsp;&nbsp;(macOS / Docker Desktop)<br/>http://172.18.0.1:7788&nbsp;&nbsp;(Linux, kind network gateway)" --> AGENT
 ```
 
 ## Components
 
 | Component | Location | Role |
 |---|---|---|
-| CRDs | `api/v1beta1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate` (group `infrastructure.x-k8s.io`) |
-| Provider contract | `cloud/limactl` | `Client` interface, `StartOptions`, wire-protocol types (`StartRequest`, `StopRequest`, `InstanceStatus`, `Operation`, ...); instances are upstream `limatype.Instance` |
+| CRDs | `api/v1alpha1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate` (group `infrastructure.x-k8s.io`) |
+| Provider contract | `cloud/limactl` | `Client` interface, wire-protocol types (`StartRequest`, `InstanceStatus`, `Operation`, ...); instances are upstream `limatype.Instance` |
 | Adapter | `cloud/limactl/adapter` | The **only** `Client` implementation: translates interface calls into agent API requests |
 | lima-agent | `cmd/lima-agent` | Host-side daemon: reads instances in-process via Lima's `pkg/store`; runs `limactl` for start/delete and tracks async operations |
 | Reconcilers | `controllers` | Provision/delete Lima instances for `LimaMachine` objects |
@@ -108,8 +108,8 @@ flowchart LR
 ```
 
 `make deploy` automates the whole loop: kind cluster → build/load image
-→ start agent (token at `~/.lima-agent-token`) → create secret → apply
-manager. The agent must run as the normal user (Lima refuses root).
+→ start agent → apply manager. The agent must run as the normal user
+(Lima refuses root).
 
 ### kind cluster on Linux
 
@@ -126,16 +126,16 @@ flowchart LR
 
 ```sh
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 0.0.0.0:7788 --token-file ~/.lima-agent-token
+bin/lima-agent --listen 0.0.0.0:7788
 ```
 
 Caveats:
 
 - `172.18.0.1` is the usual gateway, not a guaranteed one — verify with
   `docker network inspect kind` if the controller can't connect.
-- `0.0.0.0` exposes the agent to the LAN; keep the token on. Listening on
-  `172.18.0.1:7788` instead avoids that, but the kind cluster must exist
-  before the agent starts.
+- `0.0.0.0` exposes the agent — which has no authentication — to the
+  LAN. Listening on `172.18.0.1:7788` instead limits exposure to the
+  kind network, but the kind cluster must exist before the agent starts.
 - A host firewall (ufw, firewalld) may need to allow port 7788 from the
   Docker network.
 
@@ -147,15 +147,13 @@ agent if needed.
 
 ## Security model
 
-- The agent can start/destroy VMs; it requires a **bearer token**
-  (constant-time compare) whenever it listens on TCP.
+- The agent can start/destroy VMs and has **no authentication**, like
+  the Docker daemon socket: being able to connect to it is the only
+  requirement. It binds loopback by default.
 - Instance names are validated (`^[a-z0-9][a-z0-9-]{0,62}$`) and only
   **allowlisted templates** can create new instances. Arbitrary
   `limactl` arguments are never accepted.
-- The agent runs as the normal user, refuses root, and binds loopback
-  by default.
-- Token distribution: `~/.lima-agent-token` on the host → Kubernetes
-  secret → manager (`LIMA_AGENT_TOKEN` env or `--lima-agent-token` flag).
+- The agent runs as the normal user and refuses root.
 
 ## Naming
 

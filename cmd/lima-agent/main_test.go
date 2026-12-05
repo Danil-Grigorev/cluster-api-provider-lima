@@ -106,7 +106,6 @@ var _ = Describe("lima-agent", func() {
 
 			var st limactl.InstanceStatus
 			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
-			Expect(st.Exists).To(BeTrue(), "an existing instance must report exists=true")
 			Expect(st.Instance).NotTo(BeNil(), "an existing instance must carry its record")
 			Expect(st.Instance.Name).To(Equal("good"), "the record must be the requested instance")
 		})
@@ -118,7 +117,6 @@ var _ = Describe("lima-agent", func() {
 
 			var st limactl.InstanceStatus
 			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
-			Expect(st.Exists).To(BeFalse(), "a missing instance must report exists=false")
 			Expect(st.Instance).To(BeNil(), "a missing instance must not carry an instance record")
 		})
 
@@ -129,7 +127,6 @@ var _ = Describe("lima-agent", func() {
 
 			var st limactl.InstanceStatus
 			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
-			Expect(st.Exists).To(BeTrue(), "a broken instance still exists and must report exists=true")
 			Expect(st.Instance).NotTo(BeNil(), "a broken instance must carry its record")
 			Expect(st.Instance.Errors).NotTo(BeEmpty(), "the record must surface the YAML load error so clients can see why it is broken")
 		})

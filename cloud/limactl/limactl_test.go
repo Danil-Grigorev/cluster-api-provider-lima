@@ -42,3 +42,19 @@ var _ = Describe("IsRunning", func() {
 		Expect(IsRunning(nil)).To(BeFalse(), "a nil instance must not report IsRunning")
 	})
 })
+
+var _ = Describe("OperationInProgress", func() {
+	It("reports an in-flight operation as in progress", func() {
+		st := InstanceStatus{Operation: &Operation{Action: "start", State: OperationRunning}}
+		Expect(st.OperationInProgress()).To(BeTrue())
+	})
+
+	It("reports a settled operation as not in progress", func() {
+		st := InstanceStatus{Operation: &Operation{Action: "start", State: OperationSucceeded}}
+		Expect(st.OperationInProgress()).To(BeFalse())
+	})
+
+	It("reports a missing operation as not in progress", func() {
+		Expect(InstanceStatus{}.OperationInProgress()).To(BeFalse())
+	})
+})
