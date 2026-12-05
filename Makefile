@@ -7,6 +7,13 @@ IMG ?= controller:latest
 # BUILD_LDFLAGS="" once the toolchain is fixed.
 BUILD_LDFLAGS ?= -w
 
+# Lima's Go packages stamp instances with pkg/version.Version, which is only
+# filled in at link time. Without this the lima-agent creates instances whose
+# lima-version file is "<unknown>" (limactl then warns on every command), so
+# embed the lima module version the agent is built against.
+LIMA_MODULE_VERSION := $(shell go list -m -f '{{.Version}}' github.com/lima-vm/lima/v2)
+AGENT_LDFLAGS ?= $(BUILD_LDFLAGS) -X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_MODULE_VERSION)
+
 # Setting SHELL to bash allows bash commands to be executed via recipes.
 SHELL := /usr/bin/env bash -o nounset -o pipefail -c
 
@@ -33,6 +40,13 @@ KUSTOMIZE_PKG := sigs.k8s.io/kustomize/kustomize/v5
 
 # Kubernetes version used by envtest-based integration tests.
 KUBEBUILDER_ENVTEST_KUBERNETES_VERSION ?= 1.34.0
+
+HELM ?= helm
+CAPI_OP_REPO ?= https://kubernetes-sigs.github.io/cluster-api-operator
+JETSTACK_REPO ?= https://charts.jetstack.io
+CAPI_OP_NAMESPACE ?= capi-operator-system
+CAPI_OP_TIMEOUT ?= 5m
+CAIO_SET ?= core.cluster-api.enabled=true,bootstrap.kubeadm.enabled=true,controlPlane.kubeadm.enabled=true
 
 # lima-agent (host-side) settings.
 LIMA_AGENT_PORT ?= 7788
@@ -99,7 +113,7 @@ build: generate ## Build manager binary.
 
 .PHONY: build-agent
 build-agent: ## Build the host-side lima-agent binary.
-	go build -ldflags="$(BUILD_LDFLAGS)" -o $(BIN_DIR)/lima-agent ./cmd/lima-agent
+	go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/lima-agent ./cmd/lima-agent
 
 .PHONY: docker-build
 docker-build: ## Build the manager container image.
@@ -170,8 +184,21 @@ ifeq ($(shell uname -s),Linux)
 		LIMA_AGENT_ENDPOINT=http://$$GW:$(LIMA_AGENT_PORT)
 endif
 
+.PHONY: capi-operator
+capi-operator: ## Install cert-manager and the Cluster API operator.
+	$(HELM) repo add capi-operator $(CAPI_OP_REPO) || true
+	$(HELM) repo add jetstack $(JETSTACK_REPO) --force-update || true
+	$(HELM) repo update
+	$(HELM) upgrade --install cert-manager jetstack/cert-manager \
+		--namespace cert-manager --create-namespace \
+		--set installCRDs=true --wait --timeout $(CAPI_OP_TIMEOUT)
+	$(HELM) upgrade --install capi-operator capi-operator/cluster-api-operator \
+		--namespace $(CAPI_OP_NAMESPACE) --create-namespace \
+		$(if $(CAIO_SET),--set $(CAIO_SET),) \
+		--wait --timeout $(CAPI_OP_TIMEOUT)
+
 .PHONY: deploy
-deploy: manifests kind-cluster docker-build kind-load agent-start deploy-controller ## Full dev loop: kind cluster, image, host lima-agent, controller.
+deploy: manifests kind-cluster capi-operator docker-build kind-load agent-start deploy-controller ## Full dev loop: kind cluster, CAPI operator, image, host lima-agent, controller.
 
 ##@ Dependencies
 

@@ -59,6 +59,9 @@ jobs:
         with:
           install_only: "true"
 
+      - name: Install helm
+        uses: azure/setup-helm@v5.1.0
+
       - name: Install Lima
         uses: lima-vm/lima-actions/setup@v1
         id: lima
