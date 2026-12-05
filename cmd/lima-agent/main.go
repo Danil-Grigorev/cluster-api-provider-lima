@@ -1,0 +1,239 @@
+// lima-agent is a host-side HTTP API that manages Lima instances on
+// behalf of an in-cluster controller, using Lima's Go packages.
+//
+// API:
+//
+//	GET    /healthz                          -> liveness probe
+//	GET    /v1/instances/{name}               -> instance status, plus any operation in progress
+//	POST   /v1/instances/{name}/start         -> create+start (body limactl.StartRequest)
+//	DELETE /v1/instances/{name}                -> delete
+//
+// Start and delete are asynchronous: they return 202 and run in the
+// background, one operation per instance at a time.
+package main
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/lima-vm/lima/v2/pkg/autostart"
+	"github.com/lima-vm/lima/v2/pkg/instance"
+	"github.com/lima-vm/lima/v2/pkg/limatmpl"
+	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/store"
+	"github.com/lima-vm/lima/v2/pkg/usrlocal"
+	"github.com/lima-vm/lima/v2/pkg/yqutil"
+
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+)
+
+type agent struct {
+	binary    string
+	opTimeout time.Duration
+
+	mu  sync.Mutex
+	ops map[string]*limactl.Operation // last operation per instance
+}
+
+func main() {
+	listen := flag.String("listen", "127.0.0.1:7788", "TCP address to listen on")
+	limactlPath := flag.String("limactl", "limactl", "path to limactl")
+	opTimeout := flag.Duration("op-timeout", 15*time.Minute, "timeout for a single limactl operation")
+	flag.Parse()
+
+	if os.Geteuid() == 0 {
+		log.Fatal("run as your normal user: Lima refuses to run as root")
+	}
+	path, err := exec.LookPath(*limactlPath)
+	if err != nil {
+		log.Fatalf("limactl not found: %v", err)
+	}
+
+	// Lima resolves templates and the guest agent relative to the running
+	// executable; point its resolution at limactl's installation.
+	usrlocal.ExecutableViaArgs0 = func() (string, error) { return path, nil }
+
+	a := &agent{binary: path, opTimeout: *opTimeout, ops: map[string]*limactl.Operation{}}
+
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /v1/instances/{name}", a.get)
+	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
+	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
+
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		shutdown, c := context.WithTimeout(context.Background(), 5*time.Second)
+		defer c()
+		_ = srv.Shutdown(shutdown)
+	}()
+	log.Printf("lima-agent listening on %s (limactl: %s)", ln.Addr(), path)
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+}
+
+func (a *agent) get(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var resp limactl.InstanceStatus
+	var err error
+	resp.Instance, err = store.Inspect(r.Context(), name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if op := a.ops[name]; op != nil {
+		resp.Operation = op
+	}
+	// Encode under the lock: the background goroutine mutates the operation.
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (a *agent) start(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req limactl.StartRequest
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	a.launch(w, name, "start", func(ctx context.Context) error {
+		inst, err := a.createInstance(ctx, name, req)
+		if err != nil {
+			return err
+		}
+		// The host agent is a detached daemon (Setpgid) whose lifecycle
+		// belongs to the instance, not to this operation or to the agent
+		// process: limactl exits at READY and leaves it running, and the
+		// instance is torn down only by an explicit delete. Cancelling the
+		// context it was spawned with would kill it and leave the instance
+		// in Lima's recoverable "orphaned driver" broken state. Bound only
+		// the wait with Lima's own watch-timeout knob (the one behind
+		// `limactl start --timeout`), so -op-timeout still applies.
+		ctx = instance.WithWatchHostAgentTimeout(context.WithoutCancel(ctx), a.opTimeout)
+		return instance.StartWithPaths(ctx, inst, false, false, a.binary, "")
+	})
+}
+
+// createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
+func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
+	req.Template = cmp.Or(req.Template, "default")
+	tmpl, err := limatmpl.Read(ctx, name, "template:"+req.Template)
+	if err != nil {
+		return nil, err
+	}
+	if err := tmpl.Embed(ctx, true, true); err != nil {
+		return nil, err
+	}
+	var exprs []string
+	if req.CPUs > 0 {
+		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
+	}
+	if req.Memory > 0 {
+		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
+	}
+	if req.Disk > 0 {
+		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
+	}
+	config := tmpl.Bytes
+	if len(exprs) > 0 {
+		if config, err = yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config); err != nil {
+			return nil, err
+		}
+	}
+	return instance.Create(ctx, name, config, false)
+}
+
+func (a *agent) del(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	a.launch(w, name, "delete", func(ctx context.Context) error {
+		inst, err := store.Inspect(ctx, name)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if err := instance.Delete(ctx, inst, true); err != nil {
+			return err
+		}
+		if registered, err := autostart.IsRegistered(ctx, inst); err != nil && !errors.Is(err, autostart.ErrNotSupported) {
+			log.Printf("Failed to check if the autostart entry for instance %q is registered: %v", name, err)
+		} else if registered {
+			if err := autostart.UnregisterFromStartAtLogin(ctx, inst); err != nil {
+				log.Printf("Failed to unregister the autostart entry for instance %q: %v", name, err)
+			} else {
+				log.Printf("The autostart entry for instance %q has been unregistered", name)
+			}
+		}
+		log.Printf("Deleted %q (%q)", name, inst.Dir)
+		return nil
+	})
+}
+
+// launch runs an operation in the background, one per instance at a time.
+func (a *agent) launch(w http.ResponseWriter, name, action string, run func(context.Context) error) {
+	a.mu.Lock()
+	if op := a.ops[name]; op != nil && op.State == limactl.OperationRunning {
+		a.mu.Unlock()
+		writeErr(w, http.StatusConflict, "operation in progress")
+		return
+	}
+	op := &limactl.Operation{Action: action, State: limactl.OperationRunning, StartedAt: time.Now()}
+	a.ops[name] = op
+	writeJSON(w, http.StatusAccepted, op)
+	a.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), a.opTimeout)
+		defer cancel()
+		log.Printf("%s %s: starting", action, name)
+		err := run(ctx)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		now := time.Now()
+		op.EndedAt = &now
+		if err != nil {
+			op.State, op.Error = limactl.OperationFailed, err.Error()
+			log.Printf("%s %s failed: %v", action, name, err)
+		} else {
+			op.State = limactl.OperationSucceeded
+			log.Printf("%s %s succeeded", action, name)
+		}
+	}()
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, limactl.ErrorResponse{Error: msg})
+}

@@ -1,0 +1,42 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package limactl defines the provider's contract for managing Lima instances: the Client interface and the wire-protocol types shared with the host-side lima-agent (cmd/lima-agent).
+package limactl
+
+import (
+	"context"
+	"errors"
+
+	"github.com/lima-vm/lima/v2/pkg/limatype"
+)
+
+// ErrBusy is returned when an operation for this instance is still in progress; retry later.
+var ErrBusy = errors.New("lima-agent: operation in progress")
+
+func IsRunning(i *limatype.Instance) bool {
+	return i != nil && i.Status == limatype.StatusRunning
+}
+
+// Client manages Lima instances through the host-side lima-agent.
+//
+// Start and Delete are asynchronous: they return ErrBusy if an operation is already in flight, and progress is observed with GetStatus.
+type Client interface {
+	// GetStatus returns the instance status; Instance is nil when the instance is not on the host.
+	GetStatus(ctx context.Context, name string) (*InstanceStatus, error)
+	Start(ctx context.Context, name string, req StartRequest) error
+	Delete(ctx context.Context, name string) error
+}

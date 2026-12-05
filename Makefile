@@ -1,0 +1,196 @@
+# Image URL to use all building/pushing image targets
+IMG ?= controller:latest
+
+# BUILD_LDFLAGS for the manager binary. Note: the Go 1.27 darwin/arm64 linker
+# has a known bug ("combining dwarf failed: no room to add dwarf info")
+# that is worked around by stripping DWARF with -w. Override with
+# BUILD_LDFLAGS="" once the toolchain is fixed.
+BUILD_LDFLAGS ?= -w
+
+# Setting SHELL to bash allows bash commands to be executed via recipes.
+SHELL := /usr/bin/env bash -o nounset -o pipefail -c
+
+# Directories.
+BIN_DIR := $(abspath bin)
+TOOLS := $(abspath tools)
+TOOLS_BIN_DIR := $(TOOLS)/bin
+
+# Tool versions, pinned to latest releases.
+SETUP_ENVTEST_VER := v0.25.3
+SETUP_ENVTEST_BIN := setup-envtest
+SETUP_ENVTEST := $(abspath $(TOOLS_BIN_DIR)/$(SETUP_ENVTEST_BIN)-$(SETUP_ENVTEST_VER))
+SETUP_ENVTEST_PKG := sigs.k8s.io/controller-runtime/tools/setup-envtest
+
+CONTROLLER_GEN_VER := v0.23.0
+CONTROLLER_GEN_BIN := controller-gen
+CONTROLLER_GEN := $(abspath $(TOOLS_BIN_DIR)/$(CONTROLLER_GEN_BIN)-$(CONTROLLER_GEN_VER))
+CONTROLLER_GEN_PKG := sigs.k8s.io/controller-tools/cmd/controller-gen
+
+KUSTOMIZE_VER := v5.8.3
+KUSTOMIZE_BIN := kustomize
+KUSTOMIZE := $(abspath $(TOOLS_BIN_DIR)/$(KUSTOMIZE_BIN)-$(KUSTOMIZE_VER))
+KUSTOMIZE_PKG := sigs.k8s.io/kustomize/kustomize/v5
+
+# Kubernetes version used by envtest-based integration tests.
+KUBEBUILDER_ENVTEST_KUBERNETES_VERSION ?= 1.34.0
+
+# lima-agent (host-side) settings.
+LIMA_AGENT_PORT ?= 7788
+LIMA_AGENT_LOG ?= $(BIN_DIR)/lima-agent.log
+
+# Where the agent listens and how the in-cluster controller reaches it.
+# Docker Desktop (macOS/Windows) resolves host.docker.internal from pods;
+# Linux runners do not, so pods reach the host via the kind network's
+# gateway IP and the agent must listen on a non-loopback interface.
+KIND_NETWORK ?= kind
+ifeq ($(shell uname -s),Linux)
+LIMA_AGENT_LISTEN ?= 0.0.0.0:$(LIMA_AGENT_PORT)
+else
+LIMA_AGENT_LISTEN ?= 127.0.0.1:$(LIMA_AGENT_PORT)
+endif
+
+##@ General
+
+.PHONY: help
+help: ## Display this help.
+	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
+
+##@ Development
+
+.PHONY: tidy
+tidy: ## Run go tidy against the code.
+	go mod tidy
+
+.PHONY: generate
+generate: $(CONTROLLER_GEN) ## Generate deepcopy code.
+	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
+
+.PHONY: manifests
+manifests: $(CONTROLLER_GEN) ## Generate RBAC roles and CRD manifests.
+	$(CONTROLLER_GEN) rbac:roleName=manager-role crd paths="./..." output:crd:artifacts:config=config/crd/bases output:rbac:artifacts:config=config/rbac
+
+.PHONY: vet
+vet: ## Run go vet against code.
+	go vet ./...
+
+.PHONY: test
+test: vet ## Run tests.
+	go test ./... -coverprofile=cover.out -covermode=atomic
+
+.PHONY: envtest
+envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
+	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(KUBEBUILDER_ENVTEST_KUBERNETES_VERSION) --print path)" \
+		go test ./... -coverprofile=cover.out -covermode=atomic
+
+.PHONY: e2e
+e2e: ## Fast dev-loop test against the deployed controller; fails fast with diagnostics and cleans up.
+	LIMA_AGENT_LOG=$(LIMA_AGENT_LOG) LIMA_AGENT_PORT=$(LIMA_AGENT_PORT) \
+		go test -tags=e2e ./test/e2e -count=1 -timeout 10m
+
+##@ Build
+
+.PHONY: build
+build: generate ## Build manager binary.
+	go build -ldflags="$(BUILD_LDFLAGS)" -o $(BIN_DIR)/manager main.go
+
+.PHONY: build-agent
+build-agent: ## Build the host-side lima-agent binary.
+	go build -ldflags="$(BUILD_LDFLAGS)" -o $(BIN_DIR)/lima-agent ./cmd/lima-agent
+
+.PHONY: docker-build
+docker-build: ## Build the manager container image.
+	docker build -t $(IMG) .
+
+.PHONY: run
+run: agent-start ## Run the manager against the cluster in ~/.kube/config (requires the host lima-agent).
+	LIMA_AGENT_ENDPOINT=http://127.0.0.1:$(LIMA_AGENT_PORT) \
+	go run -ldflags="$(BUILD_LDFLAGS)" ./main.go
+
+##@ lima-agent (host side)
+
+.PHONY: agent-start
+agent-start: build-agent ## Start the host-side lima-agent in the background (idempotent).
+	@if curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1; then \
+		echo "lima-agent already running on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
+	else \
+		echo "starting lima-agent (log: $(LIMA_AGENT_LOG))"; \
+		nohup $(BIN_DIR)/lima-agent --listen $(LIMA_AGENT_LISTEN) \
+			> $(LIMA_AGENT_LOG) 2>&1 & \
+		for i in $$(seq 1 30); do \
+			curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 && break; \
+			sleep 0.5; \
+		done; \
+		curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 \
+			|| { echo "lima-agent failed to start; see $(LIMA_AGENT_LOG)"; cat $(LIMA_AGENT_LOG) 2>/dev/null; exit 1; }; \
+		echo "lima-agent is up on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
+	fi
+
+.PHONY: agent-stop
+agent-stop: ## Stop the host-side lima-agent.
+	-pkill -f "bin/lima-agent" 2>/dev/null || true
+	@echo "lima-agent stopped"
+
+##@ Release
+
+.PHONY: kind-cluster
+kind-cluster: ## Create a kind cluster for development.
+	kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
+
+.PHONY: kind-delete
+kind-delete: ## Delete the kind cluster used for development.
+	kind delete cluster --name=cluster-api-provider-lima
+
+.PHONY: clean-env
+clean-env: agent-stop kind-delete ## Stop the host lima-agent and delete the kind cluster (clean up the dev environment).
+
+.PHONY: kind-load
+kind-load: ## Load the manager image into the kind cluster.
+	kind load docker-image $(IMG) --name=cluster-api-provider-lima
+	kubectl -n cali-system rollout restart deploy/controller-manager 2>/dev/null || true
+
+.PHONY: deploy-controller
+deploy-controller: $(KUSTOMIZE)
+	kubectl create namespace cali-system --dry-run=client -o yaml | kubectl apply -f -
+	$(KUSTOMIZE) build config/default | kubectl apply --server-side -f -
+ifeq ($(shell uname -s),Linux)
+	@# Linux: override the host.docker.internal default with the kind
+	@# network gateway so pods can reach the host lima-agent. Prefer
+	@# the IPv4 gateway; bracket the IPv6 gateway if that is all
+	@# the network has.
+	GW=$$(docker network inspect $(KIND_NETWORK) \
+		-f '{{range .IPAM.Config}}{{.Gateway}}{{"\n"}}{{end}}' | grep -v ':' | head -1); \
+	[ -n "$$GW" ] || GW=$$(docker network inspect $(KIND_NETWORK) \
+		-f '{{(index .IPAM.Config 0).Gateway}}'); \
+	case $$GW in *:*) GW="[$$GW]";; esac; \
+	kubectl -n cali-system set env deploy/controller-manager \
+		LIMA_AGENT_ENDPOINT=http://$$GW:$(LIMA_AGENT_PORT)
+endif
+
+.PHONY: deploy
+deploy: manifests kind-cluster docker-build kind-load agent-start deploy-controller ## Full dev loop: kind cluster, image, host lima-agent, controller.
+
+##@ Dependencies
+
+$(TOOLS_BIN_DIR):
+	mkdir -p $(TOOLS_BIN_DIR)
+
+$(CONTROLLER_GEN): | $(TOOLS_BIN_DIR)
+	TMP_DIR=$$(mktemp -d); cd $$TMP_DIR; \
+	go mod init tmp; \
+	GOBIN=$(TOOLS_BIN_DIR) go install -ldflags="-w" $(CONTROLLER_GEN_PKG)@$(CONTROLLER_GEN_VER); \
+	rm -rf $$TMP_DIR; \
+	mv $(TOOLS_BIN_DIR)/controller-gen $(CONTROLLER_GEN)
+
+$(SETUP_ENVTEST): | $(TOOLS_BIN_DIR)
+	TMP_DIR=$$(mktemp -d); cd $$TMP_DIR; \
+	go mod init tmp; \
+	GOBIN=$(TOOLS_BIN_DIR) go install -ldflags="-w" $(SETUP_ENVTEST_PKG)@$(SETUP_ENVTEST_VER); \
+	rm -rf $$TMP_DIR; \
+	mv $(TOOLS_BIN_DIR)/setup-envtest $(SETUP_ENVTEST)
+
+$(KUSTOMIZE): | $(TOOLS_BIN_DIR)
+	TMP_DIR=$$(mktemp -d); cd $$TMP_DIR; \
+	go mod init tmp; \
+	GOBIN=$(TOOLS_BIN_DIR) go install -ldflags="-w" $(KUSTOMIZE_PKG)@$(KUSTOMIZE_VER); \
+	rm -rf $$TMP_DIR; \
+	mv $(TOOLS_BIN_DIR)/kustomize $(KUSTOMIZE)

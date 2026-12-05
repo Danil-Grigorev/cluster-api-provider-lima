@@ -1,0 +1,34 @@
+domain: cluster.x-k8s.io
+layout:
+- go.kubebuilder.io/v4
+projectName: cluster-api-provider-lima
+repo: github.com/Danil-Grigorev/cluster-api-provider-lima
+resources:
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: cluster.x-k8s.io
+  group: infrastructure
+  kind: LimaCluster
+  path: github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1
+  version: v1alpha1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: cluster.x-k8s.io
+  group: infrastructure
+  kind: LimaMachine
+  path: github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1
+  version: v1alpha1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: false
+  domain: cluster.x-k8s.io
+  group: infrastructure
+  kind: LimaMachineTemplate
+  path: github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1
+  version: v1alpha1
+version: "3"

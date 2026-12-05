@@ -1,0 +1,11 @@
+apiVersion: infrastructure.x-k8s.io/v1alpha1
+kind: LimaMachine
+metadata:
+  name: test-machine
+  namespace: default
+spec:
+  image: default
+  resources:
+    cpus: 2
+    memory: 4Gi
+    disk: 10Gi

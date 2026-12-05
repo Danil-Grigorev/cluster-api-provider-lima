@@ -1,0 +1,82 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package limactl
+
+import (
+	"time"
+
+	"github.com/lima-vm/lima/v2/pkg/limatype"
+)
+
+// Wire-protocol types shared by lima-agent (cmd/lima-agent) and its clients (cloud/limactl/adapter).
+
+// Operation states reported by lima-agent.
+const (
+	OperationRunning   = "Running"
+	OperationSucceeded = "Succeeded"
+	OperationFailed    = "Failed"
+)
+
+// Operation is a host-side operation tracked by lima-agent.
+type Operation struct {
+	Action    string     `json:"action"` // start | delete
+	State     string     `json:"state"`  // Running | Succeeded | Failed
+	Error     string     `json:"error,omitempty"`
+	StartedAt time.Time  `json:"startedAt"`
+	EndedAt   *time.Time `json:"endedAt,omitempty"`
+}
+
+// Failed reports whether the operation settled with an error.
+func (o *Operation) Failed() bool {
+	return o != nil && o.State == OperationFailed
+}
+
+// StartRequest is the body of POST /v1/instances/{name}/start; Memory and Disk are in GiB.
+type StartRequest struct {
+	// Template is the Lima template to start from.
+	Template string `json:"template,omitempty"`
+	// CPUs, Memory and Disk override the template defaults; zero means "use the template default".
+	CPUs   int32   `json:"cpus,omitempty"`
+	Memory float32 `json:"memory,omitempty"` // GiB
+	Disk   float32 `json:"disk,omitempty"`   // GiB
+}
+
+// InstanceStatus is the response of GET /v1/instances/{name}; Instance is nil when the instance is not on the host.
+type InstanceStatus struct {
+	Instance  *limatype.Instance `json:"instance,omitempty"`
+	Operation *Operation         `json:"operation,omitempty"`
+}
+
+// OperationFailed reports whether the last operation settled with an error.
+func (s InstanceStatus) OperationFailed() bool {
+	return s.Operation != nil && s.Operation.Failed()
+}
+
+// OperationInProgress reports whether an operation is currently in flight.
+func (s InstanceStatus) OperationInProgress() bool {
+	return s.Operation != nil && s.Operation.State == OperationRunning
+}
+
+// OperationErrorMessage returns the failed operation's error.
+func (s InstanceStatus) OperationErrorMessage() string {
+	return s.Operation.Error
+}
+
+// ErrorResponse is the body of lima-agent error responses.
+type ErrorResponse struct {
+	Error string `json:"error"`
+}

@@ -1,0 +1,6 @@
+# Adds configuration for the API repository to the kustomized config.
+resources:
+# CRDs
+- bases/infrastructure.x-k8s.io_limamachines.yaml
+- bases/infrastructure.x-k8s.io_limamachinetemplates.yaml
+- bases/infrastructure.x-k8s.io_limaclusters.yaml

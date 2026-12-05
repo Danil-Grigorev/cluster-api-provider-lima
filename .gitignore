@@ -26,9 +26,20 @@ profile.cov
 go.work
 go.work.sum
 
+# Binaries and tools
+bin/
+tools/
+
+# Test artifacts
+cover.out
+*.test
+
 # env file
 .env
 
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Root-level build artifact
+/lima-agent

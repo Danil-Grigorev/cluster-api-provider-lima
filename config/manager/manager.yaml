@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    control-plane: controller-manager
+    cluster.x-k8s.io/provider: infrastructure-lima
+  name: cali-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller-manager
+  namespace: cali-system
+  labels:
+    control-plane: controller-manager
+    cluster.x-k8s.io/provider: infrastructure-lima
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      control-plane: controller-manager
+      cluster.x-k8s.io/provider: infrastructure-lima
+  template:
+    metadata:
+      labels:
+        control-plane: controller-manager
+        cluster.x-k8s.io/provider: infrastructure-lima
+    spec:
+      containers:
+      - command:
+        - /manager
+        args:
+        - --leader-elect
+        - --metrics-bind-address=127.0.0.1:8080
+        env:
+        # lima-agent endpoint. macOS/Docker Desktop:
+        - name: LIMA_AGENT_ENDPOINT
+          value: http://host.docker.internal:7788
+          # Linux/kind: use the kind network's gateway instead:
+          # value: http://172.18.0.1:7788
+        image: controller:latest
+        imagePullPolicy: IfNotPresent
+        name: manager
+        resources:
+          requests:
+            cpu: 100m
+            memory: 200Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+      securityContext:
+        runAsNonRoot: true
+      serviceAccountName: controller-manager
+      terminationGracePeriodSeconds: 10
