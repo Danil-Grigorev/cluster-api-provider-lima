@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -84,7 +83,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		if controllerutil.ContainsFinalizer(limamachine, MachineFinalizer) {
 			name := InstanceName(limamachine)
 			log.Info("Deleting Lima instance", "instance", name)
-			if err := r.LimaClient.Delete(ctx, name, false); err != nil && !isInstanceNotFound(err) {
+			if err := r.LimaClient.Delete(ctx, name); err != nil {
 				if errors.Is(err, limactl.ErrBusy) {
 					// Another operation (e.g. a start) is still in flight on the
 					// instance; retry once it settles.
@@ -126,7 +125,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		return ctrl.Result{}, err
 	}
 
-	// An operation can fail at any point (start, stop, delete), regardless
+	// An operation can fail at any point (start or delete), regardless
 	// of whether the instance exists. Report it in the status and return a
 	// custom error so the request is requeued with backoff.
 	if st.OperationFailed() {
@@ -136,10 +135,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		return ctrl.Result{}, &OperationError{Action: st.Operation.Action, Message: msg}
 	}
 
-	instance, err := st.LimaInstance()
-	if err != nil {
-		return ctrl.Result{}, err
-	}
+	instance := st.LimaInstance()
 
 	if instance == nil {
 		// The instance does not exist yet: create and start it; a busy
@@ -151,7 +147,6 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 			CPUs:      limamachine.Spec.Resources.CPUs,
 			MemoryGiB: quantityToGiB(limamachine.Spec.Resources.Memory),
 			DiskGiB:   quantityToGiB(limamachine.Spec.Resources.Disk),
-			Args:      limamachine.Spec.Args,
 		}); err != nil {
 			if errors.Is(err, limactl.ErrBusy) {
 				// Another operation (e.g. a delete) is still in flight; retry later.
@@ -163,7 +158,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
-	if !instance.IsRunning() {
+	if !limactl.IsRunning(instance) {
 		// The instance exists but is not running: an operation may still be
 		// settling, or the VM was stopped. Re-check later.
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
@@ -215,9 +210,4 @@ func quantityToGiB(q *resource.Quantity) float32 {
 		return 0
 	}
 	return float32(q.Value() / oneGiB.Value())
-}
-
-func isInstanceNotFound(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "does not exist") || strings.Contains(msg, "not found")
 }

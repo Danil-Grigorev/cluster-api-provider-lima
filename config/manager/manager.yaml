@@ -36,8 +36,10 @@ spec:
         # host-side lima-agent; the endpoint is the single integration
         # point. macOS/Docker Desktop:
         - --lima-agent-endpoint=http://host.docker.internal:7788
-        # Linux host with the agent socket mounted into the node instead:
-        # - --lima-agent-endpoint=unix:///lima-agent/agent.sock
+        # Linux host: pods can't reach the host loopback, so the agent
+        # listens on 0.0.0.0:7788 (or the gateway IP) and the endpoint is
+        # the kind network's gateway instead:
+        # - --lima-agent-endpoint=http://172.18.0.1:7788
         env:
         # The token is secret material: keep it in a Secret via env, never
         # in args.

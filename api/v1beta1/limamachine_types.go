@@ -36,11 +36,6 @@ type LimaMachineSpec struct {
 	// Resources describes the resources allocated to the Lima instance.
 	// +optional
 	Resources LimaMachineResources `json:"resources,omitempty"`
-
-	// Args are additional arguments passed verbatim to "limactl start".
-	// +optional
-	// +kubebuilder:validation:MaxItems:=32
-	Args []string `json:"args,omitempty"`
 }
 
 // LimaMachineResources defines the compute resources of a Lima instance.

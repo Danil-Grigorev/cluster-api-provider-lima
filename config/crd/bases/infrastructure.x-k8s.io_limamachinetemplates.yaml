@@ -57,13 +57,6 @@ spec:
                     description: Spec is the machine specification used to provision
                       Lima instances.
                     properties:
-                      args:
-                        description: Args are additional arguments passed verbatim
-                          to "limactl start".
-                        items:
-                          type: string
-                        maxItems: 32
-                        type: array
                       image:
                         default: default
                         description: |-

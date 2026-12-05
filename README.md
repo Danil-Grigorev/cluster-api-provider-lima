@@ -13,12 +13,13 @@ See [architecture.md](architecture.md) for the full design.
 - `api/v1beta1` — CRDs in the `infrastructure.x-k8s.io` group:
   `LimaCluster`, `LimaMachine`, `LimaMachineTemplate`.
 - `cloud/limactl` — the provider's contract: the `Client` interface,
-  `Instance`/`StartOptions` types, and the wire-protocol types shared
-  with the agent.
+  `StartOptions` type, and the wire-protocol types shared with the
+  agent; instances are Lima's own `limatype.Instance`.
 - `cloud/limactl/adapter` — the only `Client` implementation: routes
   requests to the host-side lima-agent over a Unix socket or HTTP.
-- `cmd/lima-agent` — the host-side daemon that executes `limactl` on
-  behalf of the manager (the "Docker daemon" of this provider).
+- `cmd/lima-agent` — the host-side daemon (the "Docker daemon" of this
+  provider): reads instances in-process via Lima's `pkg/store`, and
+  runs `limactl` for start/delete on behalf of the manager.
 - `controllers` — reconcilers that provision/delete Lima instances for
   `LimaMachine` objects created by the Cluster API core controllers.
 - `config`, `deploy` — kustomize manifests and kind development setup.
@@ -53,11 +54,29 @@ is the agent endpoint (env var or flag):
 ```sh
 # env var
 LIMA_AGENT_ENDPOINT=http://host.docker.internal:7788   # macOS / Docker Desktop
-LIMA_AGENT_ENDPOINT=unix:///lima-agent/agent.sock      # Linux host
+LIMA_AGENT_ENDPOINT=http://172.18.0.1:7788             # Linux / kind (gateway IP)
 
 # or flag
-./bin/manager --lima-agent-endpoint=unix:///lima-agent/agent.sock \
+./bin/manager --lima-agent-endpoint=$LIMA_AGENT_ENDPOINT \
   --lima-agent-token=$(cat ~/.lima-agent-token)
+```
+
+On Linux the whole dev setup differs in two ways: the agent must listen
+on an address reachable from the kind network (it can't use
+`127.0.0.1`, since pods can't reach the host's loopback), and the
+controller uses the kind network's gateway IP instead of
+`host.docker.internal`:
+
+```sh
+# macOS
+kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
+bin/lima-agent --listen 127.0.0.1:7788 --token-file ~/.lima-agent-token
+# controller endpoint: http://host.docker.internal:7788
+
+# Linux
+kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
+bin/lima-agent --listen 0.0.0.0:7788 --token-file ~/.lima-agent-token
+# controller endpoint: http://172.18.0.1:7788
 ```
 
 Handy targets:

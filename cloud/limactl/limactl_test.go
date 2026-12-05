@@ -18,13 +18,27 @@ package limactl
 
 import (
 	"testing"
+
+	"github.com/lima-vm/lima/v2/pkg/limatype"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
-func TestInstanceIsRunning(t *testing.T) {
-	if !(Instance{Status: "Running"}).IsRunning() {
-		t.Fatal("expected Running instance to report IsRunning")
-	}
-	if (Instance{Status: "Stopped"}).IsRunning() {
-		t.Fatal("expected Stopped instance not to report IsRunning")
-	}
+func TestLimactl(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "limactl suite")
 }
+
+var _ = Describe("IsRunning", func() {
+	It("reports a Running instance as running", func() {
+		Expect(IsRunning(&limatype.Instance{Status: limatype.StatusRunning})).To(BeTrue(), "an instance with status %q must report IsRunning", limatype.StatusRunning)
+	})
+
+	It("reports a Stopped instance as not running", func() {
+		Expect(IsRunning(&limatype.Instance{Status: limatype.StatusStopped})).To(BeFalse(), "an instance with status %q must not report IsRunning", limatype.StatusStopped)
+	})
+
+	It("reports a nil instance as not running", func() {
+		Expect(IsRunning(nil)).To(BeFalse(), "a nil instance must not report IsRunning")
+	})
+})

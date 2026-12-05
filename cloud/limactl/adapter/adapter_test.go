@@ -19,15 +19,22 @@ package adapter
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
+
+func TestAdapter(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "adapter suite")
+}
 
 // fakeAgent mimics lima-agent for testing: instances start out absent,
 // a start request flips them to Running after one poll, delete removes them.
@@ -41,21 +48,6 @@ type fakeAgent struct {
 
 func (f *fakeAgent) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
-		write(w, http.StatusOK, `{"version":"limactl version 2.3.0"}`)
-	})
-	mux.HandleFunc("GET /v1/instances", func(w http.ResponseWriter, _ *http.Request) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		items := []map[string]any{}
-		for name, inst := range f.instances {
-			inst["name"] = name
-			items = append(items, inst)
-		}
-		b, _ := json.Marshal(items)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(b)
-	})
 	mux.HandleFunc("GET /v1/instances/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		f.mu.Lock()
@@ -122,117 +114,75 @@ func (f *fakeAgent) handler() http.Handler {
 	return mux
 }
 
-func write(w http.ResponseWriter, code int, body string) {
-	w.WriteHeader(code)
-	_, _ = w.Write([]byte(body))
-}
-
-func newTestAdapter(t *testing.T) (*Adapter, *fakeAgent) {
-	t.Helper()
+// newTestAdapter returns an Adapter wired to a fake agent that requires
+// the "test-token" bearer token.
+func newTestAdapter(token string) (*Adapter, *fakeAgent, *httptest.Server) {
 	f := &fakeAgent{instances: map[string]map[string]any{}, opRunning: map[string]bool{}}
 	base := f.handler()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+		if got := r.Header.Get("Authorization"); got != "Bearer "+strings.TrimSpace(token) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		base.ServeHTTP(w, r)
 	}))
-	t.Cleanup(srv.Close)
-	a := New(srv.URL, "test-token")
-	return a, f
+	GinkgoHelper()
+	a := New(srv.URL, token)
+	return a, f, srv
 }
 
-func TestTokenIsTrimmed(t *testing.T) {
-	// Tokens read from files often carry a trailing newline; the adapter
-	// must trim it, otherwise the Authorization header is invalid.
-	f := &fakeAgent{instances: map[string]map[string]any{}, opRunning: map[string]bool{}}
-	srv := httptest.NewServer(f.handler())
-	t.Cleanup(srv.Close)
-	a := New(srv.URL, "test-token\n")
-	if _, err := a.Version(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-}
+var _ = Describe("Adapter", func() {
+	var (
+		a   *Adapter
+		f   *fakeAgent
+		srv *httptest.Server
+		ctx = context.Background()
+	)
 
-func TestVersion(t *testing.T) {
-	a, _ := newTestAdapter(t)
-	v, err := a.Version(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v != "limactl version 2.3.0" {
-		t.Fatalf("got %q", v)
-	}
-}
-
-func TestStartReturnsBusyOnConflict(t *testing.T) {
-	a, f := newTestAdapter(t)
-	// Simulate an operation already in flight: the first Start must
-	// return ErrBusy instead of blocking or failing the reconcile.
-	f.busyOnce = true
-	f.opRunning["vm1"] = true
-
-	err := a.Start(context.Background(), limactl.StartOptions{
-		Name:      "vm1",
-		Image:     "default",
-		CPUs:      2,
-		MemoryGiB: 4,
-		DiskGiB:   10,
+	BeforeEach(func() {
+		a, f, srv = newTestAdapter("test-token")
+		DeferCleanup(srv.Close)
 	})
-	if !errors.Is(err, limactl.ErrBusy) {
-		t.Fatalf("expected ErrBusy, got %v", err)
-	}
 
-	// Once the agent is free, Start is accepted and the instance shows up.
-	if err := a.Start(context.Background(), limactl.StartOptions{Name: "vm1", Image: "default"}); err != nil {
-		t.Fatal(err)
-	}
-	inst, err := a.Get(context.Background(), "vm1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !inst.IsRunning() {
-		t.Fatalf("expected running instance, got %+v", inst)
-	}
-}
+	It("trims tokens that carry a trailing newline", func() {
+		// Tokens read from files often carry a trailing newline; the
+		// adapter must trim it, otherwise the Authorization header is
+		// invalid.
+		a, _, srv := newTestAdapter("test-token\n")
+		DeferCleanup(srv.Close)
+		st, err := a.GetStatus(ctx, "vm1")
+		Expect(err).NotTo(HaveOccurred(), "GetStatus must succeed when the token is trimmed: %v", err)
+		Expect(st.Exists).To(BeFalse(), "a missing instance must report exists=false")
+	})
 
-func TestStartInvalidName(t *testing.T) {
-	a, _ := newTestAdapter(t)
-	err := a.Start(context.Background(), limactl.StartOptions{Name: "Bad_Name", Image: "default"})
-	if err == nil || !strings.Contains(err.Error(), "invalid Lima instance name") {
-		t.Fatalf("expected invalid name error, got %v", err)
-	}
-}
+	It("returns ErrBusy when an operation is already in flight", func() {
+		// Simulate an operation already in flight: the first Start must
+		// return ErrBusy instead of blocking or failing the reconcile.
+		f.busyOnce = true
+		f.opRunning["vm1"] = true
 
-func TestGetNotFound(t *testing.T) {
-	a, _ := newTestAdapter(t)
-	_, err := a.Get(context.Background(), "nope")
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if !strings.Contains(err.Error(), limactl.ErrInstanceNotFound.Error()) {
-		t.Fatalf("expected ErrInstanceNotFound, got %v", err)
-	}
-}
+		err := a.Start(ctx, limactl.StartOptions{
+			Name:      "vm1",
+			Image:     "default",
+			CPUs:      2,
+			MemoryGiB: 4,
+			DiskGiB:   10,
+		})
+		Expect(err).To(MatchError(limactl.ErrBusy), "Start while an operation is in flight must return ErrBusy, got: %v", err)
 
-func TestListAndDelete(t *testing.T) {
-	a, f := newTestAdapter(t)
-	ctx := context.Background()
-	if err := a.Start(ctx, limactl.StartOptions{Name: "vm2", Image: "default"}); err != nil {
-		t.Fatal(err)
-	}
-	instances, err := a.List(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(instances) != 1 || instances[0].Name != "vm2" {
-		t.Fatalf("unexpected list: %+v", instances)
-	}
-	f.mu.Lock()
-	delete(f.instances, "vm2") // simulate the host deleting it
-	f.mu.Unlock()
-	if err := a.Delete(ctx, "vm2", false); err != nil {
-		t.Fatal(err)
-	}
-}
+		// Once the agent is free, Start is accepted and the instance shows up.
+		Expect(a.Start(ctx, limactl.StartOptions{Name: "vm1", Image: "default"})).To(Succeed(), "Start must be accepted once the agent is free")
+		st, err := a.GetStatus(ctx, "vm1")
+		Expect(err).NotTo(HaveOccurred(), "GetStatus must succeed after a successful Start: %v", err)
+		Expect(limactl.IsRunning(st.LimaInstance())).To(BeTrue(), "expected a running instance, got %+v", st.LimaInstance())
+	})
+
+	It("deletes instances", func() {
+		Expect(a.Start(ctx, limactl.StartOptions{Name: "vm2", Image: "default"})).To(Succeed(), "Start of vm2 must be accepted by the fake agent")
+
+		f.mu.Lock()
+		delete(f.instances, "vm2") // simulate the host deleting it
+		f.mu.Unlock()
+		Expect(a.Delete(ctx, "vm2")).To(Succeed(), "Delete must be accepted even when the host already removed the instance")
+	})
+})

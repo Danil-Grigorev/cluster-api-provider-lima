@@ -57,13 +57,6 @@ spec:
               LimaMachineSpec defines the desired state of a Lima instance backing a
               CAPI Machine. It mirrors the way CAPD configures containers per machine.
             properties:
-              args:
-                description: Args are additional arguments passed verbatim to "limactl
-                  start".
-                items:
-                  type: string
-                maxItems: 32
-                type: array
               image:
                 default: default
                 description: |-

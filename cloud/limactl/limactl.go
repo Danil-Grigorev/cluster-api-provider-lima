@@ -29,31 +29,19 @@ package limactl
 import (
 	"context"
 	"errors"
-)
 
-// ErrInstanceNotFound is returned when the requested Lima instance does
-// not exist.
-var ErrInstanceNotFound = errors.New("lima instance not found")
+	"github.com/lima-vm/lima/v2/pkg/limatype"
+)
 
 // ErrBusy means an operation for this instance is still running on the
 // host; the caller should retry later.
 var ErrBusy = errors.New("lima-agent: operation in progress")
 
-// Instance is a Lima instance as reported by "limactl list".
-type Instance struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	CPUs   int    `json:"cpus"`
-	// Memory and Disk are reported by limactl in bytes.
-	Memory int64  `json:"memory"`
-	Disk   int64  `json:"disk"`
-	VmType string `json:"vmType"`
-	Arch   string `json:"arch"`
-}
-
-// IsRunning reports whether the instance is currently running.
-func (i Instance) IsRunning() bool {
-	return i.Status == "Running"
+// IsRunning reports whether the Lima instance is currently running.
+// The instance type itself is upstream's limatype.Instance, the same
+// struct "limactl list --json" marshals.
+func IsRunning(i *limatype.Instance) bool {
+	return i != nil && i.Status == limatype.StatusRunning
 }
 
 // StartOptions are the options used to create and start a Lima instance.
@@ -68,36 +56,24 @@ type StartOptions struct {
 	MemoryGiB float32
 	// DiskGiB is the disk size in GiB. 0 means "use the template default".
 	DiskGiB float32
-	// Args are extra arguments for "limactl start". Note: the lima-agent
-	// does not forward arbitrary arguments (security), so this is ignored
-	// in adapter mode.
-	Args []string
 }
 
 // Client is the interface used by the provider to manage Lima instances.
 // The only production implementation is cloud/limactl/adapter, which
 // routes requests to a host-side lima-agent.
 //
-// Start, Stop and Delete issue an operation on the host and return
+// Start and Delete issue an operation on the host and return
 // immediately; they do not wait for it to finish. If another operation
 // is already in flight for the instance, they return ErrBusy and the
 // caller is expected to requeue and retry. Callers observe progress
-// with Get/GetStatus.
+// with GetStatus.
 type Client interface {
-	// Version returns the limactl version string.
-	Version(ctx context.Context) (string, error)
-	// List returns all Lima instances.
-	List(ctx context.Context) ([]Instance, error)
-	// Get returns a single Lima instance, or ErrInstanceNotFound.
-	Get(ctx context.Context, name string) (*Instance, error)
 	// GetStatus returns the full instance status, including any operation
 	// in flight. Status.Exists is false when the instance is not present
 	// on the host.
 	GetStatus(ctx context.Context, name string) (*InstanceStatus, error)
-	// Start creates (if needed) and starts a Lima instance.
+	// Start creates and starts a Lima instance.
 	Start(ctx context.Context, opts StartOptions) error
-	// Stop stops a running Lima instance.
-	Stop(ctx context.Context, name string, force bool) error
 	// Delete removes a Lima instance.
-	Delete(ctx context.Context, name string, force bool) error
+	Delete(ctx context.Context, name string) error
 }

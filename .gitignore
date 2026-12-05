@@ -40,3 +40,6 @@ cover.out
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Root-level build artifact
+/lima-agent

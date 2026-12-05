@@ -24,8 +24,9 @@ limitations under the License.
 //
 //	// macOS / Docker Desktop:
 //	limaClient := adapter.New("http://host.docker.internal:7788", token)
-//	// Linux host, socket mounted into the pod:
-//	limaClient := adapter.New("unix:///lima-agent/agent.sock", token)
+//	// Linux / kind (pods can't reach the host loopback; use the kind
+//	// network's gateway IP):
+//	limaClient := adapter.New("http://172.18.0.1:7788", token)
 //
 // The agent executes operations asynchronously: Start, Stop and Delete
 // issue the operation and return immediately (ErrBusy when another
@@ -37,20 +38,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
-
-// nameRE is the instance name constraint enforced by lima-agent.
-var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Adapter is a limactl.Client that talks to a host-side lima-agent.
 type Adapter struct {
@@ -85,99 +81,22 @@ func New(endpoint, token string) *Adapter {
 	return a
 }
 
-// ErrBusy is an alias of limactl.ErrBusy, kept for callers that import
-// only the adapter package.
-var ErrBusy = limactl.ErrBusy
-
-// Version returns the limactl version as seen by the agent's host.
-func (a *Adapter) Version(ctx context.Context) (string, error) {
-	var out struct {
-		Version string `json:"version"`
-	}
-	if err := a.do(ctx, http.MethodGet, "/version", nil, &out, http.StatusOK); err != nil {
-		return "", err
-	}
-	return out.Version, nil
-}
-
-// List returns all Lima instances on the host.
-func (a *Adapter) List(ctx context.Context) ([]limactl.Instance, error) {
-	var out []limactl.Instance
-	if err := a.do(ctx, http.MethodGet, "/v1/instances", nil, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// Get returns a single Lima instance, or limactl.ErrInstanceNotFound.
-func (a *Adapter) Get(ctx context.Context, name string) (*limactl.Instance, error) {
-	st, err := a.GetStatus(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	instance, err := st.LimaInstance()
-	if err != nil {
-		return nil, err
-	}
-	if !st.Exists || instance == nil {
-		return nil, fmt.Errorf("%w: %q", limactl.ErrInstanceNotFound, name)
-	}
-	return instance, nil
-}
-
-// Start creates (if needed) and starts a Lima instance on the host. It
-// returns as soon as the operation is accepted; the caller observes
-// progress with GetStatus. ErrBusy is returned if another operation is
-// already running for the instance.
+// Start creates and starts a Lima instance on the host. It returns as
+// soon as the operation is accepted; limactl.ErrBusy if another
+// operation is in flight.
 func (a *Adapter) Start(ctx context.Context, opts limactl.StartOptions) error {
-	if !nameRE.MatchString(opts.Name) {
-		return fmt.Errorf("invalid Lima instance name %q: must match %s", opts.Name, nameRE)
-	}
-	body := limactl.StartRequest{Template: opts.Image}
-	if opts.CPUs > 0 {
-		body.CPUs = opts.CPUs
-	}
-	if opts.MemoryGiB > 0 {
-		body.Memory = opts.MemoryGiB
-	}
-	if opts.DiskGiB > 0 {
-		body.Disk = opts.DiskGiB
-	}
+	body := limactl.StartRequest{Template: opts.Image, CPUs: opts.CPUs, Memory: opts.MemoryGiB, Disk: opts.DiskGiB}
 	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+opts.Name+"/start", body, nil, http.StatusAccepted); err != nil {
-		if errors.Is(err, ErrBusy) {
-			return err
-		}
 		return fmt.Errorf("failed to start lima instance %q: %w", opts.Name, err)
 	}
 	return nil
 }
 
-// Stop stops a Lima instance on the host. It returns as soon as the
-// operation is accepted; ErrBusy if another operation is in flight.
-func (a *Adapter) Stop(ctx context.Context, name string, force bool) error {
-	if !nameRE.MatchString(name) {
-		return fmt.Errorf("invalid Lima instance name %q: must match %s", name, nameRE)
-	}
-	body := limactl.StopRequest{Force: force}
-	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/stop", body, nil, http.StatusAccepted); err != nil {
-		if errors.Is(err, ErrBusy) {
-			return err
-		}
-		return fmt.Errorf("failed to stop lima instance %q: %w", name, err)
-	}
-	return nil
-}
-
-// Delete removes a Lima instance from the host. It returns as soon as the
-// operation is accepted; ErrBusy if another operation is in flight.
-func (a *Adapter) Delete(ctx context.Context, name string, _ bool) error {
-	if !nameRE.MatchString(name) {
-		return fmt.Errorf("invalid Lima instance name %q: must match %s", name, nameRE)
-	}
+// Delete removes a Lima instance from the host. It returns as soon as
+// the operation is accepted; limactl.ErrBusy if another operation is in
+// flight.
+func (a *Adapter) Delete(ctx context.Context, name string) error {
 	if err := a.do(ctx, http.MethodDelete, "/v1/instances/"+name, nil, nil, http.StatusAccepted); err != nil {
-		if errors.Is(err, ErrBusy) {
-			return err
-		}
 		return fmt.Errorf("failed to delete lima instance %q: %w", name, err)
 	}
 	return nil
@@ -193,9 +112,9 @@ func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.Instance
 	return &st, nil
 }
 
-// do performs a request against the agent, accepting any of the given
-// success status codes. A 409 response is mapped to ErrBusy.
-func (a *Adapter) do(ctx context.Context, method, path string, in any, out any, want ...int) error {
+// do performs a request against the agent, expecting the given success
+// status code. A 409 response is mapped to limactl.ErrBusy.
+func (a *Adapter) do(ctx context.Context, method, path string, in any, out any, want int) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -220,16 +139,14 @@ func (a *Adapter) do(ctx context.Context, method, path string, in any, out any, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusConflict {
-		return ErrBusy
+		return limactl.ErrBusy
 	}
-	for _, code := range want {
-		if resp.StatusCode == code {
-			if out != nil {
-				return json.NewDecoder(resp.Body).Decode(out)
-			}
-			return nil
-		}
+	if resp.StatusCode != want {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("lima-agent %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
 	}
-	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return fmt.Errorf("lima-agent %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
 }

@@ -1,0 +1,141 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/lima-vm/lima/v2/pkg/store"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+)
+
+func TestLimaAgent(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "lima-agent suite")
+}
+
+var validLimaYAML = `
+arch: ` + hostArch() + `
+vmType: qemu
+cpus: 2
+memory: 4GiB
+disk: 20GiB
+images:
+- location: https://example.com/nowhere.img
+`
+
+func hostArch() string {
+	if runtime.GOARCH == "arm64" {
+		return "aarch64"
+	}
+	return runtime.GOARCH
+}
+
+// newTestLimaHome creates a LIMA_HOME with a valid instance ("good")
+// and a broken one ("broken", invalid YAML), and points the test at it.
+// The "missing" instance is deliberately absent.
+func newTestLimaHome() {
+	t := GinkgoT()
+	limaHome := t.TempDir()
+	t.Setenv("LIMA_HOME", limaHome)
+
+	if err := os.MkdirAll(filepath.Join(limaHome, "good"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(limaHome, "good", "lima.yaml"), []byte(validLimaYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(limaHome, "broken"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(limaHome, "broken", "lima.yaml"), []byte("arch: [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newAgent() *agent {
+	return &agent{ops: map[string]*limactl.Operation{}}
+}
+
+var _ = Describe("lima-agent", func() {
+	var a *agent
+
+	BeforeEach(func() {
+		newTestLimaHome()
+		a = newAgent()
+	})
+
+	Describe("HTTP handlers", func() {
+		var srv *httptest.Server
+
+		BeforeEach(func() {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /v1/instances/{name}", a.get)
+			srv = httptest.NewServer(mux)
+			DeferCleanup(srv.Close)
+		})
+
+		It("returns the record of an existing instance", func() {
+			resp, err := http.Get(srv.URL + "/v1/instances/good")
+			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/good must be reachable: %v", err)
+			defer resp.Body.Close()
+
+			var st limactl.InstanceStatus
+			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
+			Expect(st.Exists).To(BeTrue(), "an existing instance must report exists=true")
+			Expect(st.Instance).NotTo(BeNil(), "an existing instance must carry its record")
+			Expect(st.Instance.Name).To(Equal("good"), "the record must be the requested instance")
+		})
+
+		It("returns exists=false for a missing instance", func() {
+			resp, err := http.Get(srv.URL + "/v1/instances/missing")
+			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/missing must be reachable: %v", err)
+			defer resp.Body.Close()
+
+			var st limactl.InstanceStatus
+			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
+			Expect(st.Exists).To(BeFalse(), "a missing instance must report exists=false")
+			Expect(st.Instance).To(BeNil(), "a missing instance must not carry an instance record")
+		})
+
+		It("returns a broken instance with its errors", func() {
+			resp, err := http.Get(srv.URL + "/v1/instances/broken")
+			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/broken must be reachable: %v", err)
+			defer resp.Body.Close()
+
+			var st limactl.InstanceStatus
+			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
+			Expect(st.Exists).To(BeTrue(), "a broken instance still exists and must report exists=true")
+			Expect(st.Instance).NotTo(BeNil(), "a broken instance must carry its record")
+			Expect(st.Instance.Errors).NotTo(BeEmpty(), "the record must surface the YAML load error so clients can see why it is broken")
+		})
+
+		It("resolves LIMA_HOME through the store the same way", func() {
+			Expect(store.Directory()).NotTo(BeEmpty(), "store.Directory must resolve the LIMA_HOME set by the test")
+		})
+	})
+})

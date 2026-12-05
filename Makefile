@@ -38,7 +38,6 @@ KUBEBUILDER_ENVTEST_KUBERNETES_VERSION ?= 1.34.0
 LIMA_AGENT_PORT ?= 7788
 LIMA_AGENT_TOKEN_FILE ?= $(HOME)/.lima-agent-token
 LIMA_AGENT_LOG ?= $(BIN_DIR)/lima-agent.log
-LIMA_AGENT_TEMPLATES ?= default
 
 ##@ General
 
@@ -115,7 +114,6 @@ agent-start: build-agent agent-token ## Start the host-side lima-agent in the ba
 		echo "starting lima-agent (log: $(LIMA_AGENT_LOG))"; \
 		nohup $(BIN_DIR)/lima-agent --listen 127.0.0.1:$(LIMA_AGENT_PORT) \
 			--token-file $(LIMA_AGENT_TOKEN_FILE) \
-			--allow-templates $(LIMA_AGENT_TEMPLATES) \
 			> $(LIMA_AGENT_LOG) 2>&1 & \
 		for i in $$(seq 1 30); do \
 			curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 && break; \

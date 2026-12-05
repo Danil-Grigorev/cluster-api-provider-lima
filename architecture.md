@@ -29,7 +29,7 @@ flowchart TB
         REC --> ADAPTER
     end
 
-    ADAPTER -- "the ONLY integration point:<br/>LIMA_AGENT_ENDPOINT / --lima-agent-endpoint<br/>unix:///lima-agent/agent.sock&nbsp;&nbsp;(Linux)<br/>http://host.docker.internal:7788&nbsp;&nbsp;(macOS / Docker Desktop)" --> AGENT
+    ADAPTER -- "the ONLY integration point:<br/>LIMA_AGENT_ENDPOINT / --lima-agent-endpoint<br/>http://host.docker.internal:7788&nbsp;&nbsp;(macOS / Docker Desktop)<br/>http://172.18.0.1:7788&nbsp;&nbsp;(Linux, kind network gateway)" --> AGENT
 ```
 
 ## Components
@@ -37,9 +37,9 @@ flowchart TB
 | Component | Location | Role |
 |---|---|---|
 | CRDs | `api/v1beta1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate` (group `infrastructure.x-k8s.io`) |
-| Provider contract | `cloud/limactl` | `Client` interface, `Instance`/`StartOptions`, wire-protocol types (`StartRequest`, `StopRequest`, `InstanceStatus`, `Operation`, ...) |
+| Provider contract | `cloud/limactl` | `Client` interface, `StartOptions`, wire-protocol types (`StartRequest`, `StopRequest`, `InstanceStatus`, `Operation`, ...); instances are upstream `limatype.Instance` |
 | Adapter | `cloud/limactl/adapter` | The **only** `Client` implementation: translates interface calls into agent API requests |
-| lima-agent | `cmd/lima-agent` | Host-side daemon: validates requests, executes `limactl`, tracks async operations |
+| lima-agent | `cmd/lima-agent` | Host-side daemon: reads instances in-process via Lima's `pkg/store`; runs `limactl` for start/delete and tracks async operations |
 | Reconcilers | `controllers` | Provision/delete Lima instances for `LimaMachine` objects |
 | Manifests | `config`, `deploy` | kustomize CRDs/RBAC/manager, kind development setup |
 
@@ -50,9 +50,9 @@ flowchart TB
 ```go
 type Client interface {
     Version(ctx) (string, error)
-    List(ctx) ([]Instance, error)
-    Get(ctx, name) (*Instance, error)
-    Start(ctx, StartOptions) (*Instance, error)
+    List(ctx) ([]*limatype.Instance, error)
+    Get(ctx, name) (*limatype.Instance, error)
+    Start(ctx, StartOptions) error
     Stop(ctx, name, force bool) error
     Delete(ctx, name, force bool) error
 }
@@ -62,12 +62,16 @@ type Client interface {
   whether a VM lives behind a socket, and they never invoke `limactl`.
 - The **adapter** is the sole production implementation. Tests use fakes
   against the same interface.
+- **Instance data is upstream's `limatype.Instance`** — the very struct
+  `limactl list --json` marshals (`github.com/lima-vm/lima/v2`). The
+  agent reads instances in-process through Lima's `pkg/store` (no
+  subprocess, no stdout re-parsing); broken instances are reported with
+  their errors in `Instance.Errors` instead of a lossy exit code.
 - The **agent and adapter share the wire types** defined in
-  `cloud/limactl` (`StartRequest`, `StopRequest`, `InstanceStatus`,
-  `Operation`), so there is exactly one definition of the protocol.
-  Instance data is forwarded as the raw `limactl list --json` record
-  (`json.RawMessage`), decoded via `InstanceStatus.LimaInstance()` for
-  the modeled subset — no fields are lost in either direction.
+  `cloud/limactl` (`StartRequest`, `InstanceStatus`, `Operation`),
+  so there is exactly one definition of the protocol.
+  Start/delete still shell out to the `limactl` binary on the
+  host.
 
 There is deliberately **no local/exec implementation**: two
 implementations of the same interface drift in semantics (blocking vs.
@@ -107,20 +111,39 @@ flowchart LR
 → start agent (token at `~/.lima-agent-token`) → create secret → apply
 manager. The agent must run as the normal user (Lima refuses root).
 
-### Linux host
+### kind cluster on Linux
+
+Same kind config on both platforms. The difference: on Linux, kind pods
+can't reach the host's loopback, so the agent can't listen on
+`127.0.0.1`; it listens on an address visible from the kind network, and
+the controller uses the network's gateway IP instead of
+`host.docker.internal`.
 
 ```mermaid
 flowchart LR
-    POD["manager pod"] -- "Unix socket (mounted into node)" --> S["/tmp/lima-agent/agent.sock"] --> AG["lima-agent"] --> L["limactl"] --> VM["VM"]
+    POD["manager pod"] -- HTTP --> GW["172.18.0.1:7788<br/><i>kind network gateway</i>"] --> AG["lima-agent"] --> L["limactl"] --> VM["VM"]
 ```
 
-`deploy/kind-config.yaml` mounts the socket directory into the kind
-node; the manager uses `unix:///lima-agent/agent.sock`.
+```sh
+kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
+bin/lima-agent --listen 0.0.0.0:7788 --token-file ~/.lima-agent-token
+```
+
+Caveats:
+
+- `172.18.0.1` is the usual gateway, not a guaranteed one — verify with
+  `docker network inspect kind` if the controller can't connect.
+- `0.0.0.0` exposes the agent to the LAN; keep the token on. Listening on
+  `172.18.0.1:7788` instead avoids that, but the kind cluster must exist
+  before the agent starts.
+- A host firewall (ufw, firewalld) may need to allow port 7788 from the
+  Docker network.
 
 ### Manager on the host itself
 
-Identical to the Linux topology — the manager still goes through the
-agent over the socket. `make run` starts the agent if needed.
+Identical to macOS — the manager runs on the host and reaches the
+agent over loopback (`http://127.0.0.1:7788`). `make run` starts the
+agent if needed.
 
 ## Security model
 
@@ -145,7 +168,7 @@ follow `lima://<instance-name>`.
 
 ## Async semantics
 
-Agent operations (start/stop/delete) are asynchronous by design: VM
+Agent operations (start/delete) are asynchronous by design: VM
 lifecycle operations take minutes. The agent tracks the last operation
 per instance in memory; the adapter's `wait` loop polls until settled.
 Operation history is not persisted — after an agent restart, clients
@@ -217,9 +240,7 @@ Design decisions:
   `config/default` yet.
 - CAPI core integration (provider ID propagation, MachineSet flow) is
   not wired yet.
-- No TLS on the agent (loopback/VMI-internal traffic only for now).
-- `StartOptions.Args` is ignored in adapter mode by design (no arbitrary
-  argument forwarding).
+- No TLS on the agent (loopback / kind-bridge traffic only for now).
 - Operation state is in-memory only.
 - No webhooks yet.
 - Cluster endpoint LB VM not implemented yet: `LimaCluster` controller

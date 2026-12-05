@@ -17,59 +17,36 @@ limitations under the License.
 package limactl
 
 import (
-	"regexp"
 	"strings"
-	"testing"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
-var limaNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var _ = Describe("SanitizeInstanceName", func() {
+	DescribeTable("sanitizes namespace and name into a Lima-safe name",
+		func(namespace, name, want string) {
+			got := SanitizeInstanceName(namespace, name)
+			Expect(got).To(Equal(want), "SanitizeInstanceName(%q, %q) = %q, want %q", namespace, name, got, want)
+			Expect(got).To(MatchRegexp(`^[a-z0-9][a-z0-9-]{0,62}$`), "sanitized name %q must be a valid Lima instance name", got)
+			Expect(len(got)).To(BeNumerically("<=", MaxInstanceNameLen), "sanitized name %q is %d chars, must not exceed %d", got, len(got), MaxInstanceNameLen)
+		},
+		Entry("simple", "default", "quick-start-control-plane", "default-quick-start-control-plane"),
+		Entry("dots and upper-case", "Default", "My.Machine_1", "default-my-machine-1"),
+	)
 
-func TestSanitizeInstanceName(t *testing.T) {
-	tests := map[string]struct {
-		namespace string
-		name      string
-		want      string
-	}{
-		"simple": {
-			namespace: "default",
-			name:      "quick-start-control-plane",
-			want:      "default-quick-start-control-plane",
-		},
-		"dots-and-upper-case": {
-			namespace: "Default",
-			name:      "My.Machine_1",
-			want:      "default-my-machine-1",
-		},
-		"long-names-get-hashed-suffix": {
-			namespace: strings.Repeat("n", 40),
-			name:      strings.Repeat("m", 40),
-			want:      "", // checked below
-		},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			got := SanitizeInstanceName(tt.namespace, tt.name)
-			if tt.want != "" && got != tt.want {
-				t.Fatalf("got %q, want %q", got, tt.want)
-			}
-			if !limaNameRE.MatchString(got) {
-				t.Fatalf("result %q does not match %s", got, limaNameRE)
-			}
-			if len(got) > MaxInstanceNameLen {
-				t.Fatalf("result %q is longer than %d chars", got, MaxInstanceNameLen)
-			}
-		})
-	}
-}
+	It("hashes long names so the result stays unique and within the limit", func() {
+		got := SanitizeInstanceName(strings.Repeat("n", 40), strings.Repeat("m", 40))
+		Expect(got).To(MatchRegexp(`^[a-z0-9][a-z0-9-]{0,62}$`), "hashed name %q must be a valid Lima instance name", got)
+		Expect(len(got)).To(Equal(MaxInstanceNameLen), "hashed name %q is %d chars, want exactly %d (truncated body + hash suffix)", got, len(got), MaxInstanceNameLen)
+	})
 
-func TestSanitizeInstanceNameDeterministic(t *testing.T) {
-	a := SanitizeInstanceName("ns", strings.Repeat("x", 80))
-	b := SanitizeInstanceName("ns", strings.Repeat("x", 80))
-	if a != b {
-		t.Fatalf("expected deterministic result, got %q and %q", a, b)
-	}
-	c := SanitizeInstanceName("ns", strings.Repeat("x", 79)+"y")
-	if a == c {
-		t.Fatal("expected different names to produce different results")
-	}
-}
+	It("is deterministic", func() {
+		a := SanitizeInstanceName("ns", strings.Repeat("x", 80))
+		b := SanitizeInstanceName("ns", strings.Repeat("x", 80))
+		Expect(a).To(Equal(b), "SanitizeInstanceName must be deterministic for identical inputs")
+
+		c := SanitizeInstanceName("ns", strings.Repeat("x", 79)+"y")
+		Expect(a).NotTo(Equal(c), "SanitizeInstanceName must produce different names for different inputs (no hash collisions)")
+	})
+})
