@@ -61,6 +61,10 @@ help: ## Display this help.
 tidy: ## Run go tidy against the code.
 	go mod tidy
 
+.PHONY: fmt
+fmt: ## Run go fmt against the code.
+	go fmt ./...
+
 .PHONY: generate
 generate: $(CONTROLLER_GEN) ## Generate deepcopy code.
 	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
