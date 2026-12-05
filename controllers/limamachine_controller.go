@@ -29,16 +29,20 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	"sigs.k8s.io/cluster-api/util/finalizers"
 )
 
 // MachineFinalizer keeps the LimaMachine until its Lima instance is gone.
-const MachineFinalizer = "limamachine.infrastructure.x-k8s.io"
+const MachineFinalizer = "limamachine.infrastructure.cluster.x-k8s.io"
 
 // busyRetryDelay is how often to requeue while a Lima operation is in flight.
 const busyRetryDelay = 5 * time.Second
@@ -50,9 +54,11 @@ type LimaMachineReconciler struct {
 	LimaClient limactl.Client
 }
 
-// +kubebuilder:rbac:groups=infrastructure.x-k8s.io,resources=limamachines,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=infrastructure.x-k8s.io,resources=limamachines/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=infrastructure.x-k8s.io,resources=limamachines/finalizers,verbs=update
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachines,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachines/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachines/finalizers,verbs=update
+// +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=clusters;machines,verbs=get;list;watch
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachinetemplates,verbs=get;list;watch;patch
 
 func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (_ ctrl.Result, reterr error) {
 	log := log.FromContext(ctx)
@@ -70,12 +76,56 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		}
 	}()
 
+	// Fetch the Machine.
+	machine, err := util.GetOwnerMachine(ctx, r.Client, limamachine.ObjectMeta)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if machine == nil {
+		// Note: If ownerRef was not set, there is nothing to delete. Remove
+		// the finalizer so deletion can succeed; the deferred patch helper
+		// persists the change.
+		if !limamachine.DeletionTimestamp.IsZero() {
+			controllerutil.RemoveFinalizer(limamachine, MachineFinalizer)
+			return ctrl.Result{}, nil
+		}
+		log.Info("Waiting for Machine Controller to set OwnerRef on LimaMachine")
+		return ctrl.Result{}, nil
+	}
+
+	// Fetch the Cluster.
+	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, machine.ObjectMeta)
+	if err != nil {
+		log.Info("LimaMachine owner Machine is missing cluster label or cluster does not exist")
+		return ctrl.Result{}, err
+	}
+	if cluster == nil {
+		log.Info(fmt.Sprintf("Please associate this machine with a cluster using the label %s: <name of cluster>", clusterv1.ClusterNameLabel))
+		return ctrl.Result{}, nil
+	}
+
 	if !limamachine.DeletionTimestamp.IsZero() {
 		return r.reconcileDelete(ctx, limamachine)
 	}
 
-	if !controllerutil.ContainsFinalizer(limamachine, MachineFinalizer) {
-		controllerutil.AddFinalizer(limamachine, MachineFinalizer)
+	if finalizerAdded, err := finalizers.EnsureFinalizer(ctx, r.Client, limamachine, MachineFinalizer); err != nil || finalizerAdded {
+		return ctrl.Result{}, err
+	}
+
+	if !cluster.Spec.InfrastructureRef.IsDefined() {
+		log.Info("Cluster infrastructureRef is not available yet")
+		return ctrl.Result{}, nil
+	}
+
+	// Make sure bootstrap data is available and populated.
+	if machine.Spec.Bootstrap.DataSecretName == nil {
+		if !util.IsControlPlaneMachine(machine) && !conditions.IsTrue(cluster, clusterv1.ClusterControlPlaneInitializedCondition) {
+			log.Info("Waiting for the control plane to be initialized")
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingForControlPlaneInitialized, "Waiting for the control plane to be initialized")
+			return ctrl.Result{}, nil
+		}
+		log.Info("Waiting for the Bootstrap provider controller to set bootstrap data")
+		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingForBootstrapData, "Waiting for the Bootstrap provider controller to set bootstrap data")
 		return ctrl.Result{}, nil
 	}
 
@@ -122,7 +172,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	providerID := fmt.Sprintf("lima://%s", name)
-	limamachine.Status.ProviderID = &providerID
+	limamachine.Spec.ProviderID = providerID
 	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
 	return ctrl.Result{}, nil
 }
@@ -130,9 +180,6 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 // reconcileDelete removes the Lima instance and drops the finalizer once the instance is really gone.
 func (r *LimaMachineReconciler) reconcileDelete(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
-	if !controllerutil.ContainsFinalizer(limamachine, MachineFinalizer) {
-		return ctrl.Result{}, nil
-	}
 
 	name := InstanceName(limamachine)
 	log.Info("Deleting Lima instance", "instance", name)
@@ -156,7 +203,8 @@ func (r *LimaMachineReconciler) reconcileDelete(ctx context.Context, limamachine
 	return ctrl.Result{}, nil
 }
 
-// setReadyCondition sets the Ready condition and mirrors it into Status.Ready, which the core Machine controller consumes.
+// setReadyCondition sets the Ready condition and mirrors it into
+// Status.Initialization.Provisioned, which the core Machine controller consumes.
 func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.ConditionStatus, reason, message string) {
 	conditions.Set(limamachine, metav1.Condition{
 		Type:    infrav1alpha1.ReadyCondition,
@@ -164,12 +212,15 @@ func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.Con
 		Reason:  reason,
 		Message: message,
 	})
-	limamachine.Status.Ready = status == metav1.ConditionTrue
+	if status == metav1.ConditionTrue {
+		limamachine.Status.Initialization.Provisioned = new(true)
+	}
 }
 
 func (r *LimaMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&infrav1alpha1.LimaMachine{}).
+		Watches(&clusterv1.Machine{}, handler.EnqueueRequestsFromMapFunc(util.MachineToInfrastructureMapFunc(infrav1alpha1.GroupVersion.WithKind("LimaMachine")))).
 		Complete(reconcile.AsReconciler(r.Client, r))
 }
 

@@ -12,6 +12,15 @@ rules:
   - create
   - patch
 - apiGroups:
+  - cluster.x-k8s.io
+  resources:
+  - clusters
+  - machines
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - coordination.k8s.io
   resources:
   - leases
@@ -24,7 +33,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - infrastructure.x-k8s.io
+  - infrastructure.cluster.x-k8s.io
   resources:
   - limaclusters
   - limamachines
@@ -37,7 +46,14 @@ rules:
   - update
   - watch
 - apiGroups:
-  - infrastructure.x-k8s.io
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - limaclusters/finalizers
+  - limamachines/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
   resources:
   - limaclusters/status
   - limamachines/status
@@ -46,8 +62,11 @@ rules:
   - patch
   - update
 - apiGroups:
-  - infrastructure.x-k8s.io
+  - infrastructure.cluster.x-k8s.io
   resources:
-  - limamachines/finalizers
+  - limamachinetemplates
   verbs:
-  - update
+  - get
+  - list
+  - patch
+  - watch

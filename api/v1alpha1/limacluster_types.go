@@ -27,6 +27,7 @@ import (
 // +kubebuilder:resource:path=limaclusters,scope=Namespaced,shortName=lcl
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Cluster",type=string,JSONPath=`.metadata.labels.cluster\.x-k8s\.io/cluster-name`,description="Cluster"
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`,description="Ready"
 type LimaCluster struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -41,6 +42,24 @@ type LimaClusterSpec struct {
 
 // LimaClusterStatus defines the observed state of LimaCluster.
 type LimaClusterStatus struct {
+	// Initialization contains attributes describing the initialization
+	// of the LimaCluster.
+	// +optional
+	Initialization LimaClusterInitializationStatus `json:"initialization,omitempty,omitzero"`
+
+	// Conditions is the list of conditions observed on the LimaCluster.
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// LimaClusterInitializationStatus defines the initialization attributes
+// of a LimaCluster.
+type LimaClusterInitializationStatus struct {
+	// Provisioned is true when the LimaCluster has been provisioned.
+	// +optional
+	Provisioned *bool `json:"provisioned,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -55,4 +74,14 @@ type LimaClusterList struct {
 
 func init() {
 	SchemeBuilder.Register(&LimaCluster{}, &LimaClusterList{})
+}
+
+// GetConditions returns the list of conditions observed on the LimaCluster.
+func (limacluster *LimaCluster) GetConditions() []metav1.Condition {
+	return limacluster.Status.Conditions
+}
+
+// SetConditions sets the conditions on the LimaCluster.
+func (limacluster *LimaCluster) SetConditions(conditions []metav1.Condition) {
+	limacluster.Status.Conditions = conditions
 }

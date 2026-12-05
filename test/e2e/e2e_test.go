@@ -117,7 +117,7 @@ var _ = Describe("LimaMachine", func() {
 			if c := conditions.Get(machine, infrav1alpha1.ReadyCondition); c != nil && c.Reason == infrav1alpha1.ReasonOperationFailed {
 				return false, StopTrying(fmt.Sprintf("lima operation failed: %s", c.Message))
 			}
-			return conditions.IsTrue(machine, infrav1alpha1.ReadyCondition) && machine.Status.ProviderID != nil, nil
+			return conditions.IsTrue(machine, infrav1alpha1.ReadyCondition) && machine.Spec.ProviderID != "", nil
 		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeTrue(), "instance is not ready within %s", provisionTimeout)
 
 		Expect(k8s.Delete(ctx, machine)).To(Succeed())

@@ -36,7 +36,7 @@ flowchart TB
 
 | Component | Location | Role |
 |---|---|---|
-| CRDs | `api/v1alpha1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate` (group `infrastructure.x-k8s.io`) |
+| CRDs | `api/v1alpha1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate` (group `infrastructure.cluster.x-k8s.io`) |
 | Provider contract | `cloud/limactl` | `Client` interface, wire-protocol types (`StartRequest`, `InstanceStatus`, `Operation`, ...); instances are upstream `limatype.Instance` |
 | Adapter | `cloud/limactl/adapter` | The **only** `Client` implementation: translates interface calls into agent API requests |
 | lima-agent | `cmd/lima-agent` | Host-side daemon: reads instances in-process via Lima's `pkg/store`; runs `limactl` for start/delete and tracks async operations |

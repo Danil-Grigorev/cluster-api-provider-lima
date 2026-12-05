@@ -22,12 +22,15 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
-	"sigs.k8s.io/cluster-api/util/conditions"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
@@ -69,26 +72,58 @@ var _ = Describe("LimaMachineReconciler", func() {
 	)
 
 	var (
-		scheme  *runtime.Scheme
-		lima    *fakeLimaClient
-		r       *LimaMachineReconciler
-		machine *infrav1alpha1.LimaMachine
+		scheme       *runtime.Scheme
+		lima         *fakeLimaClient
+		r            *LimaMachineReconciler
+		cluster      *clusterv1.Cluster
+		ownerMachine *clusterv1.Machine
+		machine      *infrav1alpha1.LimaMachine
 	)
 
 	BeforeEach(func() {
 		scheme = runtime.NewScheme()
 		utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+		utilruntime.Must(clusterv1.AddToScheme(scheme))
 		utilruntime.Must(infrav1alpha1.AddToScheme(scheme))
+
+		// The reconciler fetches the Cluster the owner Machine belongs
+		// to; simulate both the cluster and its name label on the owner
+		// Machine so reconciliation proceeds.
+		cluster = &clusterv1.Cluster{}
+		cluster.Name = "test-cluster"
+		cluster.Namespace = namespace
+		cluster.Spec.InfrastructureRef = clusterv1.ContractVersionedObjectReference{
+			Kind:     "LimaCluster",
+			Name:     cluster.Name,
+			APIGroup: infrav1alpha1.GroupVersion.Group,
+		}
+
+		ownerMachine = &clusterv1.Machine{}
+		ownerMachine.Name = name
+		ownerMachine.Namespace = namespace
+		ownerMachine.UID = "11111111-1111-1111-1111-111111111111"
+		ownerMachine.Labels = map[string]string{clusterv1.ClusterNameLabel: cluster.Name}
+		// The reconciler waits for bootstrap data; simulate it being set
+		// so reconciliation proceeds past that gate.
+		ownerMachine.Spec.Bootstrap.DataSecretName = ptr.To("test-bootstrap")
 
 		machine = &infrav1alpha1.LimaMachine{}
 		machine.Name = name
 		machine.Namespace = namespace
+		machine.OwnerReferences = []metav1.OwnerReference{
+			{
+				APIVersion: clusterv1.GroupVersion.String(),
+				Kind:       "Machine",
+				Name:       ownerMachine.Name,
+				UID:        ownerMachine.UID,
+			},
+		}
 		controllerutil.AddFinalizer(machine, MachineFinalizer)
 
 		lima = &fakeLimaClient{}
 		k8s := fake.NewClientBuilder().
 			WithScheme(scheme).
-			WithObjects(machine).
+			WithObjects(cluster, ownerMachine, machine).
 			WithStatusSubresource(machine).
 			Build()
 		r = &LimaMachineReconciler{Client: k8s, Scheme: scheme, LimaClient: lima}
@@ -109,8 +144,8 @@ var _ = Describe("LimaMachineReconciler", func() {
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(conditions.Get(machine, infrav1alpha1.ReadyCondition)).NotTo(BeNil())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
-		Expect(machine.Status.Ready).To(BeFalse())
-		Expect(machine.Status.ProviderID).To(BeNil())
+		Expect(machine.Status.Initialization.Provisioned).To(BeNil())
+		Expect(machine.Spec.ProviderID).To(BeEmpty())
 	})
 
 	It("marks ready once the start operation succeeded and the instance is running", func(ctx context.Context) {
@@ -126,9 +161,10 @@ var _ = Describe("LimaMachineReconciler", func() {
 		Expect(res.RequeueAfter).To(BeZero())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeTrue(),
 			"reason: %s", conditions.GetReason(machine, infrav1alpha1.ReadyCondition))
-		Expect(machine.Status.Ready).To(BeTrue())
-		Expect(machine.Status.ProviderID).NotTo(BeNil())
-		Expect(*machine.Status.ProviderID).To(Equal("lima://" + instanceName))
+		Expect(machine.Status.Initialization.Provisioned).NotTo(BeNil())
+		Expect(*machine.Status.Initialization.Provisioned).To(BeTrue())
+		Expect(machine.Spec.ProviderID).NotTo(BeEmpty())
+		Expect(machine.Spec.ProviderID).To(Equal("lima://" + instanceName))
 	})
 
 	It("marks ready when no operation was ever issued and the instance is running", func(ctx context.Context) {
@@ -171,6 +207,6 @@ var _ = Describe("LimaMachineReconciler", func() {
 		res, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
-		Expect(machine.Status.Ready).To(BeFalse())
+		Expect(machine.Status.Initialization.Provisioned).To(BeNil())
 	})
 })

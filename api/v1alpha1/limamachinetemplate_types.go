@@ -31,7 +31,7 @@ type LimaMachineTemplateSpec struct {
 type LimaMachineTemplateResource struct {
 	// Standard object's metadata.
 	// +optional
-	ObjectMeta metav1.ObjectMeta `json:"metadata,omitempty"`
+	ObjectMeta metav1.ObjectMeta `json:"metadata,omitempty,omitzero"`
 
 	// Spec is the machine specification used to provision Lima instances.
 	Spec LimaMachineSpec `json:"spec"`
