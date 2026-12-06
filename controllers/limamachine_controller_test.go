@@ -22,6 +22,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -47,6 +48,7 @@ type fakeLimaClient struct {
 	status       *limactl.InstanceStatus
 	startErr     error
 	startCalled  bool
+	startReq     limactl.StartRequest
 	deleteCalled bool
 }
 
@@ -54,8 +56,9 @@ func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceSt
 	return f.status, nil
 }
 
-func (f *fakeLimaClient) Start(context.Context, string, limactl.StartRequest) error {
+func (f *fakeLimaClient) Start(_ context.Context, _ string, req limactl.StartRequest) error {
 	f.startCalled = true
+	f.startReq = req
 	return f.startErr
 }
 
@@ -121,9 +124,16 @@ var _ = Describe("LimaMachineReconciler", func() {
 		controllerutil.AddFinalizer(machine, MachineFinalizer)
 
 		lima = &fakeLimaClient{}
+		// The reconciler reads the bootstrap data secret when creating the
+		// instance; simulate it with a minimal secret carrying the "value" key.
+		bootstrapSecret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: *ownerMachine.Spec.Bootstrap.DataSecretName, Namespace: namespace},
+			Data:       map[string][]byte{"value": []byte("#cloud-config\n")},
+		}
+
 		k8s := fake.NewClientBuilder().
 			WithScheme(scheme).
-			WithObjects(cluster, ownerMachine, machine).
+			WithObjects(cluster, ownerMachine, machine, bootstrapSecret).
 			WithStatusSubresource(machine).
 			Build()
 		r = &LimaMachineReconciler{Client: k8s, Scheme: scheme, LimaClient: lima}
@@ -196,6 +206,9 @@ var _ = Describe("LimaMachineReconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(lima.startCalled).To(BeTrue())
+		// The bootstrap data secret value is passed as a data provision entry.
+		Expect(lima.startReq.Provision).To(HaveLen(1))
+		Expect(lima.startReq.Provision[0].Content).To(Equal("#cloud-config\n"))
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(conditions.GetReason(machine, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonCreating))
 	})

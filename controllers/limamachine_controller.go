@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -47,6 +48,10 @@ const MachineFinalizer = "limamachine.infrastructure.cluster.x-k8s.io"
 // busyRetryDelay is how often to requeue while a Lima operation is in flight.
 const busyRetryDelay = 5 * time.Second
 
+// bootstrapDataPath is the guest path the bootstrap data is written to.
+// The content is baked into the instance's config drive at creation time.
+const bootstrapDataPath = "/var/lib/capi/bootstrap-data"
+
 // LimaMachineReconciler provisions and deletes Lima instances for LimaMachine objects.
 type LimaMachineReconciler struct {
 	client.Client
@@ -59,6 +64,7 @@ type LimaMachineReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachines/finalizers,verbs=update
 // +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=clusters;machines,verbs=get;list;watch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachinetemplates,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
 func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (_ ctrl.Result, reterr error) {
 	log := log.FromContext(ctx)
@@ -151,11 +157,16 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	if st.Instance == nil {
 		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, "creating Lima instance")
 		log.Info("Creating Lima instance", "instance", name)
+		bootstrapData, err := r.getBootstrapData(ctx, limamachine.Namespace, *machine.Spec.Bootstrap.DataSecretName)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 		if err := r.LimaClient.Start(ctx, name, limactl.StartRequest{
-			Template: limamachine.Spec.Image,
-			CPUs:     limamachine.Spec.Resources.CPUs,
-			Memory:   quantityToGiB(limamachine.Spec.Resources.Memory),
-			Disk:     quantityToGiB(limamachine.Spec.Resources.Disk),
+			Template:  limamachine.Spec.Image,
+			CPUs:      limamachine.Spec.Resources.CPUs,
+			Memory:    quantityToGiB(limamachine.Spec.Resources.Memory),
+			Disk:      quantityToGiB(limamachine.Spec.Resources.Disk),
+			Provision: []limactl.Provision{{Mode: "data", Path: bootstrapDataPath, Content: bootstrapData}},
 		}); err != nil {
 			if errors.Is(err, limactl.ErrBusy) {
 				log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
@@ -237,4 +248,24 @@ func quantityToGiB(q *resource.Quantity) float32 {
 		return 0
 	}
 	return float32(q.Value() / oneGiB.Value())
+}
+
+// getBootstrapData reads the bootstrap data secret and returns its value.
+// The secret is created and owned by the bootstrap provider and its name is
+// propagated by the core Machine controller; the provider only consumes it.
+// Unlike the Docker provider, the data is not executed by the provider:
+// it is passed to the guest as a provision entry and becomes part of the
+// Lima template at creation time.
+func (r *LimaMachineReconciler) getBootstrapData(ctx context.Context, namespace, dataSecretName string) (string, error) {
+	s := &corev1.Secret{}
+	key := client.ObjectKey{Namespace: namespace, Name: dataSecretName}
+	if err := r.Get(ctx, key, s); err != nil {
+		return "", fmt.Errorf("failed to retrieve bootstrap data secret %s: %w", dataSecretName, err)
+	}
+
+	value, ok := s.Data["value"]
+	if !ok {
+		return "", fmt.Errorf("error retrieving bootstrap data: secret %s value key is missing", dataSecretName)
+	}
+	return string(value), nil
 }
