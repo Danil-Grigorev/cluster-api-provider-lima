@@ -38,7 +38,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
@@ -47,6 +46,7 @@ import (
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/test/framework"
 	"sigs.k8s.io/cluster-api/util/conditions"
 )
 
@@ -75,8 +75,10 @@ var (
 )
 
 func TestE2E(t *testing.T) {
-	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(clusterv1.AddToScheme(scheme))
+	// The CAPI test framework's default schemes cover the built-in groups
+	// (appsv1, corev1, ...) and clusterv1 the contract needs; the provider
+	// scheme is added on top.
+	framework.TryAddDefaultSchemes(scheme)
 	utilruntime.Must(infrav1alpha1.AddToScheme(scheme))
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "e2e suite")
