@@ -17,8 +17,6 @@
 package e2e
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,12 +33,10 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
@@ -50,6 +46,7 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	utilyaml "sigs.k8s.io/cluster-api/util/yaml"
 )
 
 const (
@@ -99,11 +96,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	if err := k8s.Get(ctx, client.ObjectKey{Name: controllerName, Namespace: controllerNS}, deploy); err != nil {
 		Fail("controller is not deployed; run 'make deploy' first: " + err.Error())
 	}
-	port := os.Getenv("LIMA_AGENT_PORT")
-	if port == "" {
-		port = "7788"
-	}
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%s/healthz", port))
+	resp, err := http.Get(agentURL("/healthz"))
 	if err != nil {
 		Fail("lima-agent is not running; run 'make agent-start' first: " + err.Error())
 	}
@@ -230,43 +223,14 @@ func applyTemplate(ctx SpecContext) {
 	if err != nil {
 		Fail("cannot read examples/cluster.yaml: " + err.Error())
 	}
-	for _, doc := range splitDocuments(data) {
-		jsonDoc, err := yaml.YAMLToJSON(doc)
-		if err != nil {
-			Fail("invalid YAML in examples/cluster.yaml: " + err.Error())
-		}
-		var objMap map[string]interface{}
-		if err := json.Unmarshal(jsonDoc, &objMap); err != nil {
-			Fail("invalid JSON in examples/cluster.yaml: " + err.Error())
-		}
-		obj := &unstructured.Unstructured{Object: objMap}
+	objs, err := utilyaml.ToUnstructured(data)
+	if err != nil {
+		Fail("invalid YAML in examples/cluster.yaml: " + err.Error())
+	}
+	for i := range objs {
+		obj := &objs[i]
 		Expect(k8s.Create(ctx, obj)).To(Succeed(), "creating %s %s", obj.GetKind(), obj.GetName())
 	}
-}
-
-// splitDocuments splits a multi-document YAML file on "---" separators.
-func splitDocuments(data []byte) [][]byte {
-	var docs [][]byte
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	var current []byte
-	flush := func() {
-		if len(bytes.TrimSpace(current)) > 0 {
-			docs = append(docs, current)
-		}
-		current = nil
-	}
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if bytes.Equal(bytes.TrimSpace(line), []byte("---")) {
-			flush()
-			continue
-		}
-		current = append(current, line...)
-		current = append(current, '\n')
-	}
-	flush()
-	return docs
 }
 
 // deleteClusterObjects deletes the template objects and everything the
@@ -367,13 +331,18 @@ func templateObjects() []client.Object {
 	}
 }
 
-// instanceStatus queries the host lima-agent for one instance.
-func instanceStatus(name string) (*limactl.InstanceStatus, error) {
+// agentURL builds the base URL of the host lima-agent.
+func agentURL(path string) string {
 	port := os.Getenv("LIMA_AGENT_PORT")
 	if port == "" {
 		port = "7788"
 	}
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%s/v1/instances/%s", port, name))
+	return fmt.Sprintf("http://127.0.0.1:%s%s", port, path)
+}
+
+// instanceStatus queries the host lima-agent for one instance.
+func instanceStatus(name string) (*limactl.InstanceStatus, error) {
+	resp, err := http.Get(agentURL("/v1/instances/" + name))
 	if err != nil {
 		return nil, err
 	}
