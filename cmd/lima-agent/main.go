@@ -161,6 +161,15 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	if req.Disk > 0 {
 		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
 	}
+	if len(req.Provision) > 0 {
+		entries, err := json.Marshal(req.Provision)
+		if err != nil {
+			return nil, err
+		}
+		// JSON literals are valid yq expression syntax; encoding/json
+		// handles the escaping of arbitrary content.
+		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
+	}
 	config := tmpl.Bytes
 	if len(exprs) > 0 {
 		if config, err = yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config); err != nil {

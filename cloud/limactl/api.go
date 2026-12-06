@@ -53,6 +53,23 @@ type StartRequest struct {
 	CPUs   int32   `json:"cpus,omitempty"`
 	Memory float32 `json:"memory,omitempty"` // GiB
 	Disk   float32 `json:"disk,omitempty"`   // GiB
+	// Provision is appended to the template's provision entries and
+	// baked into the instance's config drive at creation time.
+	Provision []Provision `json:"provision,omitempty"`
+}
+
+// Provision declaratively writes content to path inside the guest.
+type Provision struct {
+	// Mode is the provision mode; only "data" is supported for now.
+	Mode string `json:"mode"`
+	// Path is the absolute guest path to write to.
+	Path string `json:"path"`
+	// Content is the file content.
+	Content string `json:"content"`
+	// Owner is the chown owner string, e.g. "root:root"; defaults to "root:root".
+	Owner string `json:"owner,omitempty"`
+	// Permissions is the file mode, e.g. "0644".
+	Permissions string `json:"permissions,omitempty"`
 }
 
 // InstanceStatus is the response of GET /v1/instances/{name}; Instance is nil when the instance is not on the host.
