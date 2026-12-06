@@ -48,10 +48,6 @@ const MachineFinalizer = "limamachine.infrastructure.cluster.x-k8s.io"
 // busyRetryDelay is how often to requeue while a Lima operation is in flight.
 const busyRetryDelay = 5 * time.Second
 
-// bootstrapDataPath is the guest path the bootstrap data is written to.
-// The content is baked into the instance's config drive at creation time.
-const bootstrapDataPath = "/var/lib/capi/bootstrap-data"
-
 // LimaMachineReconciler provisions and deletes Lima instances for LimaMachine objects.
 type LimaMachineReconciler struct {
 	client.Client
@@ -161,17 +157,23 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		if err != nil {
 			return ctrl.Result{}, err
 		}
+		provisions, err := limactl.ConvertBootstrapData(bootstrapData)
+		if err != nil {
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
+			return ctrl.Result{}, err
+		}
 		if err := r.LimaClient.Start(ctx, name, limactl.StartRequest{
 			Template:  limamachine.Spec.Image,
 			CPUs:      limamachine.Spec.Resources.CPUs,
 			Memory:    quantityToGiB(limamachine.Spec.Resources.Memory),
 			Disk:      quantityToGiB(limamachine.Spec.Resources.Disk),
-			Provision: []limactl.Provision{{Mode: "data", Path: bootstrapDataPath, Content: bootstrapData}},
+			Provision: provisions,
 		}); err != nil {
 			if errors.Is(err, limactl.ErrBusy) {
 				log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
 				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 			}
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
@@ -253,9 +255,9 @@ func quantityToGiB(q *resource.Quantity) float32 {
 // getBootstrapData reads the bootstrap data secret and returns its value.
 // The secret is created and owned by the bootstrap provider and its name is
 // propagated by the core Machine controller; the provider only consumes it.
-// Unlike the Docker provider, the data is not executed by the provider:
-// it is passed to the guest as a provision entry and becomes part of the
-// Lima template at creation time.
+// The value is the CAPI cloud-config bootstrap data; it is translated into
+// Lima provision entries by limactl.ConvertBootstrapData and baked into the
+// instance's config drive at creation time.
 func (r *LimaMachineReconciler) getBootstrapData(ctx context.Context, namespace, dataSecretName string) (string, error) {
 	s := &corev1.Secret{}
 	key := client.ObjectKey{Namespace: namespace, Name: dataSecretName}

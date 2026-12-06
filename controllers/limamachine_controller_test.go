@@ -72,6 +72,21 @@ var _ = Describe("LimaMachineReconciler", func() {
 		instanceName = "default-test-machine"
 		name         = "test-machine"
 		namespace    = "default"
+
+		// testBootstrapData is a minimal CAPI KubeadmConfig cloud-config
+		// document, as produced by the kubeadm bootstrap provider.
+		testBootstrapData = `## template: jinja
+#cloud-config
+write_files:
+-   path: /run/kubeadm/kubeadm.yaml
+    owner: root:root
+    permissions: '0640'
+    content: |
+      ---
+      kind: InitConfiguration
+runcmd:
+  - "kubeadm init --config /run/kubeadm/kubeadm.yaml -v 5 && echo success > /run/cluster-api/bootstrap-success.complete"
+`
 	)
 
 	var (
@@ -125,10 +140,11 @@ var _ = Describe("LimaMachineReconciler", func() {
 
 		lima = &fakeLimaClient{}
 		// The reconciler reads the bootstrap data secret when creating the
-		// instance; simulate it with a minimal secret carrying the "value" key.
+		// instance; simulate it with a minimal secret carrying a CAPI
+		// cloud-config bootstrap document under the "value" key.
 		bootstrapSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: *ownerMachine.Spec.Bootstrap.DataSecretName, Namespace: namespace},
-			Data:       map[string][]byte{"value": []byte("#cloud-config\n")},
+			Data:       map[string][]byte{"value": []byte(testBootstrapData)},
 		}
 
 		k8s := fake.NewClientBuilder().
@@ -206,9 +222,13 @@ var _ = Describe("LimaMachineReconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(lima.startCalled).To(BeTrue())
-		// The bootstrap data secret value is passed as a data provision entry.
-		Expect(lima.startReq.Provision).To(HaveLen(1))
-		Expect(lima.startReq.Provision[0].Content).To(Equal("#cloud-config\n"))
+		// The bootstrap cloud-config is translated into data and system provisions.
+		Expect(lima.startReq.Provision).To(HaveLen(2))
+		Expect(lima.startReq.Provision[0].Mode).To(Equal("data"))
+		Expect(lima.startReq.Provision[0].Path).To(Equal("/run/kubeadm/kubeadm.yaml"))
+		Expect(lima.startReq.Provision[0].Content).To(Equal("---\nkind: InitConfiguration\n"))
+		Expect(lima.startReq.Provision[1].Mode).To(Equal("system"))
+		Expect(lima.startReq.Provision[1].Script).To(ContainSubstring("kubeadm init --config /run/kubeadm/kubeadm.yaml"))
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(conditions.GetReason(machine, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonCreating))
 	})

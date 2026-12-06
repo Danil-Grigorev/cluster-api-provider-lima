@@ -58,18 +58,21 @@ type StartRequest struct {
 	Provision []Provision `json:"provision,omitempty"`
 }
 
-// Provision declaratively writes content to path inside the guest.
+// Provision declares guest-side work baked into the instance's config drive:
+// either a file written to path ("data" mode) or a shell script to run ("system" mode).
 type Provision struct {
-	// Mode is the provision mode; only "data" is supported for now.
+	// Mode is the provision mode; "data" or "system".
 	Mode string `json:"mode"`
-	// Path is the absolute guest path to write to.
-	Path string `json:"path"`
-	// Content is the file content.
-	Content string `json:"content"`
+	// Path is the absolute guest path to write to; required in "data" mode.
+	Path string `json:"path,omitempty"`
+	// Content is the file content; required in "data" mode.
+	Content string `json:"content,omitempty"`
 	// Owner is the chown owner string, e.g. "root:root"; defaults to "root:root".
 	Owner string `json:"owner,omitempty"`
 	// Permissions is the file mode, e.g. "0644".
 	Permissions string `json:"permissions,omitempty"`
+	// Script is the shell script to run; required in "system" mode.
+	Script string `json:"script,omitempty"`
 }
 
 // InstanceStatus is the response of GET /v1/instances/{name}; Instance is nil when the instance is not on the host.

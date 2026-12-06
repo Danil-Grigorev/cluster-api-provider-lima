@@ -118,7 +118,7 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req limactl.StartRequest
 	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
