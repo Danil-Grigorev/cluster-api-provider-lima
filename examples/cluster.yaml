@@ -1,9 +1,16 @@
-apiVersion: cluster.x-k8s.io/v1alpha1
+apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
 metadata:
   name: quick-start
   namespace: default
 spec:
+  # The KCP controller refuses to create control plane Machines without a
+  # valid endpoint. The Lima provider does not expose the workload API
+  # endpoint yet (the control plane VM's address is dynamic), so this is a
+  # placeholder until the provider sets it.
+  controlPlaneEndpoint:
+    host: quick-start-control-plane
+    port: 6443
   clusterNetwork:
     pods:
       cidrBlocks:
@@ -12,44 +19,45 @@ spec:
       cidrBlocks:
       - 10.128.0.0/12
   controlPlaneRef:
-    apiVersion: controlplane.cluster.x-k8s.io/v1alpha1
+    apiGroup: controlplane.cluster.x-k8s.io
     kind: KubeadmControlPlane
     name: quick-start-control-plane
   infrastructureRef:
-    apiVersion: infrastructure.x-k8s.io/v1alpha1
+    apiGroup: infrastructure.cluster.x-k8s.io
     kind: LimaCluster
     name: quick-start
 ---
-apiVersion: infrastructure.x-k8s.io/v1alpha1
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaCluster
 metadata:
   name: quick-start
   namespace: default
 spec: {}
 ---
-apiVersion: controlplane.cluster.x-k8s.io/v1alpha1
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
 kind: KubeadmControlPlane
 metadata:
   name: quick-start-control-plane
   namespace: default
 spec:
   replicas: 1
-  version: v1.34.0
-  infrastructureTemplate:
-    apiVersion: infrastructure.x-k8s.io/v1alpha1
-    kind: LimaMachineTemplate
-    name: quick-start-control-plane
+  version: v1.37.0
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: LimaMachineTemplate
+        name: quick-start-control-plane
   kubeadmConfigSpec:
     initConfiguration:
       nodeRegistration:
         kubeletExtraArgs:
-          node-labels: "ingress-ready=true"
-    joinConfiguration:
-      nodeRegistration: {}
+        - name: node-labels
+          value: ingress-ready=true
     preKubeadmCommands:
     - echo "Hello, from Lima!"
 ---
-apiVersion: infrastructure.x-k8s.io/v1alpha1
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaMachineTemplate
 metadata:
   name: quick-start-control-plane
@@ -63,7 +71,7 @@ spec:
         memory: 4Gi
         disk: 20Gi
 ---
-apiVersion: cluster.x-k8s.io/v1alpha1
+apiVersion: cluster.x-k8s.io/v1beta2
 kind: MachineDeployment
 metadata:
   name: quick-start-md-0
@@ -76,15 +84,18 @@ spec:
   template:
     spec:
       clusterName: quick-start
-      version: v1.34.0
+      version: v1.37.0
       infrastructureRef:
-        apiVersion: infrastructure.x-k8s.io/v1alpha1
+        apiGroup: infrastructure.cluster.x-k8s.io
         kind: LimaMachineTemplate
         name: quick-start-worker
       bootstrap:
-        dataSecretName: quick-start-md-0
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: quick-start-worker
 ---
-apiVersion: infrastructure.x-k8s.io/v1alpha1
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaMachineTemplate
 metadata:
   name: quick-start-worker
@@ -97,3 +108,13 @@ spec:
         cpus: 2
         memory: 2Gi
         disk: 10Gi
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: quick-start-worker
+  namespace: default
+spec:
+  template:
+    spec:
+      format: cloud-config

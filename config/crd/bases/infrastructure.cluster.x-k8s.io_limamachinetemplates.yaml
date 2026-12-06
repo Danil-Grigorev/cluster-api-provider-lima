@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: limamachinetemplates.infrastructure.x-k8s.io
+  name: limamachinetemplates.infrastructure.cluster.x-k8s.io
 spec:
-  group: infrastructure.x-k8s.io
+  group: infrastructure.cluster.x-k8s.io
   names:
     kind: LimaMachineTemplate
     listKind: LimaMachineTemplateList
@@ -63,6 +63,12 @@ spec:
                           Image is the Lima instance template to start the instance from:
                           a built-in template name (e.g. "default", "debian"), a path to a
                           Lima yaml file or a URL.
+                        type: string
+                      providerID:
+                        description: |-
+                          ProviderID is the provider ID of the Lima instance, in the format
+                          "lima://<instance-name>". It is set by the provider once the
+                          instance has been created.
                         type: string
                       resources:
                         description: Resources describes the resources allocated to

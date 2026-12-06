@@ -6,6 +6,8 @@
 #     the runner; see https://lima-vm.io/docs/examples/gha/)
 #   - kind is installed by helm/kind-action (install only); the e2e
 #     suite dumps its own diagnostics on failure
+#   - helm is installed by Azure/setup-helm (make deploy installs the
+#     CAPI operator and its default providers with it)
 #   - Docker is preinstalled on GitHub-hosted ubuntu runners
 #
 # Both stages live in one workflow because GitHub Actions has no
@@ -58,6 +60,9 @@ jobs:
         uses: helm/kind-action@v1.15.2
         with:
           install_only: "true"
+
+      - name: Install helm
+        uses: azure/setup-helm@v5.1.0
 
       - name: Install Lima
         uses: lima-vm/lima-actions/setup@v1

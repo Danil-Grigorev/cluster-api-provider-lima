@@ -45,6 +45,16 @@ const (
 	// the last host-side operation failed; the condition message carries
 	// the reported error.
 	ReasonOperationFailed = "OperationFailed"
+
+	// ReasonWaitingForControlPlaneInitialized reports the Ready condition
+	// as False while the control plane is not initialized yet and the
+	// bootstrap data is not available.
+	ReasonWaitingForControlPlaneInitialized = "WaitingForControlPlaneInitialized"
+
+	// ReasonWaitingForBootstrapData reports the Ready condition as False
+	// because the bootstrap provider controller has not set the bootstrap
+	// data yet.
+	ReasonWaitingForBootstrapData = "WaitingForBootstrapData"
 )
 
 // LimaMachineSpec defines the desired state of a LimaMachine.
@@ -55,6 +65,12 @@ type LimaMachineSpec struct {
 	// +optional
 	// +kubebuilder:default:=default
 	Image string `json:"image,omitempty"`
+
+	// ProviderID is the provider ID of the Lima instance, in the format
+	// "lima://<instance-name>". It is set by the provider once the
+	// instance has been created.
+	// +optional
+	ProviderID string `json:"providerID,omitempty"`
 
 	// Resources describes the resources allocated to the Lima instance.
 	// +optional
@@ -82,16 +98,10 @@ type LimaMachineResources struct {
 
 // LimaMachineStatus defines the observed state of LimaMachine.
 type LimaMachineStatus struct {
-	// ProviderID is the provider ID of the Lima instance, in the format
-	// "lima://<instance-name>". It is set by the provider once the
-	// instance has been created.
+	// Initialization contains attributes describing the initialization
+	// of the LimaMachine.
 	// +optional
-	ProviderID *string `json:"providerID,omitempty"`
-
-	// Ready is true when the Lima instance is running and reachable; it
-	// mirrors the Ready condition.
-	// +optional
-	Ready bool `json:"ready,omitempty"`
+	Initialization LimaMachineInitializationStatus `json:"initialization,omitempty,omitzero"`
 
 	// Conditions is the list of conditions observed on the LimaMachine.
 	// +optional
@@ -100,11 +110,20 @@ type LimaMachineStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
+// LimaMachineInitializationStatus defines the initialization attributes
+// of a LimaMachine.
+type LimaMachineInitializationStatus struct {
+	// Provisioned is true when the Lima instance has been provisioned,
+	// i.e. it is running and reachable.
+	// +optional
+	Provisioned *bool `json:"provisioned,omitempty"`
+}
+
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=limamachines,scope=Namespaced,shortName=lm
 // +kubebuilder:subresource:status
-// +kubebuilder:printcolumn:name="ProviderID",type=string,JSONPath=`.status.providerID`,description="Provider ID"
-// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.ready`,description="Ready"
+// +kubebuilder:printcolumn:name="ProviderID",type=string,JSONPath=`.spec.providerID`,description="Provider ID"
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`,description="Ready"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=`.metadata.creationTimestamp`
 
 // LimaMachine is the Schema for the limamachines API: a single Lima VM

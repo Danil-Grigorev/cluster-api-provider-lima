@@ -10,7 +10,7 @@ See [architecture.md](architecture.md) for the full design.
 
 ## Components
 
-- `api/v1alpha1` — CRDs in the `infrastructure.x-k8s.io` group:
+- `api/v1alpha1` — CRDs in the `infrastructure.cluster.x-k8s.io` group:
   `LimaCluster`, `LimaMachine`, `LimaMachineTemplate`.
 - `cloud/limactl` — the provider's contract: the `Client` interface and
   the wire-protocol types shared with the agent; instances are Lima's
@@ -40,7 +40,8 @@ make build build-agent
 # Run unit tests
 make test
 
-# Full dev loop: kind cluster + image + host agent + controller
+# Full dev loop: kind cluster + CAPI operator (core and kubeadm providers
+# via helm) + image + host agent + controller
 make deploy
 
 # Or run the manager directly against the cluster in ~/.kube/config
