@@ -45,6 +45,8 @@ import (
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
+	bootstrapv1 "sigs.k8s.io/cluster-api/api/bootstrap/kubeadm/v1beta2"
+	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
 	"sigs.k8s.io/cluster-api/util/conditions"
@@ -119,14 +121,10 @@ var _ = Describe("examples/cluster.yaml", func() {
 		applyTemplate(ctx)
 
 		By("reaching the Provisioned phase")
-		Eventually(func() string {
-			cluster := &clusterv1.Cluster{}
-			if err := k8s.Get(ctx, client.ObjectKey{Name: clusterName, Namespace: namespace}, cluster); err != nil {
-				return err.Error()
-			}
-			return cluster.Status.Phase
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).
-			Should(Equal(string(clusterv1.ClusterPhaseProvisioned)), "cluster phase is not Provisioned")
+		framework.WaitForClusterToProvision(ctx, framework.WaitForClusterToProvisionInput{
+			Getter:  k8s,
+			Cluster: &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+		}, provisionTimeout, pollInterval)
 
 		By("marking the LimaCluster ready and provisioned")
 		Eventually(func() (string, error) {
@@ -274,15 +272,7 @@ func splitDocuments(data []byte) [][]byte {
 // deleteClusterObjects deletes the template objects and everything the
 // controllers created for them. Missing objects are not an error.
 func deleteClusterObjects(ctx context.Context) {
-	for _, obj := range []client.Object{
-		&clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-		&infrav1alpha1.LimaCluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-		&clusterv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-md-0", Namespace: namespace}},
-		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
-		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
-		gvkObject("controlplane.cluster.x-k8s.io/v1beta2", "KubeadmControlPlane", clusterName+"-control-plane", namespace),
-		gvkObject("bootstrap.cluster.x-k8s.io/v1beta2", "KubeadmConfigTemplate", clusterName+"-worker", namespace),
-	} {
+	for _, obj := range templateObjects() {
 		deleteIfExists(ctx, obj)
 	}
 	// Controller-created objects (Machines, MachineSets, LimaMachines)
@@ -310,15 +300,7 @@ func deleteClusterObjects(ctx context.Context) {
 // their deletion with a create.
 func waitForClusterGone(ctx context.Context) {
 	Eventually(func() (string, error) {
-		for _, obj := range []client.Object{
-			&clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-			&infrav1alpha1.LimaCluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-			&clusterv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-md-0", Namespace: namespace}},
-			&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
-			&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
-			gvkObject("controlplane.cluster.x-k8s.io/v1beta2", "KubeadmControlPlane", clusterName+"-control-plane", namespace),
-			gvkObject("bootstrap.cluster.x-k8s.io/v1beta2", "KubeadmConfigTemplate", clusterName+"-worker", namespace),
-		} {
+		for _, obj := range templateObjects() {
 			if err := k8s.Get(ctx, client.ObjectKeyFromObject(obj), obj); err == nil {
 				return fmt.Sprintf("%s %s still present", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName()), nil
 			} else if !errors.IsNotFound(err) {
@@ -369,18 +351,20 @@ func deleteIfExists(ctx context.Context, obj client.Object) {
 	}
 }
 
-// gvkObject builds an unstructured object reference for a GVK that is
-// not registered in the test scheme (KCP and KubeadmConfigTemplate live
-// in separate modules).
-func gvkObject(apiVersion, kind, name, namespace string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": apiVersion,
-		"kind":       kind,
-		"metadata": map[string]interface{}{
-			"name":      name,
-			"namespace": namespace,
-		},
-	}}
+// templateObjects returns every object of examples/cluster.yaml as a
+// typed client object, in deletion order: template roots first, then the
+// objects they reference. The kubeadm types are registered by the CAPI
+// framework's default scheme (framework.TryAddDefaultSchemes).
+func templateObjects() []client.Object {
+	return []client.Object{
+		&clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+		&infrav1alpha1.LimaCluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+		&clusterv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-md-0", Namespace: namespace}},
+		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
+		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
+		&controlplanev1.KubeadmControlPlane{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
+		&bootstrapv1.KubeadmConfigTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
+	}
 }
 
 // instanceStatus queries the host lima-agent for one instance.
