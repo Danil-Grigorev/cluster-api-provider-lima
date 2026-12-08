@@ -57,8 +57,9 @@ const (
 	instancePrefix = namespace + "-" + clusterName + "-"
 
 	// Budgets keep the whole suite within a few minutes. A cold run
-	// (image download + boot) can exceed the old budget on slow CI
-	// runners, so the provision budget leaves generous headroom.
+	// (image download + boot + the node template's apt-get install of
+	// kubelet/kubeadm) dominates, so the provision budget leaves
+	// headroom for that.
 	provisionTimeout = 8 * time.Minute
 	deleteTimeout    = 150 * time.Second
 	leftoverTimeout  = 60 * time.Second

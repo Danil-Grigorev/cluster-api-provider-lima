@@ -43,6 +43,7 @@ func addToScheme(scheme *runtime.Scheme) error {
 		&LimaCluster{}, &LimaClusterList{},
 		&LimaMachine{}, &LimaMachineList{},
 		&LimaMachineTemplate{}, &LimaMachineTemplateList{},
+		&LimaVMTemplate{}, &LimaVMTemplateList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 
