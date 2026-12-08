@@ -210,8 +210,16 @@ capi-operator: ## Install cert-manager and the Cluster API operator.
 		$(if $(CAIO_SET),--set $(CAIO_SET),) \
 		--wait --timeout $(CAPI_OP_TIMEOUT)
 
+.PHONY: wait-capi
+wait-capi: ## Wait until the Cluster API operator has installed the CAPI CRDs.
+	@for crd in clusters.cluster.x-k8s.io machines.cluster.x-k8s.io machinedeployments.cluster.x-k8s.io kubeadmcontrolplanes.controlplane.cluster.x-k8s.io kubeadmconfigtemplates.bootstrap.cluster.x-k8s.io; do \
+		echo "waiting for CRD $$crd"; \
+		until kubectl get crd $$crd >/dev/null 2>&1; do sleep 2; done; \
+		kubectl wait --for=condition=Established --timeout=$(CAPI_OP_TIMEOUT) crd/$$crd; \
+	done
+
 .PHONY: deploy
-deploy: manifests kind-cluster capi-operator docker-build kind-load agent-start deploy-controller ## Full dev loop: kind cluster, CAPI operator, image, host lima-agent, controller.
+deploy: manifests kind-cluster capi-operator wait-capi docker-build kind-load agent-start deploy-controller ## Full dev loop: kind cluster, CAPI operator, image, host lima-agent, controller.
 
 ##@ Dependencies
 
