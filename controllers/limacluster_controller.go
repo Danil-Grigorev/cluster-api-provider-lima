@@ -48,6 +48,8 @@ type LimaClusterReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters/finalizers,verbs=update
 
+// Reconcile manages the finalizer and reports the cluster-level
+// provisioning status.
 func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infrav1alpha1.LimaCluster) (_ ctrl.Result, reterr error) {
 	log := log.FromContext(ctx)
 

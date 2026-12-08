@@ -38,6 +38,12 @@ KUSTOMIZE_BIN := kustomize
 KUSTOMIZE := $(abspath $(TOOLS_BIN_DIR)/$(KUSTOMIZE_BIN)-$(KUSTOMIZE_VER))
 KUSTOMIZE_PKG := sigs.k8s.io/kustomize/kustomize/v5
 
+GOLANGCI_LINT_VER := v2.15.0
+GOLANGCI_LINT_BIN := golangci-lint
+GOLANGCI_LINT := $(abspath $(TOOLS_BIN_DIR)/$(GOLANGCI_LINT_BIN)-$(GOLANGCI_LINT_VER))
+GOLANGCI_LINT_PKG := github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+# Toolchain golangci-lint must be built with; matches the go directive.
+GO_TOOLCHAIN_VER := $(shell awk '/^go /{print $$2; exit}' go.mod)
 # Kubernetes version used by envtest-based integration tests.
 KUBEBUILDER_ENVTEST_KUBERNETES_VERSION ?= 1.34.0
 
@@ -91,6 +97,13 @@ manifests: $(CONTROLLER_GEN) ## Generate RBAC roles and CRD manifests.
 vet: ## Run go vet against code.
 	go vet ./...
 
+.PHONY: lint
+lint: $(GOLANGCI_LINT) ## Run golangci-lint against the code.
+	$(GOLANGCI_LINT) run
+
+.PHONY: lint-fix
+lint-fix: $(GOLANGCI_LINT) ## Run golangci-lint and apply automatic fixes.
+	$(GOLANGCI_LINT) run --fix
 .PHONY: test
 test: vet ## Run tests.
 	go test ./... -coverprofile=cover.out -covermode=atomic
@@ -225,3 +238,13 @@ $(KUSTOMIZE): | $(TOOLS_BIN_DIR)
 	GOBIN=$(TOOLS_BIN_DIR) go install -ldflags="-w" $(KUSTOMIZE_PKG)@$(KUSTOMIZE_VER); \
 	rm -rf $$TMP_DIR; \
 	mv $(TOOLS_BIN_DIR)/kustomize $(KUSTOMIZE)
+
+# Build golangci-lint with the toolchain the module targets: the binary
+# refuses to lint modules whose go directive is newer than its own build,
+# and GOTOOLCHAIN=auto would silently pick the older system Go.
+$(GOLANGCI_LINT): | $(TOOLS_BIN_DIR)
+	TMP_DIR=$$(mktemp -d); cd $$TMP_DIR; \
+	go mod init tmp; \
+	GOTOOLCHAIN=go$(GO_TOOLCHAIN_VER) GOBIN=$(TOOLS_BIN_DIR) go install -ldflags="-w" $(GOLANGCI_LINT_PKG)@$(GOLANGCI_LINT_VER); \
+	rm -rf $$TMP_DIR; \
+	mv $(TOOLS_BIN_DIR)/golangci-lint $(GOLANGCI_LINT)

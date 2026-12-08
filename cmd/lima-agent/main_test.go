@@ -105,7 +105,7 @@ var _ = Describe("lima-agent", func() {
 		It("returns the record of an existing instance", func() {
 			resp, err := http.Get(srv.URL + "/v1/instances/good")
 			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/good must be reachable: %v", err)
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 
 			var st limactl.InstanceStatus
 			Expect(json.UnmarshalRead(resp.Body, &st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
@@ -116,7 +116,7 @@ var _ = Describe("lima-agent", func() {
 		It("returns exists=false for a missing instance", func() {
 			resp, err := http.Get(srv.URL + "/v1/instances/missing")
 			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/missing must be reachable: %v", err)
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 
 			var st limactl.InstanceStatus
 			Expect(json.UnmarshalRead(resp.Body, &st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
@@ -126,7 +126,7 @@ var _ = Describe("lima-agent", func() {
 		It("returns a broken instance with its errors", func() {
 			resp, err := http.Get(srv.URL + "/v1/instances/broken")
 			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/broken must be reachable: %v", err)
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 
 			var st limactl.InstanceStatus
 			Expect(json.UnmarshalRead(resp.Body, &st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")

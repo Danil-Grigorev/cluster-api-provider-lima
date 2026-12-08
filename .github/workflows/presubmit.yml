@@ -31,6 +31,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Lint
+        run: make lint
+
       - name: Unit tests
         # The e2e suite is behind the "e2e" build tag and is excluded
         # here; it runs in the e2e job below.

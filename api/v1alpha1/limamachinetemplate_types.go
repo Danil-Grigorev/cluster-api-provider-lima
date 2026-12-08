@@ -58,7 +58,3 @@ type LimaMachineTemplateList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []LimaMachineTemplate `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&LimaMachineTemplate{}, &LimaMachineTemplateList{})
-}

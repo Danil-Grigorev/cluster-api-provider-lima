@@ -146,10 +146,6 @@ type LimaMachineList struct {
 	Items           []LimaMachine `json:"items"`
 }
 
-func init() {
-	SchemeBuilder.Register(&LimaMachine{}, &LimaMachineList{})
-}
-
 // GetConditions returns the list of conditions observed on the
 // LimaMachine. It implements the conditions.Getter interface of
 // sigs.k8s.io/cluster-api/util/conditions.

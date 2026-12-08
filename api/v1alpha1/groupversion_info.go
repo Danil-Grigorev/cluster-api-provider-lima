@@ -24,7 +24,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"sigs.k8s.io/controller-runtime/pkg/scheme"
 )
 
 var (
@@ -32,14 +31,20 @@ var (
 	GroupVersion = schema.GroupVersion{Group: "infrastructure.cluster.x-k8s.io", Version: "v1alpha1"}
 
 	// SchemeBuilder is used to add go types to the GroupVersionKind scheme.
-	SchemeBuilder = &scheme.Builder{GroupVersion: GroupVersion}
+	SchemeBuilder = runtime.NewSchemeBuilder(addToScheme)
 
 	// AddToScheme adds the types in this group-version to the given scheme.
-	AddToScheme = func(s *runtime.Scheme) error {
-		if err := SchemeBuilder.AddToScheme(s); err != nil {
-			return err
-		}
-		metav1.AddToGroupVersion(s, GroupVersion)
-		return nil
-	}
+	AddToScheme = SchemeBuilder.AddToScheme
 )
+
+// addToScheme registers every API type of this group version.
+func addToScheme(scheme *runtime.Scheme) error {
+	scheme.AddKnownTypes(GroupVersion,
+		&LimaCluster{}, &LimaClusterList{},
+		&LimaMachine{}, &LimaMachineList{},
+		&LimaMachineTemplate{}, &LimaMachineTemplateList{},
+	)
+	metav1.AddToGroupVersion(scheme, GroupVersion)
+
+	return nil
+}

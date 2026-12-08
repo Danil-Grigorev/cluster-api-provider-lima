@@ -63,6 +63,8 @@ type LimaMachineReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachinetemplates,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
+// Reconcile provisions the Lima instance backing the machine and keeps
+// its Ready condition in sync.
 func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (_ ctrl.Result, reterr error) {
 	log := log.FromContext(ctx)
 
@@ -238,6 +240,7 @@ func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.Con
 	}
 }
 
+// SetupWithManager watches LimaMachines and their owner Machines.
 func (r *LimaMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&infrav1alpha1.LimaMachine{}).

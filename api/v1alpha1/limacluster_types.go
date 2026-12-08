@@ -37,8 +37,7 @@ type LimaCluster struct {
 }
 
 // LimaClusterSpec defines the desired state of LimaCluster.
-type LimaClusterSpec struct {
-}
+type LimaClusterSpec struct{}
 
 // LimaClusterStatus defines the observed state of LimaCluster.
 type LimaClusterStatus struct {
@@ -70,10 +69,6 @@ type LimaClusterList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []LimaCluster `json:"items"`
-}
-
-func init() {
-	SchemeBuilder.Register(&LimaCluster{}, &LimaClusterList{})
 }
 
 // GetConditions returns the list of conditions observed on the LimaCluster.
