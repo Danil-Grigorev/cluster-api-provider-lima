@@ -75,13 +75,6 @@ jobs:
           path: ~/.cache/lima
           key: lima-${{ steps.lima.outputs.version }}
 
-      - name: Clean up from previous runs
-        # Best effort: the runner may have a stale cluster/agent/instances.
-        run: |
-          make agent-stop || true
-          make kind-delete || true
-          limactl list --quiet | xargs -r -n1 limactl delete --force || true
-
       - name: Deploy (kind cluster, image, lima-agent, controller)
         run: make deploy
 

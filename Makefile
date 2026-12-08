@@ -204,7 +204,7 @@ capi-operator: ## Install cert-manager and the Cluster API operator.
 	$(HELM) repo update
 	$(HELM) upgrade --install cert-manager jetstack/cert-manager \
 		--namespace cert-manager --create-namespace \
-		--set installCRDs=true --wait --timeout $(CAPI_OP_TIMEOUT)
+		--set crds.enabled=true --wait --timeout $(CAPI_OP_TIMEOUT)
 	$(HELM) upgrade --install capi-operator capi-operator/cluster-api-operator \
 		--namespace $(CAPI_OP_NAMESPACE) --create-namespace \
 		$(if $(CAIO_SET),--set $(CAIO_SET),) \
