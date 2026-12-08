@@ -17,7 +17,7 @@ limitations under the License.
 package main
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,7 +48,10 @@ images:
 `
 
 func hostArch() string {
-	if runtime.GOARCH == "arm64" {
+	switch runtime.GOARCH {
+	case "amd64":
+		return "x86_64"
+	case "arm64":
 		return "aarch64"
 	}
 	return runtime.GOARCH
@@ -105,7 +108,7 @@ var _ = Describe("lima-agent", func() {
 			defer resp.Body.Close()
 
 			var st limactl.InstanceStatus
-			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
+			Expect(json.UnmarshalRead(resp.Body, &st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
 			Expect(st.Instance).NotTo(BeNil(), "an existing instance must carry its record")
 			Expect(st.Instance.Name).To(Equal("good"), "the record must be the requested instance")
 		})
@@ -116,7 +119,7 @@ var _ = Describe("lima-agent", func() {
 			defer resp.Body.Close()
 
 			var st limactl.InstanceStatus
-			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
+			Expect(json.UnmarshalRead(resp.Body, &st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
 			Expect(st.Instance).To(BeNil(), "a missing instance must not carry an instance record")
 		})
 
@@ -126,7 +129,7 @@ var _ = Describe("lima-agent", func() {
 			defer resp.Body.Close()
 
 			var st limactl.InstanceStatus
-			Expect(json.NewDecoder(resp.Body).Decode(&st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
+			Expect(json.UnmarshalRead(resp.Body, &st)).To(Succeed(), "the get response must decode into limactl.InstanceStatus")
 			Expect(st.Instance).NotTo(BeNil(), "a broken instance must carry its record")
 			Expect(st.Instance.Errors).NotTo(BeEmpty(), "the record must surface the YAML load error so clients can see why it is broken")
 		})

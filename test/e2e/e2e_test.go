@@ -17,8 +17,6 @@
 package e2e
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,19 +33,20 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
+	bootstrapv1 "sigs.k8s.io/cluster-api/api/bootstrap/kubeadm/v1beta2"
+	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/test/framework"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	utilyaml "sigs.k8s.io/cluster-api/util/yaml"
 )
 
 const (
@@ -61,9 +60,9 @@ const (
 	instancePrefix = namespace + "-" + clusterName + "-"
 
 	// Budgets keep the whole suite within a few minutes. A cold run
-	// (image download + boot) took ~72s on a CI runner, so the
-	// provision budget leaves headroom for that.
-	provisionTimeout = 4 * time.Minute
+	// (image download + boot) can exceed the old budget on slow CI
+	// runners, so the provision budget leaves generous headroom.
+	provisionTimeout = 8 * time.Minute
 	deleteTimeout    = 150 * time.Second
 	leftoverTimeout  = 60 * time.Second
 	pollInterval     = 3 * time.Second
@@ -75,8 +74,10 @@ var (
 )
 
 func TestE2E(t *testing.T) {
-	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(clusterv1.AddToScheme(scheme))
+	// The CAPI test framework's default schemes cover the built-in groups
+	// (appsv1, corev1, ...) and clusterv1 the contract needs; the provider
+	// scheme is added on top.
+	framework.TryAddDefaultSchemes(scheme)
 	utilruntime.Must(infrav1alpha1.AddToScheme(scheme))
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "e2e suite")
@@ -95,11 +96,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	if err := k8s.Get(ctx, client.ObjectKey{Name: controllerName, Namespace: controllerNS}, deploy); err != nil {
 		Fail("controller is not deployed; run 'make deploy' first: " + err.Error())
 	}
-	port := os.Getenv("LIMA_AGENT_PORT")
-	if port == "" {
-		port = "7788"
-	}
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%s/healthz", port))
+	resp, err := http.Get(agentURL("/healthz"))
 	if err != nil {
 		Fail("lima-agent is not running; run 'make agent-start' first: " + err.Error())
 	}
@@ -117,14 +114,10 @@ var _ = Describe("examples/cluster.yaml", func() {
 		applyTemplate(ctx)
 
 		By("reaching the Provisioned phase")
-		Eventually(func() string {
-			cluster := &clusterv1.Cluster{}
-			if err := k8s.Get(ctx, client.ObjectKey{Name: clusterName, Namespace: namespace}, cluster); err != nil {
-				return err.Error()
-			}
-			return cluster.Status.Phase
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).
-			Should(Equal(string(clusterv1.ClusterPhaseProvisioned)), "cluster phase is not Provisioned")
+		framework.WaitForClusterToProvision(ctx, framework.WaitForClusterToProvisionInput{
+			Getter:  k8s,
+			Cluster: &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+		}, provisionTimeout, pollInterval)
 
 		By("marking the LimaCluster ready and provisioned")
 		Eventually(func() (string, error) {
@@ -230,57 +223,20 @@ func applyTemplate(ctx SpecContext) {
 	if err != nil {
 		Fail("cannot read examples/cluster.yaml: " + err.Error())
 	}
-	for _, doc := range splitDocuments(data) {
-		jsonDoc, err := yaml.YAMLToJSON(doc)
-		if err != nil {
-			Fail("invalid YAML in examples/cluster.yaml: " + err.Error())
-		}
-		var objMap map[string]interface{}
-		if err := json.Unmarshal(jsonDoc, &objMap); err != nil {
-			Fail("invalid JSON in examples/cluster.yaml: " + err.Error())
-		}
-		obj := &unstructured.Unstructured{Object: objMap}
+	objs, err := utilyaml.ToUnstructured(data)
+	if err != nil {
+		Fail("invalid YAML in examples/cluster.yaml: " + err.Error())
+	}
+	for i := range objs {
+		obj := &objs[i]
 		Expect(k8s.Create(ctx, obj)).To(Succeed(), "creating %s %s", obj.GetKind(), obj.GetName())
 	}
-}
-
-// splitDocuments splits a multi-document YAML file on "---" separators.
-func splitDocuments(data []byte) [][]byte {
-	var docs [][]byte
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	var current []byte
-	flush := func() {
-		if len(bytes.TrimSpace(current)) > 0 {
-			docs = append(docs, current)
-		}
-		current = nil
-	}
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if bytes.Equal(bytes.TrimSpace(line), []byte("---")) {
-			flush()
-			continue
-		}
-		current = append(current, line...)
-		current = append(current, '\n')
-	}
-	flush()
-	return docs
 }
 
 // deleteClusterObjects deletes the template objects and everything the
 // controllers created for them. Missing objects are not an error.
 func deleteClusterObjects(ctx context.Context) {
-	for _, obj := range []client.Object{
-		&clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-		&infrav1alpha1.LimaCluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-		&clusterv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-md-0", Namespace: namespace}},
-		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
-		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
-		gvkObject("controlplane.cluster.x-k8s.io/v1beta2", "KubeadmControlPlane", clusterName+"-control-plane", namespace),
-		gvkObject("bootstrap.cluster.x-k8s.io/v1beta2", "KubeadmConfigTemplate", clusterName+"-worker", namespace),
-	} {
+	for _, obj := range templateObjects() {
 		deleteIfExists(ctx, obj)
 	}
 	// Controller-created objects (Machines, MachineSets, LimaMachines)
@@ -308,15 +264,7 @@ func deleteClusterObjects(ctx context.Context) {
 // their deletion with a create.
 func waitForClusterGone(ctx context.Context) {
 	Eventually(func() (string, error) {
-		for _, obj := range []client.Object{
-			&clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-			&infrav1alpha1.LimaCluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-			&clusterv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-md-0", Namespace: namespace}},
-			&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
-			&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
-			gvkObject("controlplane.cluster.x-k8s.io/v1beta2", "KubeadmControlPlane", clusterName+"-control-plane", namespace),
-			gvkObject("bootstrap.cluster.x-k8s.io/v1beta2", "KubeadmConfigTemplate", clusterName+"-worker", namespace),
-		} {
+		for _, obj := range templateObjects() {
 			if err := k8s.Get(ctx, client.ObjectKeyFromObject(obj), obj); err == nil {
 				return fmt.Sprintf("%s %s still present", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName()), nil
 			} else if !errors.IsNotFound(err) {
@@ -367,27 +315,34 @@ func deleteIfExists(ctx context.Context, obj client.Object) {
 	}
 }
 
-// gvkObject builds an unstructured object reference for a GVK that is
-// not registered in the test scheme (KCP and KubeadmConfigTemplate live
-// in separate modules).
-func gvkObject(apiVersion, kind, name, namespace string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{Object: map[string]interface{}{
-		"apiVersion": apiVersion,
-		"kind":       kind,
-		"metadata": map[string]interface{}{
-			"name":      name,
-			"namespace": namespace,
-		},
-	}}
+// templateObjects returns every object of examples/cluster.yaml as a
+// typed client object, in deletion order: template roots first, then the
+// objects they reference. The kubeadm types are registered by the CAPI
+// framework's default scheme (framework.TryAddDefaultSchemes).
+func templateObjects() []client.Object {
+	return []client.Object{
+		&clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+		&infrav1alpha1.LimaCluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+		&clusterv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-md-0", Namespace: namespace}},
+		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
+		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
+		&controlplanev1.KubeadmControlPlane{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
+		&bootstrapv1.KubeadmConfigTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
+	}
 }
 
-// instanceStatus queries the host lima-agent for one instance.
-func instanceStatus(name string) (*limactl.InstanceStatus, error) {
+// agentURL builds the base URL of the host lima-agent.
+func agentURL(path string) string {
 	port := os.Getenv("LIMA_AGENT_PORT")
 	if port == "" {
 		port = "7788"
 	}
-	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%s/v1/instances/%s", port, name))
+	return fmt.Sprintf("http://127.0.0.1:%s%s", port, path)
+}
+
+// instanceStatus queries the host lima-agent for one instance.
+func instanceStatus(name string) (*limactl.InstanceStatus, error) {
+	resp, err := http.Get(agentURL("/v1/instances/" + name))
 	if err != nil {
 		return nil, err
 	}

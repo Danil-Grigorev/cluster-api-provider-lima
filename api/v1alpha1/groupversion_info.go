@@ -21,6 +21,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/scheme"
 )
@@ -33,5 +35,11 @@ var (
 	SchemeBuilder = &scheme.Builder{GroupVersion: GroupVersion}
 
 	// AddToScheme adds the types in this group-version to the given scheme.
-	AddToScheme = SchemeBuilder.AddToScheme
+	AddToScheme = func(s *runtime.Scheme) error {
+		if err := SchemeBuilder.AddToScheme(s); err != nil {
+			return err
+		}
+		metav1.AddToGroupVersion(s, GroupVersion)
+		return nil
+	}
 )
