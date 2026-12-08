@@ -1,0 +1,64 @@
+version: "2"
+
+linters:
+  enable:
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - gocognit
+    - gocritic
+    - gocyclo
+    - godoclint
+    - loggercheck
+    - misspell
+    - nilerr
+    - nilnil
+    - noctx
+    - revive
+    - unconvert
+    - unparam
+    - usestdlibvars
+  settings:
+    # gocritic runs with its default checks (style and diagnostic).
+    gocritic:
+      enabled-tags:
+        - style
+        - diagnostic
+      disabled-checks:
+        # The CAPI convention of binding log := log.FromContext(ctx)
+        # shadows the package name on purpose.
+        - importShadow
+    gocyclo:
+      min-complexity: 30
+    gocognit:
+      min-complexity: 40
+    revive:
+      rules:
+        # Ginkgo/Gomega suites read best with dot imports; that is a
+        # deliberate style choice here.
+        - name: dot-imports
+          disabled: true
+        # Only the API packages carry package docs; main and the
+        # controllers package are documented at the type level.
+        - name: package-comments
+          disabled: true
+
+  exclusions:
+    rules:
+      # controller-gen output is not ours to style.
+      - path: zz_generated\.deepcopy\.go
+        linters:
+          - revive
+          - errcheck
+
+formatters:
+  # gofumpt is a strict superset of gofmt.
+  enable:
+    - gofumpt
+    - goimports
+
+issues:
+  # Report every issue instead of stopping at the first 3 per linter; the
+  # list is small enough to fix in one pass.
+  max-issues-per-linter: 0
+  max-same-issues: 0

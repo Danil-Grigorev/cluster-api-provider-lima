@@ -15,7 +15,7 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -69,28 +69,33 @@ func main() {
 
 	a := &agent{binary: path, opTimeout: *opTimeout, ops: map[string]*limactl.Operation{}}
 
-	ln, err := net.Listen("tcp", *listen)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listen)
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /v1/instances/{name}", a.get)
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
 
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 	go func() {
 		<-ctx.Done()
 		shutdown, c := context.WithTimeout(context.Background(), 5*time.Second)
 		defer c()
+		//nolint:contextcheck // the shutdown deadline must outlive the cancelled parent context
 		_ = srv.Shutdown(shutdown)
 	}()
+
 	log.Printf("lima-agent listening on %s (limactl: %s)", ln.Addr(), path)
-	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+
+	err = srv.Serve(ln)
+	cancel()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }
@@ -118,11 +123,12 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req limactl.StartRequest
 	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
 	}
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
 	a.launch(w, name, "start", func(ctx context.Context) error {
 		inst, err := a.createInstance(ctx, name, req)
 		if err != nil {
@@ -161,6 +167,13 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	if req.Disk > 0 {
 		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
 	}
+	if len(req.Provision) > 0 {
+		entries, err := json.Marshal(req.Provision)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
+	}
 	config := tmpl.Bytes
 	if len(exprs) > 0 {
 		if config, err = yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config); err != nil {
@@ -172,6 +185,7 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 
 func (a *agent) del(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
 	a.launch(w, name, "delete", func(ctx context.Context) error {
 		inst, err := store.Inspect(ctx, name)
 		if errors.Is(err, os.ErrNotExist) {
@@ -231,7 +245,7 @@ func (a *agent) launch(w http.ResponseWriter, name, action string, run func(cont
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	_ = json.MarshalWrite(w, v)
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {

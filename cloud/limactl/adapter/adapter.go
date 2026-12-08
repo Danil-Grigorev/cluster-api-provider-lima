@@ -81,7 +81,7 @@ func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.Instance
 
 // do performs a request against the agent; a 409 response maps to
 // limactl.ErrBusy.
-func (a *Adapter) do(ctx context.Context, method, path string, in any, out any, want int) error {
+func (a *Adapter) do(ctx context.Context, method, path string, in, out any, want int) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -101,7 +101,7 @@ func (a *Adapter) do(ctx context.Context, method, path string, in any, out any, 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusConflict {
 		return limactl.ErrBusy
 	}

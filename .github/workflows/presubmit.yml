@@ -31,6 +31,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Lint
+        run: make lint
+
       - name: Unit tests
         # The e2e suite is behind the "e2e" build tag and is excluded
         # here; it runs in the e2e job below.
@@ -59,6 +62,9 @@ jobs:
         with:
           install_only: "true"
 
+      - name: Install helm
+        uses: azure/setup-helm@v5.1.0
+
       - name: Install Lima
         uses: lima-vm/lima-actions/setup@v1
         id: lima
@@ -68,13 +74,6 @@ jobs:
         with:
           path: ~/.cache/lima
           key: lima-${{ steps.lima.outputs.version }}
-
-      - name: Clean up from previous runs
-        # Best effort: the runner may have a stale cluster/agent/instances.
-        run: |
-          make agent-stop || true
-          make kind-delete || true
-          limactl list --quiet | xargs -r -n1 limactl delete --force || true
 
       - name: Deploy (kind cluster, image, lima-agent, controller)
         run: make deploy

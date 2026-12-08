@@ -4,36 +4,33 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: limamachines.infrastructure.x-k8s.io
+  name: limaclusters.infrastructure.cluster.x-k8s.io
 spec:
-  group: infrastructure.x-k8s.io
+  group: infrastructure.cluster.x-k8s.io
   names:
-    kind: LimaMachine
-    listKind: LimaMachineList
-    plural: limamachines
+    kind: LimaCluster
+    listKind: LimaClusterList
+    plural: limaclusters
     shortNames:
-    - lm
-    singular: limamachine
+    - lcl
+    singular: limacluster
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - description: Provider ID
-      jsonPath: .status.providerID
-      name: ProviderID
+    - description: Cluster
+      jsonPath: .metadata.labels.cluster\.x-k8s\.io/cluster-name
+      name: Cluster
       type: string
     - description: Ready
-      jsonPath: .status.ready
+      jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
       type: string
-    - jsonPath: .metadata.creationTimestamp
-      name: Age
-      type: date
     name: v1alpha1
     schema:
       openAPIV3Schema:
         description: |-
-          LimaMachine is the Schema for the limamachines API: a single Lima VM
-          provisioned by the provider.
+          LimaCluster is the Schema for the limaclusters API, a minimal
+          infrastructure cluster object.
         properties:
           apiVersion:
             description: |-
@@ -53,51 +50,14 @@ spec:
           metadata:
             type: object
           spec:
-            description: LimaMachineSpec defines the desired state of a LimaMachine.
-            properties:
-              image:
-                default: default
-                description: |-
-                  Image is the Lima instance template to start the instance from:
-                  a built-in template name (e.g. "default", "debian"), a path to a
-                  Lima yaml file or a URL.
-                type: string
-              resources:
-                description: Resources describes the resources allocated to the Lima
-                  instance.
-                properties:
-                  cpus:
-                    default: 2
-                    description: CPUs is the number of CPU cores assigned to the instance.
-                    format: int32
-                    minimum: 1
-                    type: integer
-                  disk:
-                    anyOf:
-                    - type: integer
-                    - type: string
-                    default: 10Gi
-                    description: Disk is the disk size assigned to the instance, e.g.
-                      "10Gi".
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
-                  memory:
-                    anyOf:
-                    - type: integer
-                    - type: string
-                    default: 4Gi
-                    description: Memory is the amount of memory assigned to the instance,
-                      e.g. "4Gi".
-                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                    x-kubernetes-int-or-string: true
-                type: object
+            description: LimaClusterSpec defines the desired state of LimaCluster.
             type: object
           status:
-            description: LimaMachineStatus defines the observed state of LimaMachine.
+            description: LimaClusterStatus defines the observed state of LimaCluster.
             properties:
               conditions:
                 description: Conditions is the list of conditions observed on the
-                  LimaMachine.
+                  LimaCluster.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -156,17 +116,16 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              providerID:
+              initialization:
                 description: |-
-                  ProviderID is the provider ID of the Lima instance, in the format
-                  "lima://<instance-name>". It is set by the provider once the
-                  instance has been created.
-                type: string
-              ready:
-                description: |-
-                  Ready is true when the Lima instance is running and reachable; it
-                  mirrors the Ready condition.
-                type: boolean
+                  Initialization contains attributes describing the initialization
+                  of the LimaCluster.
+                properties:
+                  provisioned:
+                    description: Provisioned is true when the LimaCluster has been
+                      provisioned.
+                    type: boolean
+                type: object
             type: object
         type: object
     served: true

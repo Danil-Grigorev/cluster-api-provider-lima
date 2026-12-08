@@ -27,6 +27,7 @@ import (
 // ErrBusy is returned when an operation for this instance is still in progress; retry later.
 var ErrBusy = errors.New("lima-agent: operation in progress")
 
+// IsRunning reports whether the Lima instance is in the Running state.
 func IsRunning(i *limatype.Instance) bool {
 	return i != nil && i.Status == limatype.StatusRunning
 }
