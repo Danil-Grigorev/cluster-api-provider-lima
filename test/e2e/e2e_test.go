@@ -17,7 +17,6 @@
 package e2e
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -41,8 +40,6 @@ import (
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
-	bootstrapv1 "sigs.k8s.io/cluster-api/api/bootstrap/kubeadm/v1beta2"
-	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
 	"sigs.k8s.io/cluster-api/util/conditions"
@@ -69,8 +66,9 @@ const (
 )
 
 var (
-	scheme = runtime.NewScheme()
-	k8s    client.Client
+	scheme       = runtime.NewScheme()
+	k8s          client.Client
+	clusterProxy framework.ClusterProxy
 )
 
 func TestE2E(t *testing.T) {
@@ -92,6 +90,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	if err != nil {
 		Fail("cannot create client: " + err.Error())
 	}
+	clusterProxy = framework.NewClusterProxy("management", "", scheme)
 	deploy := &appsv1.Deployment{}
 	if err := k8s.Get(ctx, client.ObjectKey{Name: controllerName, Namespace: controllerNS}, deploy); err != nil {
 		Fail("controller is not deployed; run 'make deploy' first: " + err.Error())
@@ -105,11 +104,8 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 
 var _ = Describe("examples/cluster.yaml", func() {
 	It("provisions the example cluster to the reachable state and deletes it", func(ctx SpecContext) {
-		// The suite owns the example cluster's objects in the default
-		// namespace; clear anything a previous run (or a manual
-		// "kubectl apply -f examples/cluster.yaml") left behind.
-		deleteClusterObjects(ctx)
-		waitForClusterGone(ctx)
+		deleteAndWaitForCluster(ctx)
+		waitForHostClean(ctx)
 
 		applyTemplate(ctx)
 
@@ -208,9 +204,9 @@ var _ = Describe("examples/cluster.yaml", func() {
 			return "", nil
 		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
 
-		By("deleting everything and confirming the host is clean")
-		deleteClusterObjects(ctx)
-		waitForClusterGone(ctx)
+		By("deleting the cluster and confirming the host is clean")
+		deleteAndWaitForCluster(ctx)
+		waitForHostClean(ctx)
 	})
 })
 
@@ -233,56 +229,25 @@ func applyTemplate(ctx SpecContext) {
 	}
 }
 
-// deleteClusterObjects deletes the template objects and everything the
-// controllers created for them. Missing objects are not an error.
-func deleteClusterObjects(ctx context.Context) {
-	for _, obj := range templateObjects() {
-		deleteIfExists(ctx, obj)
+// deleteAndWaitForCluster deletes the example Cluster and waits until
+// the Cluster object is gone; a missing Cluster is not an error. Owner
+// references set by the CAPI controllers remove everything else the
+// cluster created, including the Lima machines.
+func deleteAndWaitForCluster(ctx SpecContext) {
+	cluster := &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}}
+	if err := k8s.Delete(ctx, cluster); err != nil && !errors.IsNotFound(err) {
+		Fail("cannot delete the example cluster: " + err.Error())
 	}
-	// Controller-created objects (Machines, MachineSets, LimaMachines)
-	// carry the cluster-name label; delete them explicitly instead of
-	// relying on ownerReference cascades, which the LimaMachine
-	// finalizer would stall behind VM deletion.
-	for _, obj := range []client.Object{
-		&clusterv1.Machine{},
-		&clusterv1.MachineSet{},
-		&infrav1alpha1.LimaMachine{},
-	} {
-		if err := k8s.DeleteAllOf(ctx, obj,
-			client.InNamespace(namespace),
-			client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName},
-		); err != nil {
-			fmt.Fprintf(GinkgoWriter, "delete %T: %v\n", obj, err)
-		}
-	}
+	framework.WaitForClusterDeleted(ctx, framework.WaitForClusterDeletedInput{
+		ClusterProxy: clusterProxy,
+		Cluster:      cluster,
+	}, deleteTimeout, pollInterval)
 }
 
-// waitForClusterGone waits until every object of the cluster — the
-// template roots, the controller-created children, and the host Lima
-// instances — is gone. Objects with finalizers (KCP, Machines,
-// LimaMachines) take time to disappear, and the next run must not race
-// their deletion with a create.
-func waitForClusterGone(ctx context.Context) {
+// waitForHostClean waits until no Lima instance of the example cluster
+// is left on the host.
+func waitForHostClean(ctx SpecContext) {
 	Eventually(func() (string, error) {
-		for _, obj := range templateObjects() {
-			if err := k8s.Get(ctx, client.ObjectKeyFromObject(obj), obj); err == nil {
-				return fmt.Sprintf("%s %s still present", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName()), nil
-			} else if !errors.IsNotFound(err) {
-				return "", err
-			}
-		}
-		machines := &infrav1alpha1.LimaMachineList{}
-		if err := k8s.List(ctx, machines, client.InNamespace(namespace),
-			client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
-			return "", err
-		}
-		if len(machines.Items) > 0 {
-			var names []string
-			for i := range machines.Items {
-				names = append(names, machines.Items[i].Name)
-			}
-			return fmt.Sprintf("LimaMachines still present: %v", names), nil
-		}
 		out, err := exec.Command("limactl", "list", "--quiet").CombinedOutput()
 		if err != nil {
 			return "", err
@@ -297,38 +262,7 @@ func waitForClusterGone(ctx context.Context) {
 			return fmt.Sprintf("Lima instances still present: %v", leftovers), nil
 		}
 		return "", nil
-	}).WithTimeout(deleteTimeout).WithPolling(pollInterval).Should(BeEmpty(), "cluster teardown is stuck")
-}
-
-// deleteIfExists deletes the object when it exists; a missing object
-// is not an error.
-func deleteIfExists(ctx context.Context, obj client.Object) {
-	key := client.ObjectKeyFromObject(obj)
-	if err := k8s.Get(ctx, key, obj); err != nil {
-		if !errors.IsNotFound(err) {
-			fmt.Fprintf(GinkgoWriter, "get %s %s: %v\n", obj.GetObjectKind().GroupVersionKind().Kind, key, err)
-		}
-		return
-	}
-	if err := k8s.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) {
-		fmt.Fprintf(GinkgoWriter, "delete %s %s: %v\n", obj.GetObjectKind().GroupVersionKind().Kind, key, err)
-	}
-}
-
-// templateObjects returns every object of examples/cluster.yaml as a
-// typed client object, in deletion order: template roots first, then the
-// objects they reference. The kubeadm types are registered by the CAPI
-// framework's default scheme (framework.TryAddDefaultSchemes).
-func templateObjects() []client.Object {
-	return []client.Object{
-		&clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-		&infrav1alpha1.LimaCluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
-		&clusterv1.MachineDeployment{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-md-0", Namespace: namespace}},
-		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
-		&infrav1alpha1.LimaMachineTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
-		&controlplanev1.KubeadmControlPlane{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-control-plane", Namespace: namespace}},
-		&bootstrapv1.KubeadmConfigTemplate{ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-worker", Namespace: namespace}},
-	}
+	}).WithContext(ctx).WithTimeout(leftoverTimeout).WithPolling(pollInterval).Should(BeEmpty(), "host is not clean after cluster deletion")
 }
 
 // agentURL builds the base URL of the host lima-agent.
