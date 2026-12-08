@@ -58,6 +58,91 @@ spec:
     - echo "Hello, from Lima!"
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: LimaVMTemplate
+metadata:
+  name: quick-start-vm
+  namespace: default
+spec:
+  template:
+    base:
+    - template:_images/ubuntu-lts
+    # Derived from lima's templates/k8s.yaml with the standalone
+    # cluster setup (kubeadm init/join, flannel, kubeconfig export)
+    # removed; the CAPI KubeadmConfig bootstrap provisions own
+    # init/join instead.
+    containerd:
+      system: true
+      user: false
+    provision:
+    # Node prerequisites + kubelet/kubeadm install.
+    - mode: system
+      script: |
+        #!/bin/bash
+        set -eux -o pipefail
+        RELEASE=v1.37
+        # Kernel prerequisites
+        cat <<EOF | tee /etc/modules-load.d/containerd.conf
+        overlay
+        br_netfilter
+        EOF
+        modprobe overlay
+        modprobe br_netfilter
+        cat <<EOF | tee /etc/sysctl.d/99-kubernetes-cri.conf
+        net.bridge.bridge-nf-call-iptables  = 1
+        net.ipv4.ip_forward                 = 1
+        net.bridge.bridge-nf-call-ip6tables = 1
+        EOF
+        sysctl --system
+        # kubeadm + kubelet from the pkgs.k8s.io apt repo
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update
+        apt-get install -y --no-upgrade ca-certificates curl gnupg
+        echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${RELEASE}/deb/ /" \
+          | tee /etc/apt/sources.list.d/kubernetes.list
+        curl -fsSL "https://pkgs.k8s.io/core:/stable:/${RELEASE}/deb/Release.key" \
+          | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+        apt-get update
+        apt-get install -y kubelet kubeadm && apt-mark hold kubelet kubeadm
+        # Enabled but not started: without /var/lib/kubelet/config.yaml
+        # it would crash-loop until the CAPI bootstrap provisions run
+        # (upstream uses `enable --now`; harmless there, noise here).
+        systemctl enable kubelet
+    # containerd configuration drop-in.
+    - mode: system
+      script: |
+        #!/bin/bash
+        set -eux -o pipefail
+        mkdir -p /etc/containerd/conf.d
+        # Configuring the systemd cgroup driver
+        # Overriding the sandbox (pause) image
+        cat <<EOF >/etc/containerd/conf.d/k8s.toml
+        version = 2
+        [plugins]
+          [plugins."io.containerd.grpc.v1.cri"]
+            sandbox_image = "$(kubeadm config images list | grep pause | sort -r | head -n1)"
+            [plugins."io.containerd.grpc.v1.cri".containerd]
+              [plugins."io.containerd.grpc.v1.cri".containerd.runtimes]
+                [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]
+                  runtime_type = "io.containerd.runc.v2"
+                  [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
+                    SystemdCgroup = true
+          [plugins."io.containerd.cri.v1.runtime".cni]
+            bin_dirs = ["/usr/local/libexec/cni","/opt/cni/bin"]
+        EOF
+        systemctl restart containerd
+    probes:
+    - description: "kubeadm to be installed"
+      script: |
+        #!/bin/bash
+        set -eux -o pipefail
+        if ! timeout 30s bash -c "until command -v kubeadm >/dev/null 2>&1; do sleep 3; done"; then
+          echo >&2 "kubeadm is not installed yet"
+          exit 1
+        fi
+      hint: |
+        See "/var/log/cloud-init-output.log" in the guest
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaMachineTemplate
 metadata:
   name: quick-start-control-plane
@@ -65,7 +150,10 @@ metadata:
 spec:
   template:
     spec:
-      image: default
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: LimaVMTemplate
+        name: quick-start-vm
       resources:
         cpus: 4
         memory: 4Gi
@@ -103,7 +191,10 @@ metadata:
 spec:
   template:
     spec:
-      image: default
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: LimaVMTemplate
+        name: quick-start-vm
       resources:
         cpus: 2
         memory: 2Gi

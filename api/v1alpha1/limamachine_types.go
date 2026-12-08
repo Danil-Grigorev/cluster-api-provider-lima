@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -59,13 +60,20 @@ const (
 
 // LimaMachineSpec defines the desired state of a LimaMachine.
 type LimaMachineSpec struct {
-	// Image is the Lima instance template to start the instance from:
-	// a built-in template name (e.g. "default", "debian"), a path to a
-	// Lima yaml file or a URL.
+	// Image is the Lima instance template locator to start the
+	// instance from: a built-in template name (e.g. "default",
+	// "debian"), a path to a Lima yaml file or a URL. Mutually
+	// exclusive with TemplateRef.
 	// +optional
 	// +kubebuilder:default:=default
 	Image string `json:"image,omitempty"`
 
+	// TemplateRef references a LimaVMTemplate carrying the declarative
+	// Lima instance template. It is converted to a Lima template on the
+	// host and used to create the instance. Mutually exclusive with a
+	// non-default Image.
+	// +optional
+	TemplateRef *corev1.ObjectReference `json:"templateRef,omitempty"`
 	// ProviderID is the provider ID of the Lima instance, in the format
 	// "lima://<instance-name>". It is set by the provider once the
 	// instance has been created.

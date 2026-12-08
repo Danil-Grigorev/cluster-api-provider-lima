@@ -47,8 +47,15 @@ func (o *Operation) Failed() bool {
 
 // StartRequest is the body of POST /v1/instances/{name}/start; Memory and Disk are in GiB.
 type StartRequest struct {
-	// Template is the Lima template to start from.
+	// Template is the Lima template locator to start from: a built-in
+	// template name, a URL, or a file path. Mutually exclusive with
+	// TemplateYAML.
 	Template string `json:"template,omitempty"`
+
+	// TemplateYAML is the full inline Lima template YAML, used
+	// verbatim as the instance's template. Mutually exclusive with
+	// Template.
+	TemplateYAML string `json:"templateYaml,omitempty"`
 	// CPUs, Memory and Disk override the template defaults; zero means "use the template default".
 	CPUs   int32   `json:"cpus,omitempty"`
 	Memory float32 `json:"memory,omitempty"` // GiB
