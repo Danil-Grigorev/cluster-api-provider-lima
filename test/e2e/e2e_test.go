@@ -63,6 +63,10 @@ const (
 	deleteTimeout    = 150 * time.Second
 	leftoverTimeout  = 60 * time.Second
 	pollInterval     = 3 * time.Second
+	// clusterctlConfigPath satisfies the framework input validation; the
+	// path is only read when an artifact folder is configured for
+	// deletion-timeout dumps, which this suite does not use.
+	clusterctlConfigPath = os.DevNull
 )
 
 var (
@@ -239,8 +243,9 @@ func deleteAndWaitForCluster(ctx SpecContext) {
 		Fail("cannot delete the example cluster: " + err.Error())
 	}
 	framework.WaitForClusterDeleted(ctx, framework.WaitForClusterDeletedInput{
-		ClusterProxy: clusterProxy,
-		Cluster:      cluster,
+		ClusterProxy:         clusterProxy,
+		ClusterctlConfigPath: clusterctlConfigPath,
+		Cluster:              cluster,
 	}, deleteTimeout, pollInterval)
 }
 
