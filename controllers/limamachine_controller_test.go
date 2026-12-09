@@ -176,11 +176,11 @@ runcmd:
 
 	It("marks ready once the start operation succeeded and the instance is running", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
-			Instance: &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
+			Instance: &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
 			Operation: &limactl.Operation{
 				Action: "start", State: limactl.OperationSucceeded,
 			},
-			NetworkIPs: map[string]string{"user-v2": "192.168.104.3"},
+			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
@@ -193,7 +193,8 @@ runcmd:
 		Expect(machine.Spec.ProviderID).NotTo(BeEmpty())
 		Expect(machine.Spec.ProviderID).To(Equal("lima://" + instanceName))
 		Expect(machine.Status.Addresses).To(Equal([]clusterv1.MachineAddress{
-			{Type: clusterv1.MachineInternalIP, Address: "192.168.104.3"},
+			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.2"},
+			{Type: clusterv1.MachineInternalDNS, Address: "lima-" + instanceName + ".internal"},
 		}))
 	})
 
@@ -325,9 +326,8 @@ var _ = Describe("machineNetwork", func() {
 		}))
 	})
 
-	It("attaches user-v2 and shared for machines that do not run vz", func() {
+	It("attaches the shared managed network for machines that do not run vz", func() {
 		Expect(networksFor("linux", limatype.QEMU)).To(Equal([]limatype.Network{
-			{Lima: userV2NetworkName},
 			{Lima: sharedNetworkName},
 		}))
 	})

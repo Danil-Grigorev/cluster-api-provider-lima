@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -35,6 +36,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
+	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	"github.com/lima-vm/lima/v2/pkg/usrlocal"
@@ -111,7 +113,11 @@ func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.NetworkIPs = resolveNetworkIPs(r.Context(), resp.Instance)
+	resp.NetworkIPs, err = resolveNetworkIPs(r.Context(), resp.Instance)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -194,28 +200,66 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 
 // resolveNetworkIPs maps each named Lima network the instance is
 // attached to the IP leased to it on that network.
-func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) map[string]string {
+func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string]string, error) {
 	if inst == nil || inst.Config == nil {
-		return nil
+		return map[string]string{}, nil
+	}
+	cfg, err := networks.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the Lima network config: %w", err)
 	}
 	ips := map[string]string{}
+	mac := limayaml.MACAddress(inst.Dir)
 	for _, nw := range inst.Config.Networks {
 		if nw.Lima == "" {
 			continue
 		}
-		mac := limayaml.MACAddress(inst.Dir)
-		leases, err := usernet.NewClientByName(nw.Lima).Leases(ctx)
-		if err != nil {
+		ip, ok := networkIP(ctx, cfg, nw.Lima, mac, nw.MACAddress)
+		if !ok {
 			continue
 		}
-		for ipAddr, leaseAddr := range leases {
-			if leaseAddr == mac {
-				ips[nw.Lima] = ipAddr
-				break
-			}
+		ips[nw.Lima] = ip
+	}
+	return ips, nil
+}
+
+// networkIP resolves the IP leased to one of the instance's MAC addresses.
+func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC string) (string, bool) {
+	if isUsernet, err := cfg.Usernet(name); err == nil && !isUsernet {
+		return managedNetworkIP(cfg, name, cmp.Or(nwMAC, instMAC))
+	}
+	leases, err := usernet.NewClientByName(name).Leases(ctx)
+	if err != nil {
+		return "", false
+	}
+	for ipAddr, leaseAddr := range leases {
+		if leaseAddr == instMAC {
+			return ipAddr, true
 		}
 	}
-	return ips
+	return "", false
+}
+
+// managedNetworkIP reads the dnsmasq lease file that the managed network's
+// privileged helper keeps under its varRun directory. Each lease line reads
+// "<ip> <mac> <hostname> * <end-timestamp>".
+func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
+	leaseFile := filepath.Join(cfg.Paths.VarRun, fmt.Sprintf("%s_%s.leases", name, networks.LimaPrivilegedNet))
+	b, err := os.ReadFile(leaseFile)
+	if err != nil {
+		return "", false
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.EqualFold(fields[1], mac) {
+			continue
+		}
+		return fields[0], true
+	}
+	return "", false
 }
 
 // limactlStart runs limactl start for the instance and waits until it is

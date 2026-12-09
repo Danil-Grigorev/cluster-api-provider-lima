@@ -59,8 +59,8 @@ const MachineFinalizer = "limamachine.infrastructure.cluster.x-k8s.io"
 // the host.
 const sharedNetworkName = "shared"
 
-// userV2NetworkName is the rootless Lima managed network every machine is
-// attached to.
+// userV2NetworkName is the rootless Lima managed network the macOS and vz
+// machines are attached to.
 const userV2NetworkName = "user-v2"
 
 // busyRetryDelay is how often to requeue while a Lima operation is in flight.
@@ -395,8 +395,7 @@ func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine
 func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate) ([]limatype.Network, error) {
 	y := &limatype.LimaYAML{}
 	if vmTemplate != nil && vmTemplate.Spec.Template.VMType != nil {
-		vmType := limatype.VMType(*vmTemplate.Spec.Template.VMType)
-		y.VMType = &vmType
+		y.VMType = vmTemplate.Spec.Template.VMType
 	}
 	if err := driverutil.ResolveVMType(y); err != nil {
 		return nil, err
@@ -410,7 +409,10 @@ func networksFor(goos string, vmType limatype.VMType) []limatype.Network {
 	if goos == "darwin" || vmType == limatype.VZ {
 		return []limatype.Network{{Lima: userV2NetworkName}, {VZNAT: ptr.To(true)}}
 	}
-	return []limatype.Network{{Lima: userV2NetworkName}, {Lima: sharedNetworkName}}
+	// user-v2 is not used on Linux: its user-mode daemon breaks under the
+	// sustained internal traffic of cluster bootstrap. The shared managed
+	// network carries vm-to-vm and host-to-vm traffic on a kernel bridge.
+	return []limatype.Network{{Lima: sharedNetworkName}}
 }
 
 // marshalLimaTemplate converts a declarative Lima template to Lima
