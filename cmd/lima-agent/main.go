@@ -34,6 +34,8 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/limayaml"
+	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	"github.com/lima-vm/lima/v2/pkg/usrlocal"
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
@@ -109,6 +111,7 @@ func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	resp.NetworkIPs = resolveNetworkIPs(r.Context(), resp.Instance)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -134,16 +137,7 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		// The host agent is a detached daemon (Setpgid) whose lifecycle
-		// belongs to the instance, not to this operation or to the agent
-		// process: limactl exits at READY and leaves it running, and the
-		// instance is torn down only by an explicit delete. Cancelling the
-		// context it was spawned with would kill it and leave the instance
-		// in Lima's recoverable "orphaned driver" broken state. Bound only
-		// the wait with Lima's own watch-timeout knob (the one behind
-		// `limactl start --timeout`), so -op-timeout still applies.
-		ctx = instance.WithWatchHostAgentTimeout(context.WithoutCancel(ctx), a.opTimeout)
-		return instance.StartWithPaths(ctx, inst, false, false, a.binary, "")
+		return a.limactlStart(ctx, inst.Name)
 	})
 }
 
@@ -180,6 +174,13 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 		}
 		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
 	}
+	if len(req.Networks) > 0 {
+		networks, err := json.Marshal(req.Networks)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
+	}
 	config := tmpl.Bytes
 	if len(exprs) > 0 {
 		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
@@ -189,6 +190,45 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 		config = out
 	}
 	return instance.Create(ctx, name, config, false)
+}
+
+// resolveNetworkIPs maps each named Lima network the instance is
+// attached to the IP leased to it on that network.
+func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) map[string]string {
+	if inst == nil || inst.Config == nil {
+		return nil
+	}
+	ips := map[string]string{}
+	for _, nw := range inst.Config.Networks {
+		if nw.Lima == "" {
+			continue
+		}
+		mac := limayaml.MACAddress(inst.Dir)
+		leases, err := usernet.NewClientByName(nw.Lima).Leases(ctx)
+		if err != nil {
+			continue
+		}
+		for ipAddr, leaseAddr := range leases {
+			if leaseAddr == mac {
+				ips[nw.Lima] = ipAddr
+				break
+			}
+		}
+	}
+	return ips
+}
+
+// limactlStart runs limactl start for the instance and waits until it is
+// ready.
+func (a *agent) limactlStart(ctx context.Context, name string) error {
+	cmd := exec.CommandContext(ctx, a.binary, "start", "--timeout="+a.opTimeout.String(), name)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	log.Printf("running: %v", cmd.Args)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("limactl start %s: %w (details in the lima-agent log)", name, err)
+	}
+	return nil
 }
 
 func (a *agent) del(w http.ResponseWriter, r *http.Request) {

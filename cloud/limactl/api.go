@@ -45,21 +45,25 @@ func (o *Operation) Failed() bool {
 	return o != nil && o.State == OperationFailed
 }
 
-// StartRequest is the body of POST /v1/instances/{name}/start; Memory and Disk are in GiB.
+// StartRequest is the body of POST /v1/instances/{name}/start.
 type StartRequest struct {
 	// Template is the Lima template locator to start from: a built-in
 	// template name, a URL, or a file path. Mutually exclusive with
 	// TemplateYAML.
 	Template string `json:"template,omitempty"`
 
-	// TemplateYAML is the full inline Lima template YAML, used
-	// verbatim as the instance's template. Mutually exclusive with
-	// Template.
+	// TemplateYAML is the full inline Lima template YAML, used as-is
+	// for the instance's template. Mutually exclusive with Template.
 	TemplateYAML string `json:"templateYaml,omitempty"`
-	// CPUs, Memory and Disk override the template defaults; zero means "use the template default".
-	CPUs   int32   `json:"cpus,omitempty"`
-	Memory float32 `json:"memory,omitempty"` // GiB
-	Disk   float32 `json:"disk,omitempty"`   // GiB
+	// CPUs is the number of guest CPUs; zero means "use the template default".
+	CPUs int32 `json:"cpus,omitempty"`
+	// Memory is the guest memory in GiB; zero means "use the template default".
+	Memory float32 `json:"memory,omitempty"`
+	// Disk is the guest disk size in GiB; zero means "use the template default".
+	Disk float32 `json:"disk,omitempty"`
+
+	// Networks declares the Lima networks to attach the instance to.
+	Networks []limatype.Network `json:"networks,omitempty"`
 	// Provision is appended to the template's provision entries and
 	// baked into the instance's config drive at creation time.
 	Provision []Provision `json:"provision,omitempty"`
@@ -82,10 +86,18 @@ type Provision struct {
 	Script string `json:"script,omitempty"`
 }
 
-// InstanceStatus is the response of GET /v1/instances/{name}; Instance is nil when the instance is not on the host.
+// InstanceStatus is the response of GET /v1/instances/{name}.
 type InstanceStatus struct {
-	Instance  *limatype.Instance `json:"instance,omitempty"`
-	Operation *Operation         `json:"operation,omitempty"`
+	// Instance is the Lima instance observed on the host.
+	Instance *limatype.Instance `json:"instance,omitempty"`
+
+	// Operation is the most recent start or delete operation issued for
+	// the instance, which runs asynchronously.
+	Operation *Operation `json:"operation,omitempty"`
+
+	// NetworkIPs maps the name of each Lima network the instance is
+	// attached to the IP leased to it on that network.
+	NetworkIPs map[string]string `json:"networkIPs,omitempty"`
 }
 
 // OperationFailed reports whether the last operation settled with an error.
