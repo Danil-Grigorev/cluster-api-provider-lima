@@ -37,6 +37,20 @@ var (
 	AddToScheme = SchemeBuilder.AddToScheme
 )
 
+const (
+	// LimaClusterKind is the kind of the LimaCluster resource.
+	LimaClusterKind = "LimaCluster"
+
+	// LimaMachineKind is the kind of the LimaMachine resource.
+	LimaMachineKind = "LimaMachine"
+
+	// LimaMachineTemplateKind is the kind of the LimaMachineTemplate resource.
+	LimaMachineTemplateKind = "LimaMachineTemplate"
+
+	// LimaVMTemplateKind is the kind of the LimaVMTemplate resource.
+	LimaVMTemplateKind = "LimaVMTemplate"
+)
+
 // addToScheme registers every API type of this group version.
 func addToScheme(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(GroupVersion,

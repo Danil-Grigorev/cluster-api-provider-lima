@@ -67,7 +67,22 @@ type StartRequest struct {
 	// Provision is appended to the template's provision entries and
 	// baked into the instance's config drive at creation time.
 	Provision []Provision `json:"provision,omitempty"`
+
+	// Flavor selects the guest provisioning profile applied at creation.
+	// The zero value means no extra provisioning.
+	Flavor Flavor `json:"flavor,omitempty"`
 }
+
+// Flavor selects the guest provisioning profile applied at
+// instance creation. The zero value applies no extra provisioning.
+type Flavor string
+
+const (
+	// FlavorDefault is the plain guest with no extra provisioning.
+	FlavorDefault Flavor = ""
+	// FlavorLB provisions the guest as the cluster load balancer.
+	FlavorLB Flavor = "LB"
+)
 
 // Provision declares guest-side work baked into the instance's config drive:
 // either a file written to path ("data" mode) or a shell script to run ("system" mode).
@@ -124,4 +139,10 @@ type HostInfo struct {
 // ErrorResponse is the body of lima-agent error responses.
 type ErrorResponse struct {
 	Error string `json:"error"`
+}
+
+// LBConfigRequest is the body of PUT /v1/instances/{name}/lb-config.
+type LBConfigRequest struct {
+	// Config is the full load balancer config, written to the instance's host-side config directory as-is.
+	Config string `json:"config"`
 }

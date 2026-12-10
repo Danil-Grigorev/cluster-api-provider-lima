@@ -53,8 +53,8 @@ The manager requires a running lima-agent; the single integration point
 is the agent endpoint, configured by environment variable:
 
 ```sh
-LIMA_AGENT_ENDPOINT=http://host.docker.internal:7788   # macOS / Docker Desktop
-LIMA_AGENT_ENDPOINT=http://172.18.0.1:7788             # Linux / kind (gateway IP)
+LIMA_AGENT_ENDPOINT=http://host.docker.internal:9785   # macOS / Docker Desktop
+LIMA_AGENT_ENDPOINT=http://172.18.0.1:9785             # Linux / kind (gateway IP)
 ```
 
 The fast dev-loop test applies a LimaMachine, waits for it to become
@@ -74,13 +74,13 @@ controller uses the kind network's gateway IP instead of
 ```sh
 # macOS
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 127.0.0.1:7788
-# controller endpoint: http://host.docker.internal:7788
+bin/lima-agent --listen 127.0.0.1:9785
+# controller endpoint: http://host.docker.internal:9785
 
 # Linux
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 0.0.0.0:7788
-# controller endpoint: http://172.18.0.1:7788
+bin/lima-agent --listen 0.0.0.0:9785
+# controller endpoint: http://172.18.0.1:9785
 ```
 
 Handy targets:

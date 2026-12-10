@@ -7,14 +7,17 @@
 // "make e2e" (requires "make deploy" first).
 //
 // The reachable frontier with the current implementation:
-//   - the Cluster reaches the Provisioned phase and the LimaCluster is
-//     Ready/provisioned,
-//   - the control-plane LimaMachine is Ready with a ProviderID and its
-//     Lima instance is running on the host, and the machine status
-//     carries the shared-network IP and the hostname as addresses,
-//   - the worker machine stops at WaitingForControlPlaneInitialized:
-//     the workload API endpoint is not exposed yet, so the control
-//     plane never initializes and the worker VM is never created.
+//   - the LimaCluster provisions the load balancer instance and publishes
+//     the control plane endpoint, which the core Cluster controller bubbles
+//     up, so the Cluster reaches the Provisioned phase,
+//   - the Cluster reaches the Available condition and all its Machines
+//     are Ready,
+//   - the control-plane and worker LimaMachines are Ready with their Lima
+//     instances running on the host, and the machine status carries the
+//     host-access network IP and the hostname as addresses,
+//   - the workload kubeconfig secret carries the agent proxy URL, which
+//     lets the CAPI controllers reach the workload API through the
+//     host-side lima-agent.
 package e2e
 
 import (
@@ -40,7 +43,6 @@ import (
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
-	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
 	"sigs.k8s.io/cluster-api/util/conditions"
@@ -121,7 +123,7 @@ var _ = Describe("examples/cluster.yaml", func() {
 			Cluster: &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
 		}, provisionTimeout, pollInterval)
 
-		By("marking the LimaCluster ready and provisioned")
+		By("marking the LimaCluster ready and publishing the control plane endpoint")
 		Eventually(func() (string, error) {
 			limaCluster := &infrav1alpha1.LimaCluster{}
 			if err := k8s.Get(ctx, client.ObjectKey{Name: clusterName, Namespace: namespace}, limaCluster); err != nil {
@@ -133,101 +135,27 @@ var _ = Describe("examples/cluster.yaml", func() {
 			if limaCluster.Status.Initialization.Provisioned == nil || !*limaCluster.Status.Initialization.Provisioned {
 				return "initialization.provisioned is not true", nil
 			}
-			return "", nil
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
-
-		By("creating exactly one control-plane and one worker machine")
-		var cpMachine, workerMachine string
-		Eventually(func() (string, error) {
-			machines := &clusterv1.MachineList{}
-			if err := k8s.List(ctx, machines, client.InNamespace(namespace),
-				client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
-				return "", err
+			if !limaCluster.Spec.ControlPlaneEndpoint.IsValid() {
+				return fmt.Sprintf("controlPlaneEndpoint is not set: %+v", limaCluster.Spec.ControlPlaneEndpoint), nil
 			}
-			cp, worker := 0, 0
-			for i := range machines.Items {
-				m := &machines.Items[i]
-				if _, ok := m.Labels[clusterv1.MachineControlPlaneLabel]; ok {
-					cp++
-					cpMachine = m.Name
-				} else {
-					worker++
-					workerMachine = m.Name
-				}
-			}
-			if cp != 1 || worker != 1 {
-				return fmt.Sprintf("want 1 control-plane and 1 worker machine, got %d/%d", cp, worker), nil
+			if limaCluster.Spec.ControlPlaneEndpoint.Port != 6443 {
+				return fmt.Sprintf("controlPlaneEndpoint port is %d, want 6443", limaCluster.Spec.ControlPlaneEndpoint.Port), nil
 			}
 			return "", nil
 		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
 
-		By("provisioning the control-plane Lima instance")
-		Eventually(func() (string, error) {
-			limaMachine := &infrav1alpha1.LimaMachine{}
-			if err := k8s.Get(ctx, client.ObjectKey{Name: cpMachine, Namespace: namespace}, limaMachine); err != nil {
-				return "", err
-			}
-			if c := conditions.Get(limaMachine, infrav1alpha1.ReadyCondition); c != nil && c.Reason == infrav1alpha1.ReasonOperationFailed {
-				return "", StopTrying(fmt.Sprintf("lima operation failed: %s", c.Message))
-			}
-			if !conditions.IsTrue(limaMachine, infrav1alpha1.ReadyCondition) {
-				return fmt.Sprintf("not ready: %+v", limaMachine.Status.Conditions), nil
-			}
-			wantProviderID := "lima://" + controllers.InstanceName(limaMachine)
-			if limaMachine.Spec.ProviderID != wantProviderID {
-				return fmt.Sprintf("providerID is %q, want %q", limaMachine.Spec.ProviderID, wantProviderID), nil
-			}
-			st, err := instanceStatus(wantProviderID[len("lima://"):])
-			if err != nil {
-				return "", err
-			}
-			if st == nil {
-				return fmt.Sprintf("instance %q does not exist on the host", wantProviderID), nil
-			}
-			if !limactl.IsRunning(st.Instance) {
-				return fmt.Sprintf("instance %q is not running (status: %v)", wantProviderID, st.Instance), nil
-			}
-			sharedIP, ok := st.NetworkIPs["shared"]
-			if !ok || sharedIP == "" {
-				return fmt.Sprintf("instance %q holds no address on the shared network: %v", wantProviderID, st.NetworkIPs), nil
-			}
-			var internalIP, internalDNS string
-			for _, addr := range limaMachine.Status.Addresses {
-				switch addr.Type {
-				case clusterv1.MachineInternalIP:
-					internalIP = addr.Address
-				case clusterv1.MachineInternalDNS:
-					internalDNS = addr.Address
-				}
-			}
-			if internalIP != sharedIP {
-				return fmt.Sprintf("status InternalIP is %q, want the shared-network address %q", internalIP, sharedIP), nil
-			}
-			if want := st.Instance.Hostname + ".internal"; internalDNS != want {
-				return fmt.Sprintf("status InternalDNS is %q, want %q", internalDNS, want), nil
-			}
-			return "", nil
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
 
-		By("parking the worker machine at WaitingForControlPlaneInitialized")
-		// The workload API endpoint is a placeholder until the provider
-		// exposes it, so the control plane never initializes and the
-		// worker VM is deliberately not created. This is the furthest
-		// state reachable with the current implementation.
-		Eventually(func() (string, error) {
-			limaMachine := &infrav1alpha1.LimaMachine{}
-			if err := k8s.Get(ctx, client.ObjectKey{Name: workerMachine, Namespace: namespace}, limaMachine); err != nil {
-				return "", err
-			}
-			c := conditions.Get(limaMachine, infrav1alpha1.ReadyCondition)
-			if c == nil {
-				return "no Ready condition yet", nil
-			}
-			if c.Reason != infrav1alpha1.ReasonWaitingForControlPlaneInitialized {
-				return fmt.Sprintf("reason is %q, want %q", c.Reason, infrav1alpha1.ReasonWaitingForControlPlaneInitialized), nil
-			}
-			return "", nil
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
+		By("making the cluster available with all machines ready")
+		framework.VerifyClusterAvailable(ctx, framework.VerifyClusterAvailableInput{
+			Getter:    k8s,
+			Name:      clusterName,
+			Namespace: namespace,
+		})
+		framework.VerifyMachinesReady(ctx, framework.VerifyMachinesReadyInput{
+			Lister:    k8s,
+			Name:      clusterName,
+			Namespace: namespace,
+		})
 
 		By("deleting the cluster and confirming the host is clean")
 		deleteAndWaitForCluster(ctx)
@@ -248,9 +176,8 @@ func applyTemplate(ctx SpecContext) {
 	if err != nil {
 		Fail("invalid YAML in examples/cluster.yaml: " + err.Error())
 	}
-	for i := range objs {
-		obj := &objs[i]
-		Expect(k8s.Create(ctx, obj)).To(Succeed(), "creating %s %s", obj.GetKind(), obj.GetName())
+	for _, obj := range objs {
+		Expect(k8s.Create(ctx, &obj)).To(Succeed(), "creating %s %s", obj.GetKind(), obj.GetName())
 	}
 }
 
@@ -278,7 +205,7 @@ func waitForHostClean(ctx SpecContext) {
 		if err != nil {
 			return "", err
 		}
-		var leftovers []string
+		leftovers := []string{}
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if line != "" && strings.HasPrefix(line, instancePrefix) {
 				leftovers = append(leftovers, line)
@@ -295,7 +222,7 @@ func waitForHostClean(ctx SpecContext) {
 func agentURL(path string) string {
 	port := os.Getenv("LIMA_AGENT_PORT")
 	if port == "" {
-		port = "7788"
+		port = "9785"
 	}
 	return fmt.Sprintf("http://127.0.0.1:%s%s", port, path)
 }

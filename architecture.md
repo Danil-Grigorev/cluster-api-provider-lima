@@ -29,7 +29,7 @@ flowchart TB
         REC --> ADAPTER
     end
 
-    ADAPTER -- "the ONLY integration point:<br/>LIMA_AGENT_ENDPOINT<br/>http://host.docker.internal:7788&nbsp;&nbsp;(macOS / Docker Desktop)<br/>http://172.18.0.1:7788&nbsp;&nbsp;(Linux, kind network gateway)" --> AGENT
+    ADAPTER -- "the ONLY integration point:<br/>LIMA_AGENT_ENDPOINT<br/>http://host.docker.internal:9785&nbsp;&nbsp;(macOS / Docker Desktop)<br/>http://172.18.0.1:9785&nbsp;&nbsp;(Linux, kind network gateway)" --> AGENT
 ```
 
 ## Components
@@ -104,7 +104,7 @@ endpoint differs.
 
 ```mermaid
 flowchart LR
-    POD["manager pod"] -- HTTP --> GD["host.docker.internal:7788"] --> AG["lima-agent"] --> L["limactl"] --> VM["VM"]
+    POD["manager pod"] -- HTTP --> GD["host.docker.internal:9785"] --> AG["lima-agent"] --> L["limactl"] --> VM["VM"]
 ```
 
 `make deploy` automates the whole loop: kind cluster → build/load image
@@ -121,12 +121,12 @@ the controller uses the network's gateway IP instead of
 
 ```mermaid
 flowchart LR
-    POD["manager pod"] -- HTTP --> GW["172.18.0.1:7788<br/><i>kind network gateway</i>"] --> AG["lima-agent"] --> L["limactl"] --> VM["VM"]
+    POD["manager pod"] -- HTTP --> GW["172.18.0.1:9785<br/><i>kind network gateway</i>"] --> AG["lima-agent"] --> L["limactl"] --> VM["VM"]
 ```
 
 ```sh
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 0.0.0.0:7788
+bin/lima-agent --listen 0.0.0.0:9785
 ```
 
 Caveats:
@@ -134,15 +134,15 @@ Caveats:
 - `172.18.0.1` is the usual gateway, not a guaranteed one — verify with
   `docker network inspect kind` if the controller can't connect.
 - `0.0.0.0` exposes the agent — which has no authentication — to the
-  LAN. Listening on `172.18.0.1:7788` instead limits exposure to the
+  LAN. Listening on `172.18.0.1:9785` instead limits exposure to the
   kind network, but the kind cluster must exist before the agent starts.
-- A host firewall (ufw, firewalld) may need to allow port 7788 from the
+- A host firewall (ufw, firewalld) may need to allow port 9785 from the
   Docker network.
 
 ### Manager on the host itself
 
 Identical to macOS — the manager runs on the host and reaches the
-agent over loopback (`http://127.0.0.1:7788`). `make run` starts the
+agent over loopback (`http://127.0.0.1:9785`). `make run` starts the
 agent if needed.
 
 ## Security model
