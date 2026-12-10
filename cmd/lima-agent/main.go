@@ -26,6 +26,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -82,6 +84,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /v1/host", a.host)
 	mux.HandleFunc("GET /v1/instances/{name}", a.get)
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
@@ -102,6 +105,11 @@ func main() {
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+}
+
+// host reports the operating system of the host Lima runs on.
+func (a *agent) host(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, limactl.HostInfo{GOOS: runtime.GOOS})
 }
 
 func (a *agent) get(w http.ResponseWriter, r *http.Request) {
@@ -198,8 +206,8 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	return instance.Create(ctx, name, config, false)
 }
 
-// resolveNetworkIPs maps each named Lima network the instance is
-// attached to the IP leased to it on that network.
+// resolveNetworkIPs maps each Lima network the instance is attached to
+// (named networks and vzNAT) the IP leased to it on that network.
 func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string]string, error) {
 	if inst == nil || inst.Config == nil {
 		return map[string]string{}, nil
@@ -211,16 +219,27 @@ func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string
 	ips := map[string]string{}
 	mac := limayaml.MACAddress(inst.Dir)
 	for _, nw := range inst.Config.Networks {
-		if nw.Lima == "" {
-			continue
-		}
-		ip, ok := networkIP(ctx, cfg, nw.Lima, mac, nw.MACAddress)
+		name, ip, ok := networkAddress(ctx, cfg, nw, mac)
 		if !ok {
 			continue
 		}
-		ips[nw.Lima] = ip
+		ips[name] = ip
 	}
 	return ips, nil
+}
+
+// networkAddress resolves the name and the leased address of one Lima
+// network entry of the instance.
+func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Network, instMAC string) (name, ip string, ok bool) {
+	switch {
+	case nw.Lima != "":
+		ip, ok := networkIP(ctx, cfg, nw.Lima, instMAC, nw.MACAddress)
+		return nw.Lima, ip, ok
+	case nw.VZNAT != nil && *nw.VZNAT:
+		ip, ok := vzNATNetworkIP(nw.MACAddress)
+		return vzNATNetworkName, ip, ok
+	}
+	return "", "", false
 }
 
 // networkIP resolves the IP leased to one of the instance's MAC addresses.
@@ -260,6 +279,63 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 		return fields[0], true
 	}
 	return "", false
+}
+
+// vzNATNetworkName is the key under which the address on the vzNAT
+// network is reported.
+const vzNATNetworkName = "vzNAT"
+
+// dhcpdLeasesFile is the system DHCP lease file in macOS.
+const dhcpdLeasesFile = "/var/db/dhcpd_leases"
+
+// vzNATNetworkIP resolves the address leased to the given MAC on the vzNAT.
+func vzNATNetworkIP(mac string) (string, bool) {
+	b, err := os.ReadFile(dhcpdLeasesFile)
+	if err != nil {
+		return "", false
+	}
+	for _, record := range strings.Split(string(b), "}") {
+		rec := parseDHCPRecord(record)
+		// Skip leases whose expiry has passed; keep entries without a readable expiry.
+		if ts, err := strconv.ParseInt(strings.TrimPrefix(rec.expiry, "0x"), 16, 64); err == nil && ts < time.Now().Unix() {
+			continue
+		}
+		if rec.ip == "" || !strings.EqualFold(rec.mac, mac) {
+			continue
+		}
+		return rec.ip, true
+	}
+	return "", false
+}
+
+// dhcpRecord is one lease entry of the system DHCP lease file.
+type dhcpRecord struct {
+	ip     string
+	mac    string
+	expiry string
+}
+
+// parseDHCPRecord extracts the lease fields from one brace-delimited record.
+func parseDHCPRecord(record string) dhcpRecord {
+	rec := dhcpRecord{}
+	for line := range strings.SplitSeq(record, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "ip_address":
+			rec.ip = value
+		case "hw_address":
+			rec.mac = value
+			if _, m, ok := strings.Cut(rec.mac, ","); ok {
+				rec.mac = m
+			}
+		case "lease":
+			rec.expiry = value
+		}
+	}
+	return rec
 }
 
 // limactlStart runs limactl start for the instance and waits until it is

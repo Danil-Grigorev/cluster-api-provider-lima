@@ -115,6 +115,12 @@ func (s InstanceStatus) OperationErrorMessage() string {
 	return s.Operation.Error
 }
 
+// HostInfo is the response of GET /v1/host.
+type HostInfo struct {
+	// GOOS is the host operating system, e.g. "darwin" or "linux".
+	GOOS string `json:"goos"`
+}
+
 // ErrorResponse is the body of lima-agent error responses.
 type ErrorResponse struct {
 	Error string `json:"error"`

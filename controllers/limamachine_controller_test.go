@@ -45,11 +45,16 @@ func TestControllers(t *testing.T) {
 
 // fakeLimaClient is a scripted limactl.Client.
 type fakeLimaClient struct {
+	hostGOOS     string
 	status       *limactl.InstanceStatus
 	startErr     error
 	startCalled  bool
 	startReq     limactl.StartRequest
 	deleteCalled bool
+}
+
+func (f *fakeLimaClient) Host(context.Context) (*limactl.HostInfo, error) {
+	return &limactl.HostInfo{GOOS: f.hostGOOS}, nil
 }
 
 func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceStatus, error) {
@@ -138,7 +143,7 @@ runcmd:
 		}
 		controllerutil.AddFinalizer(machine, MachineFinalizer)
 
-		lima = &fakeLimaClient{}
+		lima = &fakeLimaClient{hostGOOS: "darwin"}
 		// The reconciler reads the bootstrap data secret when creating the
 		// instance; simulate it with a minimal secret carrying a CAPI
 		// cloud-config bootstrap document under the "value" key.
@@ -338,7 +343,7 @@ var _ = Describe("machineNetwork", func() {
 			Spec: infrav1alpha1.LimaVMTemplateSpec{
 				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
 			},
-		})
+		}, "darwin")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(networks).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
@@ -352,7 +357,7 @@ var _ = Describe("machineNetwork", func() {
 			Spec: infrav1alpha1.LimaVMTemplateSpec{
 				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
 			},
-		})
+		}, "linux")
 		Expect(err).To(HaveOccurred())
 	})
 })

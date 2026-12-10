@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	stdruntime "runtime"
 	"slices"
 	"time"
 
@@ -192,7 +191,12 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 			return ctrl.Result{}, err
 		}
-		networks, err := machineNetwork(vmTemplate)
+		host, err := r.LimaClient.Host(ctx)
+		if err != nil {
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
+			return ctrl.Result{}, err
+		}
+		networks, err := machineNetwork(vmTemplate, host.GOOS)
 		if err != nil {
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 			return ctrl.Result{}, err
@@ -392,7 +396,7 @@ func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine
 }
 
 // machineNetwork returns the Lima networks to attach the machine to.
-func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate) ([]limatype.Network, error) {
+func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate, hostGOOS string) ([]limatype.Network, error) {
 	y := &limatype.LimaYAML{}
 	if vmTemplate != nil && vmTemplate.Spec.Template.VMType != nil {
 		y.VMType = vmTemplate.Spec.Template.VMType
@@ -400,7 +404,7 @@ func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate) ([]limatype.Networ
 	if err := driverutil.ResolveVMType(y); err != nil {
 		return nil, err
 	}
-	return networksFor(stdruntime.GOOS, *y.VMType), nil
+	return networksFor(hostGOOS, *y.VMType), nil
 }
 
 // networksFor returns the Lima networks for a machine on the given OS

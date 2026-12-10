@@ -36,8 +36,12 @@ func IsRunning(i *limatype.Instance) bool {
 //
 // Start and Delete are asynchronous: they return ErrBusy if an operation is already in flight, and progress is observed with GetStatus.
 type Client interface {
-	// GetStatus returns the instance status; Instance is nil when the instance is not on the host.
+	// Host returns information about the host Lima runs on.
+	Host(ctx context.Context) (*HostInfo, error)
+	// GetStatus returns the instance status or nil when the instance is not on the host.
 	GetStatus(ctx context.Context, name string) (*InstanceStatus, error)
+	// Start asynchronously creates the named instance from req and boots it.
 	Start(ctx context.Context, name string, req StartRequest) error
+	// Delete asynchronously stops and removes the named instance.
 	Delete(ctx context.Context, name string) error
 }
