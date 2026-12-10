@@ -78,6 +78,15 @@ func (a *Adapter) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
+// WriteLBConfig writes the load balancer config of the instance into its
+// host-side mount directory.
+func (a *Adapter) WriteLBConfig(ctx context.Context, name, config string) error {
+	if err := a.do(ctx, http.MethodPut, "/v1/instances/"+name+"/lb-config", limactl.LBConfigRequest{Config: config}, nil, http.StatusNoContent); err != nil {
+		return fmt.Errorf("failed to write the load balancer config of lima instance %q: %w", name, err)
+	}
+	return nil
+}
+
 // GetStatus returns the instance status, including any operation in
 // flight.
 func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.InstanceStatus, error) {

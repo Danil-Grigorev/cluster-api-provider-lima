@@ -55,14 +55,10 @@ CAPI_OP_TIMEOUT ?= 5m
 CAIO_SET ?= core.cluster-api.enabled=true,bootstrap.kubeadm.enabled=true,controlPlane.kubeadm.enabled=true
 
 # lima-agent (host-side) settings.
-LIMA_AGENT_PORT ?= 7788
+# CALI host agent port (c=99→9, a=97→7, l=108→8, i=105→5)
+LIMA_AGENT_PORT ?= 9785
 LIMA_AGENT_LOG ?= $(BIN_DIR)/lima-agent.log
 
-# Where the agent listens and how the in-cluster controller reaches it.
-# Docker Desktop (macOS/Windows) resolves host.docker.internal from pods;
-# Linux runners do not, so pods reach the host via the kind network's
-# gateway IP and the agent must listen on a non-loopback interface.
-KIND_NETWORK ?= kind
 ifeq ($(shell uname -s),Linux)
 LIMA_AGENT_LISTEN ?= 0.0.0.0:$(LIMA_AGENT_PORT)
 else
@@ -106,7 +102,7 @@ lint-fix: $(GOLANGCI_LINT) ## Run golangci-lint and apply automatic fixes.
 	$(GOLANGCI_LINT) run --fix
 .PHONY: test
 test: vet ## Run tests.
-	go test ./... -coverprofile=cover.out -covermode=atomic
+	go test ./... -v -coverprofile=cover.out -covermode=atomic
 
 .PHONY: envtest
 envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
@@ -183,19 +179,6 @@ kind-load: ## Load the manager image into the kind cluster.
 deploy-controller: $(KUSTOMIZE)
 	kubectl create namespace cali-system --dry-run=client -o yaml | kubectl apply -f -
 	$(KUSTOMIZE) build config/default | kubectl apply --server-side -f -
-ifeq ($(shell uname -s),Linux)
-	@# Linux: override the host.docker.internal default with the kind
-	@# network gateway so pods can reach the host lima-agent. Prefer
-	@# the IPv4 gateway; bracket the IPv6 gateway if that is all
-	@# the network has.
-	GW=$$(docker network inspect $(KIND_NETWORK) \
-		-f '{{range .IPAM.Config}}{{.Gateway}}{{"\n"}}{{end}}' | grep -v ':' | head -1); \
-	[ -n "$$GW" ] || GW=$$(docker network inspect $(KIND_NETWORK) \
-		-f '{{(index .IPAM.Config 0).Gateway}}'); \
-	case $$GW in *:*) GW="[$$GW]";; esac; \
-	kubectl -n cali-system set env deploy/controller-manager \
-		LIMA_AGENT_ENDPOINT=http://$$GW:$(LIMA_AGENT_PORT)
-endif
 
 .PHONY: capi-operator
 capi-operator: ## Install cert-manager and the Cluster API operator.

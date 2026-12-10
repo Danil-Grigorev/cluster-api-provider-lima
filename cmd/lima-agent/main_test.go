@@ -161,3 +161,22 @@ var _ = Describe("managed network leases", func() {
 		Expect(ok).To(BeFalse())
 	})
 })
+
+var _ = Describe("pickNetworkIP", func() {
+	It("prefers the vzNAT address", func() {
+		ip, ok := pickNetworkIP(map[string]string{"lima": "192.168.5.2", limactl.VZNATNetworkName: "192.168.105.2"})
+		Expect(ok).To(BeTrue())
+		Expect(ip).To(Equal("192.168.105.2"))
+	})
+
+	It("falls back to a named network when vzNAT is absent", func() {
+		ip, ok := pickNetworkIP(map[string]string{"shared": "192.168.105.2"})
+		Expect(ok).To(BeTrue())
+		Expect(ip).To(Equal("192.168.105.2"))
+	})
+
+	It("reports no address for an empty network set", func() {
+		_, ok := pickNetworkIP(map[string]string{})
+		Expect(ok).To(BeFalse())
+	})
+})

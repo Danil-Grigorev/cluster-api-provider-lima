@@ -3,6 +3,7 @@ module github.com/Danil-Grigorev/cluster-api-provider-lima
 go 1.27.4
 
 require (
+	github.com/elazarl/goproxy v1.9.5
 	github.com/lima-vm/lima/v2 v2.3.0
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
@@ -10,9 +11,9 @@ require (
 	k8s.io/apimachinery v0.37.3
 	k8s.io/client-go v0.37.3
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
-	sigs.k8s.io/cluster-api v1.15.0-rc.1
-	sigs.k8s.io/cluster-api/api v1.15.0-rc.1
-	sigs.k8s.io/cluster-api/test v1.15.0-rc.1
+	sigs.k8s.io/cluster-api v1.15.0
+	sigs.k8s.io/cluster-api/api v1.15.0
+	sigs.k8s.io/cluster-api/test v1.15.0
 	sigs.k8s.io/controller-runtime v0.25.3
 	sigs.k8s.io/yaml v1.6.0
 )
@@ -191,6 +192,7 @@ require (
 	k8s.io/apiextensions-apiserver v0.37.3 // indirect
 	k8s.io/apiserver v0.37.3 // indirect
 	k8s.io/cluster-bootstrap v0.37.3 // indirect
+	k8s.io/component-base v0.37.3 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
 	k8s.io/streaming v0.37.3 // indirect

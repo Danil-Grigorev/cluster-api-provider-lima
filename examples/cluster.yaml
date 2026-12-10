@@ -3,14 +3,9 @@ kind: Cluster
 metadata:
   name: quick-start
   namespace: default
+  labels:
+    cni: quick-start-crs-0
 spec:
-  # The KCP controller refuses to create control plane Machines without a
-  # valid endpoint. The Lima provider does not expose the workload API
-  # endpoint yet (the control plane VM's address is dynamic), so this is a
-  # placeholder until the provider sets it.
-  controlPlaneEndpoint:
-    host: quick-start-control-plane
-    port: 6443
   clusterNetwork:
     pods:
       cidrBlocks:
@@ -41,7 +36,7 @@ metadata:
   namespace: default
 spec:
   replicas: 1
-  version: v1.37.0
+  version: v1.37.4
   machineTemplate:
     spec:
       infrastructureRef:
@@ -172,7 +167,7 @@ spec:
   template:
     spec:
       clusterName: quick-start
-      version: v1.37.0
+      version: v1.37.4
       infrastructureRef:
         apiGroup: infrastructure.cluster.x-k8s.io
         kind: LimaMachineTemplate
@@ -209,3 +204,153 @@ spec:
   template:
     spec:
       format: cloud-config
+---
+# CAPD-style ClusterResourceSet: applies the CNI resources below to every
+# Cluster labeled cni=quick-start-crs-0. Strategy ApplyOnce applies them
+# once per cluster.
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: quick-start-crs-0
+  namespace: default
+spec:
+  strategy: ApplyOnce
+  clusterSelector:
+    matchLabels:
+      cni: quick-start-crs-0
+  resources:
+    - name: cni-quick-start-crs-0
+      kind: ConfigMap
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cni-quick-start-crs-0
+  namespace: default
+data:
+  kindnet.yaml: |
+    # source: https://github.com/kubernetes-sigs/kind/blob/v0.27.0/pkg/build/nodeimage/const_cni.go#L28
+    ---
+    kind: ClusterRole
+    apiVersion: rbac.authorization.k8s.io/v1
+    metadata:
+      name: kindnet
+    rules:
+      - apiGroups:
+        - policy
+        resources:
+        - podsecuritypolicies
+        verbs:
+        - use
+        resourceNames:
+        - kindnet
+      - apiGroups:
+          - ""
+        resources:
+          - nodes
+          - pods
+          - namespaces
+        verbs:
+          - list
+          - watch
+      - apiGroups:
+         - "networking.k8s.io"
+        resources:
+          - networkpolicies
+        verbs:
+          - list
+          - watch
+    ---
+    kind: ClusterRoleBinding
+    apiVersion: rbac.authorization.k8s.io/v1
+    metadata:
+      name: kindnet
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: kindnet
+    subjects:
+    - kind: ServiceAccount
+      name: kindnet
+      namespace: kube-system
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: kindnet
+      namespace: kube-system
+    ---
+    apiVersion: apps/v1
+    kind: DaemonSet
+    metadata:
+      name: kindnet
+      namespace: kube-system
+      labels:
+        tier: node
+        app: kindnet
+        k8s-app: kindnet
+    spec:
+      selector:
+        matchLabels:
+          app: kindnet
+      template:
+        metadata:
+          labels:
+            tier: node
+            app: kindnet
+            k8s-app: kindnet
+        spec:
+          hostNetwork: true
+          nodeSelector:
+            kubernetes.io/os: linux
+          tolerations:
+          - operator: Exists
+          serviceAccountName: kindnet
+          containers:
+          - name: kindnet-cni
+            # Needs to be kept in sync with DOCKER_PRELOAD_IMAGES in test/e2e/config/docker.yaml for caching purposes.
+            image: kindest/kindnetd:v20250214-acbabc1a
+            env:
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            # Pod CIDR matching the Cluster's clusterNetwork.pods.cidrBlocks.
+            # REF: https://github.com/kubernetes-sigs/kind/blob/3dbeb894e3092a336ab4278d3823e73a1d66aff7/images/kindnetd/cmd/kindnetd/main.go#L149-L175
+            - name: POD_SUBNET
+              value: '192.168.0.0/16'
+            volumeMounts:
+            - name: cni-cfg
+              mountPath: /etc/cni/net.d
+            - name: xtables-lock
+              mountPath: /run/xtables.lock
+              readOnly: false
+            - name: lib-modules
+              mountPath: /lib/modules
+              readOnly: true
+            resources:
+              requests:
+                cpu: "100m"
+                memory: "50Mi"
+              limits:
+                cpu: "100m"
+                memory: "50Mi"
+            securityContext:
+              privileged: false
+              capabilities:
+                add: ["NET_RAW", "NET_ADMIN"]
+          volumes:
+            - name: cni-cfg
+              hostPath:
+                path: /etc/cni/net.d
+            - name: xtables-lock
+              hostPath:
+                path: /run/xtables.lock
+                type: FileOrCreate
+            - name: lib-modules
+              hostPath:
+                path: /lib/modules
