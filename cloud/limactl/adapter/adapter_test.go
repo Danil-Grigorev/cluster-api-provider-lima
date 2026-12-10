@@ -105,6 +105,11 @@ func (f *fakeAgent) handler() http.Handler {
 		name := r.PathValue("name")
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if _, ok := f.instances[name]; !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"instance not found"}`))
+			return
+		}
 		delete(f.instances, name)
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"action":"delete","state":"Running"}`))
@@ -158,10 +163,13 @@ var _ = Describe("Adapter", func() {
 
 	It("deletes instances", func() {
 		Expect(a.Start(ctx, "vm2", limactl.StartRequest{Template: "default"})).To(Succeed(), "Start of vm2 must be accepted by the fake agent")
+		Expect(a.Delete(ctx, "vm2")).To(Succeed(), "Delete must be accepted for an existing instance")
 
-		f.mu.Lock()
-		delete(f.instances, "vm2") // simulate the host deleting it
-		f.mu.Unlock()
-		Expect(a.Delete(ctx, "vm2")).To(Succeed(), "Delete must be accepted even when the host already removed the instance")
+		// Deleting an already gone instance reports ErrNotFound so the
+		// controller can treat it as the instance already being gone.
+		Expect(a.Delete(ctx, "vm2")).To(MatchError(limactl.ErrNotFound), "Delete of a missing instance must report ErrNotFound")
+		st, err := a.GetStatus(ctx, "vm2")
+		Expect(err).NotTo(HaveOccurred(), "GetStatus of a missing instance must succeed: %v", err)
+		Expect(st.Instance).To(BeNil(), "a missing instance must report no instance")
 	})
 })

@@ -83,7 +83,7 @@ type LimaMachineSpec struct {
 
 	// Resources describes the resources allocated to the Lima instance.
 	// +optional
-	Resources LimaMachineResources `json:"resources,omitempty"`
+	Resources LimaMachineResources `json:"resources,omitempty,omitzero"`
 }
 
 // LimaMachineResources defines the compute resources of a Lima instance.

@@ -34,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -44,6 +45,7 @@ import (
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/conditions"
@@ -52,11 +54,6 @@ import (
 
 // MachineFinalizer keeps the LimaMachine until its Lima instance is gone.
 const MachineFinalizer = "limamachine.infrastructure.cluster.x-k8s.io"
-
-// sharedNetworkName is the Lima managed network attached to machines that
-// do not run with the vz driver; it needs the privileged helper set up on
-// the host.
-const sharedNetworkName = "shared"
 
 // userV2NetworkName is the rootless Lima managed network the macOS and vz
 // machines are attached to.
@@ -67,9 +64,14 @@ const busyRetryDelay = 5 * time.Second
 
 // LimaMachineReconciler provisions and deletes Lima instances for LimaMachine objects.
 type LimaMachineReconciler struct {
+	// client.Client reads and writes Kubernetes objects for the reconciler.
 	client.Client
-	Scheme     *runtime.Scheme
-	LimaClient limactl.Client
+	// Scheme resolves Go types to their GVKs for owner references and patches.
+	Scheme *runtime.Scheme
+	// Lima drives the Lima instances backing machines on the host.
+	Lima *LimaClient
+	// ClusterCache dials the workload cluster API server so the machine can stamp its Node.
+	ClusterCache clustercache.ClusterCache
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachines,verbs=get;list;watch;create;update;patch;delete
@@ -82,7 +84,7 @@ type LimaMachineReconciler struct {
 
 // Reconcile provisions the Lima instance backing the machine and keeps
 // its Ready condition in sync.
-func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (_ ctrl.Result, reterr error) {
+func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (res ctrl.Result, err error) {
 	log := log.FromContext(ctx)
 
 	helper, err := patch.NewHelper(limamachine, r.Client)
@@ -90,11 +92,11 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		return ctrl.Result{}, err
 	}
 	defer func() {
+		if err != nil {
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
+		}
 		if patchErr := helper.Patch(ctx, limamachine); patchErr != nil {
-			log.Error(patchErr, "Failed to patch LimaMachine")
-			if reterr == nil {
-				reterr = patchErr
-			}
+			err = errors.Join(err, patchErr)
 		}
 	}()
 
@@ -118,12 +120,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	// Fetch the Cluster.
 	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, machine.ObjectMeta)
 	if err != nil {
-		log.Info("LimaMachine owner Machine is missing cluster label or cluster does not exist")
 		return ctrl.Result{}, err
-	}
-	if cluster == nil {
-		log.Info(fmt.Sprintf("Please associate this machine with a cluster using the label %s: <name of cluster>", clusterv1.ClusterNameLabel))
-		return ctrl.Result{}, nil
 	}
 
 	if !limamachine.DeletionTimestamp.IsZero() {
@@ -152,73 +149,16 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	name := InstanceName(limamachine)
-	st, err := r.LimaClient.GetStatus(ctx, name)
-	if err != nil {
+	st, err := r.Lima.Status(ctx, name)
+	if errors.Is(err, limactl.ErrBusy) {
+		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("Lima %q operation is in progress", st.Operation.Action))
+		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+	} else if err != nil {
 		return ctrl.Result{}, err
 	}
 
-	failed := st.OperationFailed()
-	if failed {
-		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, st.OperationErrorMessage())
-		log.Error(errors.New(st.OperationErrorMessage()), "Lima operation failed", "instance", name, "action", st.Operation.Action)
-		return ctrl.Result{}, fmt.Errorf("get status failed: %s", st.OperationErrorMessage())
-	}
-
-	if st.OperationInProgress() {
-		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("Lima %q operation is in progress", st.Operation.Action))
-		log.Info("Lima operation in progress, requeuing", "instance", name, "action", st.Operation.Action, "retryAfter", busyRetryDelay)
-		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
-	}
-
 	if st.Instance == nil {
-		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, "creating Lima instance")
-
-		log.Info("Creating Lima instance", "instance", name)
-		bootstrapData, err := r.getBootstrapData(ctx, client.ObjectKey{
-			Namespace: limamachine.Namespace,
-			Name:      ptr.Deref(machine.Spec.Bootstrap.DataSecretName, ""),
-		})
-		if err != nil {
-			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
-			return ctrl.Result{}, err
-		}
-		if err := limactl.ValidateBootstrapFormat(bootstrapData); err != nil {
-			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
-			return ctrl.Result{}, err
-		}
-		vmTemplate, templateYAML, err := r.resolveTemplate(ctx, limamachine)
-		if err != nil {
-			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
-			return ctrl.Result{}, err
-		}
-		host, err := r.LimaClient.Host(ctx)
-		if err != nil {
-			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
-			return ctrl.Result{}, err
-		}
-		networks, err := machineNetwork(vmTemplate, host.GOOS)
-		if err != nil {
-			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
-			return ctrl.Result{}, err
-		}
-		if err := r.LimaClient.Start(ctx, name, limactl.StartRequest{
-			Template:     limamachine.Spec.Image,
-			TemplateYAML: string(templateYAML),
-			CPUs:         limamachine.Spec.Resources.CPUs,
-			Memory:       quantityToGiB(limamachine.Spec.Resources.Memory),
-			Disk:         quantityToGiB(limamachine.Spec.Resources.Disk),
-			Networks:     networks,
-			Provision:    limactl.BuildSeedfromProvisions(bootstrapData),
-		}); err != nil {
-			if errors.Is(err, limactl.ErrBusy) {
-				log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
-				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
-			}
-			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
-			return ctrl.Result{}, err
-		}
-
-		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+		return r.createInstance(ctx, machine, limamachine)
 	}
 
 	if !limactl.IsRunning(st.Instance) {
@@ -231,7 +171,70 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	limamachine.Status.Addresses = machineAddresses(st)
 	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
 
+	if err := r.reconcileControlPlaneNode(ctx, cluster, limamachine); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	return ctrl.Result{}, nil
+}
+
+// reconcileControlPlaneNode stamps the workload cluster Node with the machine's providerID.
+func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine) error {
+	if !conditions.IsTrue(cluster, clusterv1.ClusterControlPlaneInitializedCondition) {
+		return nil
+	}
+
+	remoteClient, err := r.ClusterCache.GetClient(ctx, client.ObjectKeyFromObject(cluster))
+	if err != nil {
+		return err
+	}
+
+	return r.reconcileNode(ctx, remoteClient, limamachine)
+}
+
+// createInstance provisions the Lima instance backing the machine.
+func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clusterv1.Machine, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
+	log := log.FromContext(ctx)
+	name := InstanceName(limamachine)
+
+	setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, "creating Lima instance")
+	log.Info("Creating Lima instance", "instance", name)
+
+	bootstrapData, err := r.getBootstrapData(ctx, client.ObjectKey{
+		Namespace: limamachine.Namespace,
+		Name:      ptr.Deref(machine.Spec.Bootstrap.DataSecretName, ""),
+	})
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := limactl.ValidateBootstrapFormat(bootstrapData); err != nil {
+		return ctrl.Result{}, err
+	}
+	vmTemplate, templateYAML, err := r.resolveTemplate(ctx, limamachine)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	host, err := r.Lima.Host(ctx)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	networks, err := machineNetwork(vmTemplate, host.GOOS)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.Lima.Start(ctx, name, limactl.StartRequest{
+		Template:     limamachine.Spec.Image,
+		TemplateYAML: string(templateYAML),
+		CPUs:         limamachine.Spec.Resources.CPUs,
+		Memory:       quantityToGiB(limamachine.Spec.Resources.Memory),
+		Disk:         quantityToGiB(limamachine.Spec.Resources.Disk),
+		Networks:     networks,
+		Provision:    limactl.BuildSeedfromProvisions(bootstrapData),
+	}); err != nil && !errors.Is(err, limactl.ErrBusy) {
+		return ctrl.Result{}, err
+	}
+
+	return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 }
 
 // machineAddresses builds the Machine contract addresses from the
@@ -257,30 +260,39 @@ func machineAddresses(st *limactl.InstanceStatus) []clusterv1.MachineAddress {
 	return addresses
 }
 
-// reconcileDelete removes the Lima instance and drops the finalizer once the instance is really gone.
-func (r *LimaMachineReconciler) reconcileDelete(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
+// reconcileNode stamps the workload cluster Node with the machine's providerID.
+func (r *LimaMachineReconciler) reconcileNode(ctx context.Context, remoteClient client.Client, limamachine *infrav1alpha1.LimaMachine) error {
 	log := log.FromContext(ctx)
 
-	name := InstanceName(limamachine)
-	log.Info("Deleting Lima instance", "instance", name)
-	if err := r.LimaClient.Delete(ctx, name); err != nil {
-		if errors.Is(err, limactl.ErrBusy) {
-			log.Info("Lima instance is busy, requeuing delete", "instance", name, "retryAfter", busyRetryDelay)
-			return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
-		}
-		return ctrl.Result{}, err
+	nodeName := nodeName(limamachine)
+	node := &corev1.Node{}
+	if err := remoteClient.Get(ctx, client.ObjectKey{Name: nodeName}, node); err != nil {
+		return err
 	}
-	// Only drop the finalizer once the instance is really gone, otherwise a host-side delete failure orphans the VM.
-	st, err := r.LimaClient.GetStatus(ctx, name)
-	if err != nil {
-		return ctrl.Result{}, err
+
+	// spec.providerID is immutable once set
+	if node.Spec.ProviderID != "" {
+		return nil
 	}
-	if st.Instance != nil {
-		log.Info("Lima instance deletion in progress, requeuing", "instance", name, "retryAfter", busyRetryDelay)
-		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+
+	log.Info("Stamping providerID on workload cluster Node", "node", node.Name, "providerID", limamachine.Spec.ProviderID)
+	base := node.DeepCopy()
+	node.Spec.ProviderID = limamachine.Spec.ProviderID
+	if err := remoteClient.Patch(ctx, node, client.MergeFrom(base)); err != nil {
+		return err
 	}
-	controllerutil.RemoveFinalizer(limamachine, MachineFinalizer)
-	return ctrl.Result{}, nil
+
+	return nil
+}
+
+// nodeName returns the name the kubelet registers the Node under.
+func nodeName(limamachine *infrav1alpha1.LimaMachine) string {
+	return hostname.FromInstName(InstanceName(limamachine))
+}
+
+// reconcileDelete removes the Lima instance and drops the finalizer once the instance is really gone.
+func (r *LimaMachineReconciler) reconcileDelete(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
+	return r.Lima.reconcileDeleteInstance(ctx, InstanceName(limamachine), MachineFinalizer, limamachine)
 }
 
 // setReadyCondition sets the Ready condition and mirrors it into
@@ -306,10 +318,16 @@ func (r *LimaMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &infrav1alpha1.LimaMachine{}, templateRefIndexField, indexLimaMachineByTemplateRef); err != nil {
 		return err
 	}
+	clusterToLimaMachines, err := util.ClusterToTypedObjectsMapper(mgr.GetClient(), &infrav1alpha1.LimaMachineList{}, mgr.GetScheme())
+	if err != nil {
+		return err
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&infrav1alpha1.LimaMachine{}).
-		Watches(&clusterv1.Machine{}, handler.EnqueueRequestsFromMapFunc(util.MachineToInfrastructureMapFunc(infrav1alpha1.GroupVersion.WithKind("LimaMachine")))).
+		Watches(&clusterv1.Machine{}, handler.EnqueueRequestsFromMapFunc(util.MachineToInfrastructureMapFunc(infrav1alpha1.GroupVersion.WithKind(infrav1alpha1.LimaMachineKind)))).
 		Watches(&infrav1alpha1.LimaVMTemplate{}, handler.EnqueueRequestsFromMapFunc(r.limaMachinesReferencingTemplate)).
+		Watches(&infrav1alpha1.LimaCluster{}, handler.EnqueueRequestsFromMapFunc(r.limaMachinesForCluster)).
+		Watches(&clusterv1.Cluster{}, handler.EnqueueRequestsFromMapFunc(clusterToLimaMachines)).
 		Complete(reconcile.AsReconciler(r.Client, r))
 }
 
@@ -337,12 +355,37 @@ func (r *LimaMachineReconciler) limaMachinesReferencingTemplate(ctx context.Cont
 		return nil
 	}
 
-	var requests []reconcile.Request
-	for i := range machines.Items {
+	requests := []reconcile.Request{}
+	for _, machine := range machines.Items {
 		requests = append(requests, reconcile.Request{
-			NamespacedName: client.ObjectKeyFromObject(&machines.Items[i]),
+			NamespacedName: client.ObjectKeyFromObject(&machine),
 		})
 	}
+	return requests
+}
+
+// limaMachinesForCluster maps a LimaCluster to the LimaMachines.
+func (r *LimaMachineReconciler) limaMachinesForCluster(ctx context.Context, obj client.Object) (requests []reconcile.Request) {
+	limacluster, ok := obj.(*infrav1alpha1.LimaCluster)
+	if !ok {
+		return nil
+	}
+
+	machines := &infrav1alpha1.LimaMachineList{}
+	if err := r.List(ctx, machines,
+		client.InNamespace(limacluster.Namespace),
+		client.MatchingLabels{clusterv1.ClusterNameLabel: limacluster.Name},
+	); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list LimaMachines for LimaCluster watch")
+		return nil
+	}
+
+	for _, machine := range machines.Items {
+		requests = append(requests, reconcile.Request{
+			NamespacedName: client.ObjectKeyFromObject(&machine),
+		})
+	}
+
 	return requests
 }
 
@@ -401,22 +444,27 @@ func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate, hostGOOS string) (
 	if vmTemplate != nil && vmTemplate.Spec.Template.VMType != nil {
 		y.VMType = vmTemplate.Spec.Template.VMType
 	}
+	return resolveNetworks(hostGOOS, y)
+}
+
+// resolveNetworks resolves the VM type and returns the Lima networks for the instance on the given OS.
+func resolveNetworks(hostGOOS string, y *limatype.LimaYAML) ([]limatype.Network, error) {
 	if err := driverutil.ResolveVMType(y); err != nil {
 		return nil, err
 	}
 	return networksFor(hostGOOS, *y.VMType), nil
 }
 
-// networksFor returns the Lima networks for a machine on the given OS
-// running the given driver.
+// networksFor returns the VM-to-VM Lima network for an instance on the
+// given OS running the given driver.
 func networksFor(goos string, vmType limatype.VMType) []limatype.Network {
 	if goos == "darwin" || vmType == limatype.VZ {
-		return []limatype.Network{{Lima: userV2NetworkName}, {VZNAT: ptr.To(true)}}
+		return []limatype.Network{{Lima: userV2NetworkName}}
 	}
 	// user-v2 is not used on Linux: its user-mode daemon breaks under the
 	// sustained internal traffic of cluster bootstrap. The shared managed
 	// network carries vm-to-vm and host-to-vm traffic on a kernel bridge.
-	return []limatype.Network{{Lima: sharedNetworkName}}
+	return []limatype.Network{{Lima: limactl.SharedNetworkName}}
 }
 
 // marshalLimaTemplate converts a declarative Lima template to Lima

@@ -48,7 +48,7 @@ jobs:
   e2e:
     needs: unit
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 
@@ -100,9 +100,21 @@ jobs:
         run: |
           mkdir -p logs
           cp bin/lima-agent.log logs/lima-agent.log 2>/dev/null || true
-          for dir in "${LIMA_HOME:-$HOME/.lima}"/*/; do
+          for res in clusters machines machinedeployments limaclusters limamachines nodes; do
+            kubectl get "$res" -A -o wide >> logs/k8s-state.txt 2>&1 || true
+            kubectl describe "$res" -A >> logs/k8s-describe.txt 2>&1 || true
+          done
+          kubectl get events -A --sort-by=.metadata.creationTimestamp > logs/k8s-events.txt 2>&1 || true
+          limactl list > logs/limactl-list.txt 2>&1 || true
+          LIMA_HOME="${LIMA_HOME:-$HOME/.lima}"
+          for dir in "$LIMA_HOME"/*/; do
             name=$(basename "$dir")
-            find "$dir" -maxdepth 1 -name '*.log' -exec cp {} "logs/lima-${name}-$(basename {})" \; 2>/dev/null || true
+            case "$name" in _*) continue ;; esac
+            find "$dir" -name '*.log' -print0 | while IFS= read -r -d '' f; do
+              cp "$f" "logs/lima-${name}-$(basename "$f")" 2>/dev/null || true
+            done
+            timeout 60 limactl shell "$name" -- sudo cat /var/log/cloud-init-output.log > "logs/lima-${name}-cloud-init-output.log" 2>/dev/null || true
+            timeout 60 limactl shell "$name" -- sudo journalctl -u cloud-final -u cloud-init --no-pager > "logs/lima-${name}-cloud-init-journal.log" 2>/dev/null || true
           done
           ls -la logs/
       - name: Upload logs

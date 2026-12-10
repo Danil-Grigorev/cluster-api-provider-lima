@@ -70,10 +70,19 @@ func (a *Adapter) Start(ctx context.Context, name string, req limactl.StartReque
 }
 
 // Delete issues a delete operation for the instance; ErrBusy if one is
-// already in flight.
+// already in flight, ErrNotFound if the instance does not exist.
 func (a *Adapter) Delete(ctx context.Context, name string) error {
 	if err := a.do(ctx, http.MethodDelete, "/v1/instances/"+name, nil, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to delete lima instance %q: %w", name, err)
+	}
+	return nil
+}
+
+// WriteLBConfig writes the load balancer config of the instance into its
+// host-side mount directory.
+func (a *Adapter) WriteLBConfig(ctx context.Context, name, config string) error {
+	if err := a.do(ctx, http.MethodPut, "/v1/instances/"+name+"/lb-config", limactl.LBConfigRequest{Config: config}, nil, http.StatusNoContent); err != nil {
+		return fmt.Errorf("failed to write the load balancer config of lima instance %q: %w", name, err)
 	}
 	return nil
 }
@@ -89,7 +98,7 @@ func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.Instance
 }
 
 // do performs a request against the agent; a 409 response maps to
-// limactl.ErrBusy.
+// limactl.ErrBusy and a 404 response maps to limactl.ErrNotFound.
 func (a *Adapter) do(ctx context.Context, method, path string, in, out any, want int) error {
 	var body io.Reader
 	if in != nil {
@@ -113,6 +122,9 @@ func (a *Adapter) do(ctx context.Context, method, path string, in, out any, want
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusConflict {
 		return limactl.ErrBusy
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return limactl.ErrNotFound
 	}
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

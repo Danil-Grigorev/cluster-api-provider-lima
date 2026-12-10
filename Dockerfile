@@ -11,6 +11,7 @@ COPY main.go ./
 COPY api/ api/
 COPY cloud/ cloud/
 COPY controllers/ controllers/
+COPY internal/ internal/
 RUN CGO_ENABLED=0 go build -o manager main.go
 
 # Use distroless as minimal base image
