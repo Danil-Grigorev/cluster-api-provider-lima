@@ -21,8 +21,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
+	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
 
@@ -49,6 +52,15 @@ import (
 
 // MachineFinalizer keeps the LimaMachine until its Lima instance is gone.
 const MachineFinalizer = "limamachine.infrastructure.cluster.x-k8s.io"
+
+// sharedNetworkName is the Lima managed network attached to machines that
+// do not run with the vz driver; it needs the privileged helper set up on
+// the host.
+const sharedNetworkName = "shared"
+
+// userV2NetworkName is the rootless Lima managed network the macOS and vz
+// machines are attached to.
+const userV2NetworkName = "user-v2"
 
 // busyRetryDelay is how often to requeue while a Lima operation is in flight.
 const busyRetryDelay = 5 * time.Second
@@ -174,7 +186,17 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 			return ctrl.Result{}, err
 		}
-		templateYAML, err := r.resolveTemplate(ctx, limamachine)
+		vmTemplate, templateYAML, err := r.resolveTemplate(ctx, limamachine)
+		if err != nil {
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
+			return ctrl.Result{}, err
+		}
+		host, err := r.LimaClient.Host(ctx)
+		if err != nil {
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
+			return ctrl.Result{}, err
+		}
+		networks, err := machineNetwork(vmTemplate, host.GOOS)
 		if err != nil {
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 			return ctrl.Result{}, err
@@ -185,6 +207,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 			CPUs:         limamachine.Spec.Resources.CPUs,
 			Memory:       quantityToGiB(limamachine.Spec.Resources.Memory),
 			Disk:         quantityToGiB(limamachine.Spec.Resources.Disk),
+			Networks:     networks,
 			Provision:    limactl.BuildSeedfromProvisions(bootstrapData),
 		}); err != nil {
 			if errors.Is(err, limactl.ErrBusy) {
@@ -205,8 +228,33 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 
 	providerID := fmt.Sprintf("lima://%s", name)
 	limamachine.Spec.ProviderID = providerID
+	limamachine.Status.Addresses = machineAddresses(st)
 	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
+
 	return ctrl.Result{}, nil
+}
+
+// machineAddresses builds the Machine contract addresses from the
+// instance status: one InternalIP and internal DNS name
+// once an address is known.
+func machineAddresses(st *limactl.InstanceStatus) []clusterv1.MachineAddress {
+	if st.Instance == nil {
+		return nil
+	}
+	addresses := []clusterv1.MachineAddress{}
+	for _, nw := range slices.Sorted(maps.Keys(st.NetworkIPs)) {
+		addresses = append(addresses, clusterv1.MachineAddress{
+			Type:    clusterv1.MachineInternalIP,
+			Address: st.NetworkIPs[nw],
+		})
+	}
+	if len(addresses) > 0 && st.Instance.Hostname != "" {
+		addresses = append(addresses, clusterv1.MachineAddress{
+			Type:    clusterv1.MachineInternalDNS,
+			Address: st.Instance.Hostname + ".internal",
+		})
+	}
+	return addresses
 }
 
 // reconcileDelete removes the Lima instance and drops the finalizer once the instance is really gone.
@@ -329,20 +377,46 @@ func (r *LimaMachineReconciler) getBootstrapData(ctx context.Context, key client
 }
 
 // resolveTemplate resolves the declarative Lima template referenced by
-// spec.templateRef to Lima template bytes via Lima's own marshaller, so
-// the output is byte-for-byte a valid Lima template.
-// It returns nil when no template is referenced.
-func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) ([]byte, error) {
+// spec.templateRef.
+func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (*infrav1alpha1.LimaVMTemplate, []byte, error) {
 	ref := limamachine.Spec.TemplateRef
 	if ref == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	namespace := cmp.Or(ref.Namespace, limamachine.Namespace)
 	vmTemplate := &infrav1alpha1.LimaVMTemplate{}
 	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ref.Name}, vmTemplate); err != nil {
-		return nil, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", namespace, ref.Name, err)
+		return nil, nil, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", namespace, ref.Name, err)
 	}
-	return marshalLimaTemplate(&vmTemplate.Spec.Template)
+	templateYAML, err := marshalLimaTemplate(&vmTemplate.Spec.Template)
+	if err != nil {
+		return nil, nil, err
+	}
+	return vmTemplate, templateYAML, nil
+}
+
+// machineNetwork returns the Lima networks to attach the machine to.
+func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate, hostGOOS string) ([]limatype.Network, error) {
+	y := &limatype.LimaYAML{}
+	if vmTemplate != nil && vmTemplate.Spec.Template.VMType != nil {
+		y.VMType = vmTemplate.Spec.Template.VMType
+	}
+	if err := driverutil.ResolveVMType(y); err != nil {
+		return nil, err
+	}
+	return networksFor(hostGOOS, *y.VMType), nil
+}
+
+// networksFor returns the Lima networks for a machine on the given OS
+// running the given driver.
+func networksFor(goos string, vmType limatype.VMType) []limatype.Network {
+	if goos == "darwin" || vmType == limatype.VZ {
+		return []limatype.Network{{Lima: userV2NetworkName}, {VZNAT: ptr.To(true)}}
+	}
+	// user-v2 is not used on Linux: its user-mode daemon breaks under the
+	// sustained internal traffic of cluster bootstrap. The shared managed
+	// network carries vm-to-vm and host-to-vm traffic on a kernel bridge.
+	return []limatype.Network{{Lima: sharedNetworkName}}
 }
 
 // marshalLimaTemplate converts a declarative Lima template to Lima

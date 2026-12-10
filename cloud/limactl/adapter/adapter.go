@@ -51,6 +51,15 @@ func New(endpoint string) *Adapter {
 	}
 }
 
+// Host returns information about the host Lima runs on.
+func (a *Adapter) Host(ctx context.Context) (*limactl.HostInfo, error) {
+	var info limactl.HostInfo
+	if err := a.do(ctx, http.MethodGet, "/v1/host", nil, &info, http.StatusOK); err != nil {
+		return nil, err
+	}
+	return &info, nil
+}
+
 // Start issues a start operation for the instance name; ErrBusy if one
 // is already in flight.
 func (a *Adapter) Start(ctx context.Context, name string, req limactl.StartRequest) error {

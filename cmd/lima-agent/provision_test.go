@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
 var _ = Describe("createInstance provisions", func() {
@@ -50,6 +51,7 @@ var _ = Describe("createInstance provisions", func() {
 			"  - echo \"quoted\" > /dev/console\n"
 
 		_, err = a.createInstance(ctx, "provtest", limactl.StartRequest{
+			Networks:  []limatype.Network{{Lima: "shared"}},
 			Provision: []limactl.Provision{{Mode: "data", Path: "/etc/x.yaml", Content: content}},
 		})
 		Expect(err).NotTo(HaveOccurred())
