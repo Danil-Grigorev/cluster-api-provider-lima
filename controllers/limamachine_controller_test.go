@@ -29,7 +29,9 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -51,6 +53,7 @@ type fakeLimaClient struct {
 	startCalled  bool
 	startReq     limactl.StartRequest
 	deleteCalled bool
+	lbConfig     string
 }
 
 func (f *fakeLimaClient) Host(context.Context) (*limactl.HostInfo, error) {
@@ -69,6 +72,11 @@ func (f *fakeLimaClient) Start(_ context.Context, _ string, req limactl.StartReq
 
 func (f *fakeLimaClient) Delete(context.Context, string) error {
 	f.deleteCalled = true
+	return nil
+}
+
+func (f *fakeLimaClient) WriteLBConfig(_ context.Context, _, config string) error {
+	f.lbConfig = config
 	return nil
 }
 
@@ -95,12 +103,13 @@ runcmd:
 	)
 
 	var (
-		scheme       *runtime.Scheme
-		lima         *fakeLimaClient
-		r            *LimaMachineReconciler
-		cluster      *clusterv1.Cluster
-		ownerMachine *clusterv1.Machine
-		machine      *infrav1alpha1.LimaMachine
+		scheme         *runtime.Scheme
+		lima           *fakeLimaClient
+		r              *LimaMachineReconciler
+		cluster        *clusterv1.Cluster
+		ownerMachine   *clusterv1.Machine
+		machine        *infrav1alpha1.LimaMachine
+		workloadClient client.Client
 	)
 
 	BeforeEach(func() {
@@ -157,7 +166,19 @@ runcmd:
 			WithObjects(cluster, ownerMachine, machine, bootstrapSecret).
 			WithStatusSubresource(machine).
 			Build()
-		r = &LimaMachineReconciler{Client: k8s, Scheme: scheme, LimaClient: lima}
+		// The reconciler stamps providerID on the workload cluster Node;
+		// simulate the workload API server with a node under the name
+		// kubelet registers it with (the Lima guest hostname).
+		workloadClient = fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName(machine)}}).
+			Build()
+		r = &LimaMachineReconciler{
+			Client:       k8s,
+			Scheme:       scheme,
+			LimaClient:   lima,
+			ClusterCache: clustercache.NewFakeClusterCache(workloadClient, client.ObjectKeyFromObject(cluster)),
+		}
 	})
 
 	// The instance reports "Running" as soon as the VM process has
@@ -180,6 +201,17 @@ runcmd:
 	})
 
 	It("marks ready once the start operation succeeded and the instance is running", func(ctx context.Context) {
+		// The reconciler stamps the workload Node only after the control plane is
+		// initialized; simulate the condition so the stamping path runs.
+		conditions.Set(cluster, metav1.Condition{
+			Type:               clusterv1.ClusterControlPlaneInitializedCondition,
+			Status:             metav1.ConditionTrue,
+			Reason:             clusterv1.ClusterControlPlaneInitializedReason,
+			Message:            "Test setup: control plane initialized",
+			LastTransitionTime: metav1.Now(),
+		})
+		Expect(r.Client.Update(ctx, cluster)).To(Succeed())
+
 		lima.status = &limactl.InstanceStatus{
 			Instance: &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
 			Operation: &limactl.Operation{
@@ -201,6 +233,11 @@ runcmd:
 			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.2"},
 			{Type: clusterv1.MachineInternalDNS, Address: "lima-" + instanceName + ".internal"},
 		}))
+
+		// The workload cluster Node is stamped with the same providerID.
+		workloadNode := &corev1.Node{}
+		Expect(workloadClient.Get(ctx, client.ObjectKey{Name: nodeName(machine)}, workloadNode)).To(Succeed())
+		Expect(workloadNode.Spec.ProviderID).To(Equal(machine.Spec.ProviderID))
 	})
 
 	It("reports no addresses while the instance holds no network address yet", func(ctx context.Context) {
@@ -320,14 +357,12 @@ runcmd:
 })
 
 var _ = Describe("machineNetwork", func() {
-	It("attaches user-v2 and VZNAT on macOS and for vz machines", func() {
+	It("attaches user-v2 on macOS and for vz machines", func() {
 		Expect(networksFor("darwin", limatype.VZ)).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
-			{VZNAT: ptr.To(true)},
 		}))
 		Expect(networksFor("linux", limatype.VZ)).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
-			{VZNAT: ptr.To(true)},
 		}))
 	})
 
@@ -347,7 +382,6 @@ var _ = Describe("machineNetwork", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(networks).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
-			{VZNAT: ptr.To(true)},
 		}))
 	})
 

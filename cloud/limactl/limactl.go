@@ -20,12 +20,26 @@ package limactl
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
 // ErrBusy is returned when an operation for this instance is still in progress; retry later.
 var ErrBusy = errors.New("lima-agent: operation in progress")
+
+// VZNATNetworkName is the name Lima gives the vzNAT network on macOS VZ instances.
+const VZNATNetworkName = "vzNAT"
+
+// LBConfigDir is the host-side directory holding the named instance's load
+// balancer config.
+const LBConfigDir = "/tmp/capl"
+
+// LBMountPoint returns the guest-side path where the load balancer config is mounted
+// inside the instance.
+func LBMountPoint() string {
+	return "/etc/" + filepath.Base(LBConfigDir)
+}
 
 // IsRunning reports whether the Lima instance is in the Running state.
 func IsRunning(i *limatype.Instance) bool {
@@ -44,4 +58,6 @@ type Client interface {
 	Start(ctx context.Context, name string, req StartRequest) error
 	// Delete asynchronously stops and removes the named instance.
 	Delete(ctx context.Context, name string) error
+	// WriteLBConfig updates the load balancer config for the LB VM instance.
+	WriteLBConfig(ctx context.Context, name, config string) error
 }

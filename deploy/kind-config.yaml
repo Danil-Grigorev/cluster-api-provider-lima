@@ -1,8 +1,7 @@
 # kind cluster for development (same on macOS and Linux).
-#
 # The in-cluster controller reaches the host-side lima-agent over HTTP:
-#   macOS (Docker Desktop): http://host.docker.internal:7788
-#   Linux (kind bridge):    http://172.18.0.1:7788  (the kind network's
+#   macOS (Docker Desktop): http://host.docker.internal:9785
+#   Linux (kind bridge):    http://172.18.0.1:9785  (the kind network's
 #                           gateway IP — verify with `docker network inspect kind`)
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4

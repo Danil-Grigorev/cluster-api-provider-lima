@@ -35,9 +35,9 @@ spec:
         env:
         # lima-agent endpoint. macOS/Docker Desktop:
         - name: LIMA_AGENT_ENDPOINT
-          value: http://host.docker.internal:7788
+          value: http://host.docker.internal:9785
           # Linux/kind: use the kind network's gateway instead:
-          # value: http://172.18.0.1:7788
+          # value: http://172.18.0.1:9785
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager

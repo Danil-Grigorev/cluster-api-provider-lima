@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
 // LimaCluster is the Schema for the limaclusters API, a minimal
@@ -37,7 +38,13 @@ type LimaCluster struct {
 }
 
 // LimaClusterSpec defines the desired state of LimaCluster.
-type LimaClusterSpec struct{}
+type LimaClusterSpec struct {
+	// ControlPlaneEndpoint is the endpoint used to communicate with
+	// the control plane. The core Cluster controller sets it up
+	// to Cluster.spec.controlPlaneEndpoint, if it is unset.
+	// +optional
+	ControlPlaneEndpoint clusterv1.APIEndpoint `json:"controlPlaneEndpoint,omitempty,omitzero"`
+}
 
 // LimaClusterStatus defines the observed state of LimaCluster.
 type LimaClusterStatus struct {
