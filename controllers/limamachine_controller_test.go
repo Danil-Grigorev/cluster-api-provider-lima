@@ -59,6 +59,7 @@ type fakeLimaClient struct {
 func (f *fakeLimaClient) Host(context.Context) (*limactl.HostInfo, error) {
 	return &limactl.HostInfo{GOOS: f.hostGOOS}, nil
 }
+
 func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceStatus, error) {
 	return f.status, nil
 }
