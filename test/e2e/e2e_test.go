@@ -64,6 +64,11 @@ const (
 	// kubelet/kubeadm) dominates, so the provision budget leaves
 	// headroom for that.
 	provisionTimeout = 8 * time.Minute
+	// Worker machines are gated on the control plane being initialized
+	// before their instance starts, so the available budget covers the
+	// control plane init, the worker boot and join, and the rollout
+	// accounting on top of the provision budget.
+	availableTimeout = 10 * time.Minute
 	deleteTimeout    = 150 * time.Second
 	leftoverTimeout  = 60 * time.Second
 	pollInterval     = 3 * time.Second
@@ -146,16 +151,8 @@ var _ = Describe("examples/cluster.yaml", func() {
 
 
 		By("making the cluster available with all machines ready")
-		framework.VerifyClusterAvailable(ctx, framework.VerifyClusterAvailableInput{
-			Getter:    k8s,
-			Name:      clusterName,
-			Namespace: namespace,
-		})
-		framework.VerifyMachinesReady(ctx, framework.VerifyMachinesReadyInput{
-			Lister:    k8s,
-			Name:      clusterName,
-			Namespace: namespace,
-		})
+		verifyClusterAvailable(ctx)
+		verifyMachinesReady(ctx)
 
 		By("deleting the cluster and confirming the host is clean")
 		deleteAndWaitForCluster(ctx)
@@ -245,4 +242,46 @@ func instanceStatus(name string) (*limactl.InstanceStatus, error) {
 		return nil, err
 	}
 	return &st, nil
+}
+
+// verifyClusterAvailable waits for the Cluster's Available condition.
+func verifyClusterAvailable(ctx SpecContext) {
+	Eventually(func() (string, error) {
+		cluster := &clusterv1.Cluster{}
+		if err := k8s.Get(ctx, client.ObjectKey{Name: clusterName, Namespace: namespace}, cluster); err != nil {
+			return "", err
+		}
+		c := conditions.Get(cluster, clusterv1.ClusterAvailableCondition)
+		if c == nil {
+			return "the Available condition is not set", nil
+		}
+		if c.Status != metav1.ConditionTrue {
+			return fmt.Sprintf("the Available condition is %s: %s", c.Status, c.Message), nil
+		}
+		return "", nil
+	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(BeEmpty())
+}
+
+// verifyMachinesReady waits for every Machine of the cluster to be Ready.
+func verifyMachinesReady(ctx SpecContext) {
+	Eventually(func() (string, error) {
+		machineList := &clusterv1.MachineList{}
+		if err := k8s.List(ctx, machineList, client.InNamespace(namespace),
+			client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
+			return "", err
+		}
+		if len(machineList.Items) == 0 {
+			return "no machines found for the cluster", nil
+		}
+		for _, machine := range machineList.Items {
+			ready := conditions.Get(&machine, clusterv1.ReadyCondition)
+			if ready == nil {
+				return fmt.Sprintf("machine %q has no Ready condition", machine.Name), nil
+			}
+			if ready.Status != metav1.ConditionTrue {
+				return fmt.Sprintf("machine %q is not Ready: %s", machine.Name, ready.Message), nil
+			}
+		}
+		return "", nil
+	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(BeEmpty())
 }
