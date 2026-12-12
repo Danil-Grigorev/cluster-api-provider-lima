@@ -48,7 +48,7 @@ jobs:
   e2e:
     needs: unit
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
 

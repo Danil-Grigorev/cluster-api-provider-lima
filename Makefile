@@ -117,7 +117,7 @@ envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
 .PHONY: e2e
 e2e: ## Fast dev-loop test against the deployed controller; fails fast with diagnostics and cleans up.
 	LIMA_AGENT_LOG=$(LIMA_AGENT_LOG) LIMA_AGENT_PORT=$(LIMA_AGENT_PORT) \
-		go test -tags=e2e ./test/e2e -count=1 -timeout 25m
+		go test -tags=e2e ./test/e2e -count=1 -timeout 30m
 
 ##@ Build
 

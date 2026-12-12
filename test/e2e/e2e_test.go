@@ -65,10 +65,10 @@ const (
 	// headroom for that.
 	provisionTimeout = 8 * time.Minute
 	// Worker machines are gated on the control plane being initialized
-	// before their instance starts, so the available budget covers the
-	// control plane init, the worker boot and join, and the rollout
-	// accounting on top of the provision budget.
-	availableTimeout = 10 * time.Minute
+	// before their instance starts, and their boot scripts install
+	// kubelet/kubeadm and run kubeadm join; the budget covers all of it
+	// plus the rollout accounting on top of the provision budget.
+	availableTimeout = 15 * time.Minute
 	deleteTimeout    = 150 * time.Second
 	leftoverTimeout  = 60 * time.Second
 	pollInterval     = 3 * time.Second
