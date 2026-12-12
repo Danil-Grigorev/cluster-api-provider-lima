@@ -147,7 +147,7 @@ var _ = Describe("managed network leases", func() {
 
 	It("reads the IP leased to the instance MAC", func() {
 		dir := GinkgoT().TempDir()
-		leases := "# dnsmasq lease file\n192.168.105.2 " + mac + " * 1733750000\n"
+		leases := "# dnsmasq lease file\n1733750000 " + mac + " 192.168.105.2 lima-shared-vm *\n"
 		Expect(os.WriteFile(filepath.Join(dir, "shared_"+networks.LimaPrivilegedNet+".leases"), []byte(leases), 0o644)).To(Succeed())
 		cfg := networks.Config{Paths: networks.Paths{VarRun: dir}}
 		ip, ok := managedNetworkIP(cfg, "shared", strings.ToUpper(mac))

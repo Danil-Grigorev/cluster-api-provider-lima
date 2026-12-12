@@ -387,7 +387,7 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 
 // managedNetworkIP reads the dnsmasq lease file that the managed network's
 // privileged helper keeps under its varRun directory. Each lease line reads
-// "<ip> <mac> <hostname> * <end-timestamp>".
+// "<end-timestamp> <mac> <ip> <hostname> <*|client-id>".
 func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	leaseFile := filepath.Join(cfg.Paths.VarRun, fmt.Sprintf("%s_%s.leases", name, networks.LimaPrivilegedNet))
 	b, err := os.ReadFile(leaseFile)
@@ -399,10 +399,10 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.EqualFold(fields[1], mac) {
+		if len(fields) < 3 || !strings.EqualFold(fields[1], mac) {
 			continue
 		}
-		return fields[0], true
+		return fields[2], true
 	}
 	return "", false
 }
