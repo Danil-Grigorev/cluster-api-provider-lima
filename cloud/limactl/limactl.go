@@ -38,7 +38,7 @@ const LBConfigDir = "/tmp/capl"
 // LBMountPoint returns the guest-side path where the load balancer config is mounted
 // inside the instance.
 func LBMountPoint() string {
-	return filepath.Join("/etc", filepath.Base(LBConfigDir))
+	return "/etc/" + filepath.Base(LBConfigDir)
 }
 
 // IsRunning reports whether the Lima instance is in the Running state.
