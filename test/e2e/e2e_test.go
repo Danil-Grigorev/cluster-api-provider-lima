@@ -18,6 +18,9 @@
 //   - the workload kubeconfig secret carries the agent proxy URL, which
 //     lets the CAPI controllers reach the workload API through the
 //     host-side lima-agent.
+//   - the control plane and the workers are scaled up to three and two
+//     replicas at the same time and back down to one each, with the
+//     cluster staying available throughout.
 package e2e
 
 import (
@@ -40,12 +43,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
 	"sigs.k8s.io/cluster-api/util/conditions"
@@ -53,10 +58,12 @@ import (
 )
 
 const (
-	clusterName    = "quick-start"
-	namespace      = "default"
-	controllerName = "controller-manager"
-	controllerNS   = "cali-system"
+	clusterName           = "quick-start"
+	namespace             = "default"
+	controlPlaneName      = "quick-start-control-plane"
+	machineDeploymentName = "quick-start-md-0"
+	controllerName        = "controller-manager"
+	controllerNS          = "cali-system"
 
 	// instancePrefix is the prefix of every Lima instance this cluster
 	// creates: instances are named <namespace>-<object name>.
@@ -72,9 +79,12 @@ const (
 	// kubelet/kubeadm and run kubeadm join; the budget covers all of it
 	// plus the rollout accounting on top of the provision budget.
 	availableTimeout = 15 * time.Minute
-	deleteTimeout    = 150 * time.Second
-	leftoverTimeout  = 60 * time.Second
-	pollInterval     = 3 * time.Second
+	// Scaling reuses the cached base image, but new instances still
+	// boot and join; the budget covers the scaled-out machines.
+	scaleTimeout    = 10 * time.Minute
+	deleteTimeout   = 150 * time.Second
+	leftoverTimeout = 60 * time.Second
+	pollInterval    = 3 * time.Second
 	// dumpTimeout bounds the best-effort diagnostics dump after a failed
 	// run.
 	dumpTimeout = 60 * time.Second
@@ -122,7 +132,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 })
 
 var _ = Describe("examples/cluster.yaml", func() {
-	It("provisions the example cluster to the reachable state and deletes it", func(ctx SpecContext) {
+	It("provisions the example cluster to the reachable state, scales it, and deletes it", func(ctx SpecContext) {
 		deleteAndWaitForCluster(ctx)
 		waitForHostClean(ctx)
 
@@ -158,6 +168,10 @@ var _ = Describe("examples/cluster.yaml", func() {
 		By("making the cluster available with all machines ready")
 		verifyClusterAvailable(ctx)
 		verifyMachinesReady(ctx)
+
+		By("scaling the control plane to three and the workers to two, then back down to one each")
+		scaleAndWait(ctx, 3, 2)
+		scaleAndWait(ctx, 1, 1)
 
 		By("deleting the cluster and confirming the host is clean")
 		deleteAndWaitForCluster(ctx)
@@ -289,6 +303,49 @@ func verifyMachinesReady(ctx SpecContext) {
 		}
 		return "", nil
 	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(BeEmpty())
+}
+
+// scaleAndWait scales the control plane and the worker machine
+// deployment at the same time and waits for the cluster to converge
+// on the new replica counts.
+func scaleAndWait(ctx SpecContext, controlPlaneReplicas, workerReplicas int32) {
+	kcp := &controlplanev1.KubeadmControlPlane{}
+	if err := k8s.Get(ctx, client.ObjectKey{Name: controlPlaneName, Namespace: namespace}, kcp); err != nil {
+		Fail("cannot get the control plane: " + err.Error())
+	}
+	md := &clusterv1.MachineDeployment{}
+	if err := k8s.Get(ctx, client.ObjectKey{Name: machineDeploymentName, Namespace: namespace}, md); err != nil {
+		Fail("cannot get the machine deployment: " + err.Error())
+	}
+
+	kcpBase, mdBase := kcp.DeepCopy(), md.DeepCopy()
+	kcp.Spec.Replicas = ptr.To(controlPlaneReplicas)
+	md.Spec.Replicas = ptr.To(workerReplicas)
+	Expect(k8s.Patch(ctx, kcp, client.MergeFrom(kcpBase))).To(Succeed(), "scaling the control plane")
+	Expect(k8s.Patch(ctx, md, client.MergeFrom(mdBase))).To(Succeed(), "scaling the machine deployment")
+
+	framework.WaitForControlPlaneToBeReady(ctx, framework.WaitForControlPlaneToBeReadyInput{
+		Getter:       k8s,
+		ControlPlane: kcp,
+	}, scaleTimeout, pollInterval)
+
+	Eventually(func() (string, error) {
+		md := &clusterv1.MachineDeployment{}
+		if err := k8s.Get(ctx, client.ObjectKey{Name: machineDeploymentName, Namespace: namespace}, md); err != nil {
+			return "", err
+		}
+		if ptr.Deref(md.Status.Replicas, 0) != workerReplicas ||
+			ptr.Deref(md.Status.ReadyReplicas, 0) != workerReplicas ||
+			ptr.Deref(md.Status.UpToDateReplicas, 0) != workerReplicas {
+			return fmt.Sprintf("replicas %d/%d/%d ready/up-to-date, want %d",
+				ptr.Deref(md.Status.Replicas, 0), ptr.Deref(md.Status.ReadyReplicas, 0),
+				ptr.Deref(md.Status.UpToDateReplicas, 0), workerReplicas), nil
+		}
+		return "", nil
+	}).WithContext(ctx).WithTimeout(scaleTimeout).WithPolling(pollInterval).Should(BeEmpty())
+
+	verifyClusterAvailable(ctx)
+	verifyMachinesReady(ctx)
 }
 
 // The ReportAfterEach hook dumps every CAPI and provider object of the
