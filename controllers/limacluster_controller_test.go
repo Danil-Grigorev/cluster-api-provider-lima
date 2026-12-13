@@ -133,18 +133,15 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(lima.lbConfig).To(ContainSubstring("server test-machine 192.168.105.10:6443 weight 1 check check-ssl verify none"))
 	})
 
-	It("publishes the control plane endpoint once the instance is running", func(ctx context.Context) {
+	It("publishes the guest DNS name as the endpoint on the user-v2 network", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
 			Instance: &limatype.Instance{
 				Name:   lbInstanceName,
 				Status: limatype.StatusRunning,
 			},
-			// The frontend address is resolved from the host-access
-			// network; both keys are set so the choice is deterministic.
-			NetworkIPs: map[string]string{
-				"vzNAT":  "192.168.64.5",
-				"shared": "192.168.105.5",
-			},
+			// The host-access address only gates readiness here; the
+			// published endpoint is the guest DNS name.
+			NetworkIPs: map[string]string{"vzNAT": "192.168.64.5"},
 		}
 
 		res, err := r.Reconcile(ctx, limacluster)
@@ -210,6 +207,21 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lima.startCalled).To(BeFalse())
 		Expect(conditions.IsTrue(limacluster, clusterv1.PausedCondition)).To(BeTrue())
+	})
+})
+
+var _ = Describe("lbEndpointHost", func() {
+	It("returns the guest DNS name on the user-v2 network", func() {
+		networks := []limatype.Network{{Lima: userV2NetworkName}, {VZNAT: ptr.To(true)}}
+		Expect(lbEndpointHost("default-test-cluster-lb", networks, "192.168.64.5")).
+			To(Equal("lima-default-test-cluster-lb.internal"))
+	})
+
+	It("returns the frontend IP on the shared network", func() {
+		// Guest DNS does not resolve on the shared managed network.
+		networks := []limatype.Network{{Lima: sharedNetworkName}}
+		Expect(lbEndpointHost("default-test-cluster-lb", networks, "192.168.105.5")).
+			To(Equal("192.168.105.5"))
 	})
 })
 

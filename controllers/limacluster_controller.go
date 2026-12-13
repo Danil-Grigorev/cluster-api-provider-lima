@@ -194,7 +194,7 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 	}
 
 	// 4. Publish the endpoint on the LimaCluster.
-	publishControlPlaneEndpoint(limacluster, lbHostname(lbName))
+	publishControlPlaneEndpoint(limacluster, lbEndpointHost(lbName, networks, frontendIP))
 
 	// 5. The cluster is ready once the load balancer serves the endpoint.
 	setClusterReadyCondition(limacluster, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "The load balancer instance is running")
@@ -288,9 +288,21 @@ func lbFrontendIP(st *limactl.InstanceStatus) string {
 	return ""
 }
 
-// lbHostname returns the load balancer's DNS name on the VM-to-VM network.
+// lbHostname returns the load balancer's guest DNS name.
 func lbHostname(lbName string) string {
 	return hostname.FromInstName(lbName) + ".internal"
+}
+
+// lbEndpointHost returns the control-plane endpoint host: the frontend IP on
+// the shared network, where guest DNS does not resolve, and the guest DNS
+// name otherwise.
+func lbEndpointHost(lbName string, networks []limatype.Network, frontendIP string) string {
+	for _, network := range networks {
+		if network.Lima == sharedNetworkName {
+			return frontendIP
+		}
+	}
+	return lbHostname(lbName)
 }
 
 // publishControlPlaneEndpoint publishes the endpoint on the LimaCluster, keeping user-set values.
