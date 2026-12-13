@@ -17,10 +17,14 @@ limitations under the License.
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/limayaml"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -61,6 +65,7 @@ type LimaMachineReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachines/finalizers,verbs=update
 // +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=clusters;machines,verbs=get;list;watch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachinetemplates,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limavmtemplates,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
 // Reconcile provisions the Lima instance backing the machine and keeps
@@ -165,18 +170,22 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 			return ctrl.Result{}, err
 		}
-
 		if err := limactl.ValidateBootstrapFormat(bootstrapData); err != nil {
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 			return ctrl.Result{}, err
 		}
-
+		templateYAML, err := r.resolveTemplate(ctx, limamachine)
+		if err != nil {
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
+			return ctrl.Result{}, err
+		}
 		if err := r.LimaClient.Start(ctx, name, limactl.StartRequest{
-			Template:  limamachine.Spec.Image,
-			CPUs:      limamachine.Spec.Resources.CPUs,
-			Memory:    quantityToGiB(limamachine.Spec.Resources.Memory),
-			Disk:      quantityToGiB(limamachine.Spec.Resources.Disk),
-			Provision: limactl.BuildSeedfromProvisions(bootstrapData),
+			Template:     limamachine.Spec.Image,
+			TemplateYAML: string(templateYAML),
+			CPUs:         limamachine.Spec.Resources.CPUs,
+			Memory:       quantityToGiB(limamachine.Spec.Resources.Memory),
+			Disk:         quantityToGiB(limamachine.Spec.Resources.Disk),
+			Provision:    limactl.BuildSeedfromProvisions(bootstrapData),
 		}); err != nil {
 			if errors.Is(err, limactl.ErrBusy) {
 				log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
@@ -240,12 +249,53 @@ func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.Con
 	}
 }
 
+// templateRefIndexField indexes LimaMachines under the effective
+// namespace/name of their spec.templateRef.
+const templateRefIndexField = ".spec.templateRef"
+
 // SetupWithManager watches LimaMachines and their owner Machines.
 func (r *LimaMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &infrav1alpha1.LimaMachine{}, templateRefIndexField, indexLimaMachineByTemplateRef); err != nil {
+		return err
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&infrav1alpha1.LimaMachine{}).
 		Watches(&clusterv1.Machine{}, handler.EnqueueRequestsFromMapFunc(util.MachineToInfrastructureMapFunc(infrav1alpha1.GroupVersion.WithKind("LimaMachine")))).
+		Watches(&infrav1alpha1.LimaVMTemplate{}, handler.EnqueueRequestsFromMapFunc(r.limaMachinesReferencingTemplate)).
 		Complete(reconcile.AsReconciler(r.Client, r))
+}
+
+// indexLimaMachineByTemplateRef indexes a LimaMachine by template reference usage.
+func indexLimaMachineByTemplateRef(obj client.Object) []string {
+	limamachine, ok := obj.(*infrav1alpha1.LimaMachine)
+	if !ok || limamachine == nil || limamachine.Spec.TemplateRef == nil {
+		return nil
+	}
+
+	ref := limamachine.Spec.TemplateRef
+	return []string{client.ObjectKey{
+		Namespace: cmp.Or(ref.Namespace, limamachine.Namespace),
+		Name:      ref.Name,
+	}.String()}
+}
+
+// limaMachinesReferencingTemplate maps a LimaVMTemplate to the
+// spec.templateRef with reference to it.
+func (r *LimaMachineReconciler) limaMachinesReferencingTemplate(ctx context.Context, obj client.Object) []reconcile.Request {
+	var machines infrav1alpha1.LimaMachineList
+	objKey := client.ObjectKeyFromObject(obj).String()
+	if err := r.List(ctx, &machines, client.MatchingFields{templateRefIndexField: objKey}); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list LimaMachines for LimaVMTemplate watch")
+		return nil
+	}
+
+	var requests []reconcile.Request
+	for i := range machines.Items {
+		requests = append(requests, reconcile.Request{
+			NamespacedName: client.ObjectKeyFromObject(&machines.Items[i]),
+		})
+	}
+	return requests
 }
 
 // InstanceName derives the Lima instance name from the object's namespace and name.
@@ -276,4 +326,80 @@ func (r *LimaMachineReconciler) getBootstrapData(ctx context.Context, key client
 	}
 
 	return string(value), nil
+}
+
+// resolveTemplate resolves the declarative Lima template referenced by
+// spec.templateRef to Lima template bytes via Lima's own marshaller, so
+// the output is byte-for-byte a valid Lima template.
+// It returns nil when no template is referenced.
+func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) ([]byte, error) {
+	ref := limamachine.Spec.TemplateRef
+	if ref == nil {
+		return nil, nil
+	}
+	namespace := cmp.Or(ref.Namespace, limamachine.Namespace)
+	vmTemplate := &infrav1alpha1.LimaVMTemplate{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ref.Name}, vmTemplate); err != nil {
+		return nil, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", namespace, ref.Name, err)
+	}
+	return marshalLimaTemplate(&vmTemplate.Spec.Template)
+}
+
+// marshalLimaTemplate converts a declarative Lima template to Lima
+// template bytes via Lima's own marshaller.
+func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate) ([]byte, error) {
+	y := &limatype.LimaYAML{}
+	for _, b := range t.Base {
+		y.Base = append(y.Base, limatype.LocatorWithDigest{URL: b})
+	}
+	if t.VMType != nil {
+		y.VMType = new(*t.VMType)
+	}
+	if t.Arch != nil {
+		y.Arch = new(*t.Arch)
+	}
+	if t.CPUs != nil {
+		y.CPUs = new(int(*t.CPUs))
+	}
+	if t.Memory != nil {
+		y.Memory = new(t.Memory.String())
+	}
+	if t.Disk != nil {
+		y.Disk = new(t.Disk.String())
+	}
+	for _, m := range t.Mounts {
+		y.Mounts = append(y.Mounts, limatype.Mount{
+			Location:   m.Location,
+			MountPoint: m.MountPoint,
+			Writable:   m.Writable,
+		})
+	}
+	for _, p := range t.Provision {
+		y.Provision = append(y.Provision, limatype.Provision{
+			Mode:   p.Mode,
+			Script: p.Script,
+			ProvisionData: limatype.ProvisionData{
+				Content:     p.Content,
+				Owner:       p.Owner,
+				Path:        p.Path,
+				Permissions: p.Permissions,
+			},
+		})
+	}
+	y.Env = map[string]string{}
+	for k, v := range t.Env {
+		y.Env[k] = v
+	}
+	if t.Containerd != nil {
+		y.Containerd = limatype.Containerd{System: t.Containerd.System, User: t.Containerd.User}
+	}
+	for _, probe := range t.Probes {
+		y.Probes = append(y.Probes, limatype.Probe{
+			Mode:        probe.Mode,
+			Description: probe.Description,
+			Script:      probe.Script,
+			Hint:        probe.Hint,
+		})
+	}
+	return limayaml.Marshal(y, false)
 }

@@ -149,10 +149,16 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 
 // createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
-	req.Template = cmp.Or(req.Template, "default")
-	tmpl, err := limatmpl.Read(ctx, name, "template:"+req.Template)
-	if err != nil {
-		return nil, err
+	var tmpl *limatmpl.Template
+	switch {
+	case req.TemplateYAML != "":
+		tmpl = &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
+	default:
+		var err error
+		tmpl, err = limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := tmpl.Embed(ctx, true, true); err != nil {
 		return nil, err
@@ -176,9 +182,11 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	}
 	config := tmpl.Bytes
 	if len(exprs) > 0 {
-		if config, err = yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config); err != nil {
+		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
+		if err != nil {
 			return nil, err
 		}
+		config = out
 	}
 	return instance.Create(ctx, name, config, false)
 }

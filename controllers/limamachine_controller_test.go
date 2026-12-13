@@ -244,4 +244,57 @@ runcmd:
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(machine.Status.Initialization.Provisioned).To(BeNil())
 	})
+
+	It("resolves a declarative template with containerd and probes", func(ctx context.Context) {
+		lima.status = &limactl.InstanceStatus{}
+		vmTemplate := &infrav1alpha1.LimaVMTemplate{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-template", Namespace: namespace},
+			Spec: infrav1alpha1.LimaVMTemplateSpec{
+				Template: infrav1alpha1.LimaTemplate{
+					Base: []string{"template:_images/ubuntu-lts"},
+					Containerd: &infrav1alpha1.LimaContainerd{
+						System: ptr.To(true),
+						User:   ptr.To(false),
+					},
+					Probes: []infrav1alpha1.LimaProbe{
+						{Description: "kubeadm to be installed", Script: ptr.To("command -v kubeadm")},
+					},
+				},
+			},
+		}
+		Expect(r.Client.Create(ctx, vmTemplate)).To(Succeed())
+		machine.Spec.TemplateRef = &corev1.ObjectReference{
+			APIVersion: infrav1alpha1.GroupVersion.String(),
+			Kind:       "LimaVMTemplate",
+			Name:       vmTemplate.Name,
+		}
+
+		res, err := r.Reconcile(ctx, machine)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
+		Expect(lima.startCalled).To(BeTrue())
+		Expect(lima.startReq.TemplateYAML).To(ContainSubstring("base:"))
+		Expect(lima.startReq.TemplateYAML).To(ContainSubstring("template:_images/ubuntu-lts"))
+		Expect(lima.startReq.TemplateYAML).To(ContainSubstring("containerd:"))
+		Expect(lima.startReq.TemplateYAML).To(ContainSubstring("system: true"))
+		Expect(lima.startReq.TemplateYAML).To(ContainSubstring("user: false"))
+		Expect(lima.startReq.TemplateYAML).To(ContainSubstring("probes:"))
+		Expect(lima.startReq.TemplateYAML).To(ContainSubstring("kubeadm to be installed"))
+	})
+
+	It("fails with OperationFailed when the referenced LimaVMTemplate is missing", func(ctx context.Context) {
+		lima.status = &limactl.InstanceStatus{}
+		machine.Spec.TemplateRef = &corev1.ObjectReference{
+			APIVersion: infrav1alpha1.GroupVersion.String(),
+			Kind:       "LimaVMTemplate",
+			Name:       "missing-template",
+		}
+
+		_, err := r.Reconcile(ctx, machine)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("LimaVMTemplate default/missing-template not found"))
+		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
+		Expect(conditions.GetReason(machine, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonOperationFailed))
+		Expect(lima.startCalled).To(BeFalse())
+	})
 })

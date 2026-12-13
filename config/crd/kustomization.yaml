@@ -3,6 +3,7 @@ resources:
 # CRDs
 - bases/infrastructure.cluster.x-k8s.io_limamachines.yaml
 - bases/infrastructure.cluster.x-k8s.io_limamachinetemplates.yaml
+- bases/infrastructure.cluster.x-k8s.io_limavmtemplates.yaml
 - bases/infrastructure.cluster.x-k8s.io_limaclusters.yaml
 
 # Labels the CRDs with the CAPI contract pair so cluster-api tooling

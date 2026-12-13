@@ -78,3 +78,11 @@ rules:
   - list
   - patch
   - watch
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - limavmtemplates
+  verbs:
+  - get
+  - list
+  - watch
