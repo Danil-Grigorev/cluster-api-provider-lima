@@ -20,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
 // Condition types and reasons reported on LimaMachine.
@@ -116,6 +117,12 @@ type LimaMachineStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Addresses contains the addresses of the Lima instance, resolved
+	// from the Lima networks it is attached to. The Machine controller
+	// mirrors them onto the Machine status.
+	// +optional
+	Addresses []clusterv1.MachineAddress `json:"addresses,omitempty"`
 }
 
 // LimaMachineInitializationStatus defines the initialization attributes

@@ -45,11 +45,16 @@ func TestControllers(t *testing.T) {
 
 // fakeLimaClient is a scripted limactl.Client.
 type fakeLimaClient struct {
+	hostGOOS     string
 	status       *limactl.InstanceStatus
 	startErr     error
 	startCalled  bool
 	startReq     limactl.StartRequest
 	deleteCalled bool
+}
+
+func (f *fakeLimaClient) Host(context.Context) (*limactl.HostInfo, error) {
+	return &limactl.HostInfo{GOOS: f.hostGOOS}, nil
 }
 
 func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceStatus, error) {
@@ -138,7 +143,7 @@ runcmd:
 		}
 		controllerutil.AddFinalizer(machine, MachineFinalizer)
 
-		lima = &fakeLimaClient{}
+		lima = &fakeLimaClient{hostGOOS: "darwin"}
 		// The reconciler reads the bootstrap data secret when creating the
 		// instance; simulate it with a minimal secret carrying a CAPI
 		// cloud-config bootstrap document under the "value" key.
@@ -176,10 +181,11 @@ runcmd:
 
 	It("marks ready once the start operation succeeded and the instance is running", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
-			Instance: &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
+			Instance: &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
 			Operation: &limactl.Operation{
 				Action: "start", State: limactl.OperationSucceeded,
 			},
+			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
@@ -191,6 +197,20 @@ runcmd:
 		Expect(*machine.Status.Initialization.Provisioned).To(BeTrue())
 		Expect(machine.Spec.ProviderID).NotTo(BeEmpty())
 		Expect(machine.Spec.ProviderID).To(Equal("lima://" + instanceName))
+		Expect(machine.Status.Addresses).To(Equal([]clusterv1.MachineAddress{
+			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.2"},
+			{Type: clusterv1.MachineInternalDNS, Address: "lima-" + instanceName + ".internal"},
+		}))
+	})
+
+	It("reports no addresses while the instance holds no network address yet", func(ctx context.Context) {
+		lima.status = &limactl.InstanceStatus{
+			Instance: &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
+		}
+
+		_, err := r.Reconcile(ctx, machine)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(machine.Status.Addresses).To(BeEmpty())
 	})
 
 	It("marks ready when no operation was ever issued and the instance is running", func(ctx context.Context) {
@@ -296,5 +316,48 @@ runcmd:
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(conditions.GetReason(machine, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonOperationFailed))
 		Expect(lima.startCalled).To(BeFalse())
+	})
+})
+
+var _ = Describe("machineNetwork", func() {
+	It("attaches user-v2 and VZNAT on macOS and for vz machines", func() {
+		Expect(networksFor("darwin", limatype.VZ)).To(Equal([]limatype.Network{
+			{Lima: userV2NetworkName},
+			{VZNAT: ptr.To(true)},
+		}))
+		Expect(networksFor("linux", limatype.VZ)).To(Equal([]limatype.Network{
+			{Lima: userV2NetworkName},
+			{VZNAT: ptr.To(true)},
+		}))
+	})
+
+	It("attaches the shared managed network for machines that do not run vz", func() {
+		Expect(networksFor("linux", limatype.QEMU)).To(Equal([]limatype.Network{
+			{Lima: sharedNetworkName},
+		}))
+	})
+
+	It("resolves the driver from the referenced template", func() {
+		vmType := "vz"
+		networks, err := machineNetwork(&infrav1alpha1.LimaVMTemplate{
+			Spec: infrav1alpha1.LimaVMTemplateSpec{
+				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
+			},
+		}, "darwin")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(networks).To(Equal([]limatype.Network{
+			{Lima: userV2NetworkName},
+			{VZNAT: ptr.To(true)},
+		}))
+	})
+
+	It("rejects a driver that Lima does not know", func() {
+		vmType := "nonexistent"
+		_, err := machineNetwork(&infrav1alpha1.LimaVMTemplate{
+			Spec: infrav1alpha1.LimaVMTemplateSpec{
+				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
+			},
+		}, "linux")
+		Expect(err).To(HaveOccurred())
 	})
 })

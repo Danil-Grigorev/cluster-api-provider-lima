@@ -100,7 +100,7 @@ spec:
         echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${RELEASE}/deb/ /" \
           | tee /etc/apt/sources.list.d/kubernetes.list
         curl -fsSL "https://pkgs.k8s.io/core:/stable:/${RELEASE}/deb/Release.key" \
-          | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+          | gpg --yes --batch --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
         apt-get update
         apt-get install -y kubelet kubeadm && apt-mark hold kubelet kubeadm
         # Enabled but not started: without /var/lib/kubelet/config.yaml

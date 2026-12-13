@@ -25,6 +25,9 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,6 +37,9 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/limayaml"
+	"github.com/lima-vm/lima/v2/pkg/networks"
+	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	"github.com/lima-vm/lima/v2/pkg/usrlocal"
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
@@ -78,6 +84,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /v1/host", a.host)
 	mux.HandleFunc("GET /v1/instances/{name}", a.get)
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
@@ -100,12 +107,22 @@ func main() {
 	}
 }
 
+// host reports the operating system of the host Lima runs on.
+func (a *agent) host(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, limactl.HostInfo{GOOS: runtime.GOOS})
+}
+
 func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var resp limactl.InstanceStatus
 	var err error
 	resp.Instance, err = store.Inspect(r.Context(), name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	resp.NetworkIPs, err = resolveNetworkIPs(r.Context(), resp.Instance)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -134,16 +151,7 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		// The host agent is a detached daemon (Setpgid) whose lifecycle
-		// belongs to the instance, not to this operation or to the agent
-		// process: limactl exits at READY and leaves it running, and the
-		// instance is torn down only by an explicit delete. Cancelling the
-		// context it was spawned with would kill it and leave the instance
-		// in Lima's recoverable "orphaned driver" broken state. Bound only
-		// the wait with Lima's own watch-timeout knob (the one behind
-		// `limactl start --timeout`), so -op-timeout still applies.
-		ctx = instance.WithWatchHostAgentTimeout(context.WithoutCancel(ctx), a.opTimeout)
-		return instance.StartWithPaths(ctx, inst, false, false, a.binary, "")
+		return a.limactlStart(ctx, inst.Name)
 	})
 }
 
@@ -180,6 +188,13 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 		}
 		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
 	}
+	if len(req.Networks) > 0 {
+		networks, err := json.Marshal(req.Networks)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
+	}
 	config := tmpl.Bytes
 	if len(exprs) > 0 {
 		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
@@ -189,6 +204,151 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 		config = out
 	}
 	return instance.Create(ctx, name, config, false)
+}
+
+// resolveNetworkIPs maps each Lima network the instance is attached to
+// (named networks and vzNAT) the IP leased to it on that network.
+func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string]string, error) {
+	if inst == nil || inst.Config == nil {
+		return map[string]string{}, nil
+	}
+	cfg, err := networks.LoadConfig()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the Lima network config: %w", err)
+	}
+	ips := map[string]string{}
+	mac := limayaml.MACAddress(inst.Dir)
+	for _, nw := range inst.Config.Networks {
+		name, ip, ok := networkAddress(ctx, cfg, nw, mac)
+		if !ok {
+			continue
+		}
+		ips[name] = ip
+	}
+	return ips, nil
+}
+
+// networkAddress resolves the name and the leased address of one Lima
+// network entry of the instance.
+func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Network, instMAC string) (name, ip string, ok bool) {
+	switch {
+	case nw.Lima != "":
+		ip, ok := networkIP(ctx, cfg, nw.Lima, instMAC, nw.MACAddress)
+		return nw.Lima, ip, ok
+	case nw.VZNAT != nil && *nw.VZNAT:
+		ip, ok := vzNATNetworkIP(nw.MACAddress)
+		return vzNATNetworkName, ip, ok
+	}
+	return "", "", false
+}
+
+// networkIP resolves the IP leased to one of the instance's MAC addresses.
+func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC string) (string, bool) {
+	if isUsernet, err := cfg.Usernet(name); err == nil && !isUsernet {
+		return managedNetworkIP(cfg, name, cmp.Or(nwMAC, instMAC))
+	}
+	leases, err := usernet.NewClientByName(name).Leases(ctx)
+	if err != nil {
+		return "", false
+	}
+	for ipAddr, leaseAddr := range leases {
+		if leaseAddr == instMAC {
+			return ipAddr, true
+		}
+	}
+	return "", false
+}
+
+// managedNetworkIP reads the dnsmasq lease file that the managed network's
+// privileged helper keeps under its varRun directory. Each lease line reads
+// "<ip> <mac> <hostname> * <end-timestamp>".
+func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
+	leaseFile := filepath.Join(cfg.Paths.VarRun, fmt.Sprintf("%s_%s.leases", name, networks.LimaPrivilegedNet))
+	b, err := os.ReadFile(leaseFile)
+	if err != nil {
+		return "", false
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.EqualFold(fields[1], mac) {
+			continue
+		}
+		return fields[0], true
+	}
+	return "", false
+}
+
+// vzNATNetworkName is the key under which the address on the vzNAT
+// network is reported.
+const vzNATNetworkName = "vzNAT"
+
+// dhcpdLeasesFile is the system DHCP lease file in macOS.
+const dhcpdLeasesFile = "/var/db/dhcpd_leases"
+
+// vzNATNetworkIP resolves the address leased to the given MAC on the vzNAT.
+func vzNATNetworkIP(mac string) (string, bool) {
+	b, err := os.ReadFile(dhcpdLeasesFile)
+	if err != nil {
+		return "", false
+	}
+	for _, record := range strings.Split(string(b), "}") {
+		rec := parseDHCPRecord(record)
+		// Skip leases whose expiry has passed; keep entries without a readable expiry.
+		if ts, err := strconv.ParseInt(strings.TrimPrefix(rec.expiry, "0x"), 16, 64); err == nil && ts < time.Now().Unix() {
+			continue
+		}
+		if rec.ip == "" || !strings.EqualFold(rec.mac, mac) {
+			continue
+		}
+		return rec.ip, true
+	}
+	return "", false
+}
+
+// dhcpRecord is one lease entry of the system DHCP lease file.
+type dhcpRecord struct {
+	ip     string
+	mac    string
+	expiry string
+}
+
+// parseDHCPRecord extracts the lease fields from one brace-delimited record.
+func parseDHCPRecord(record string) dhcpRecord {
+	rec := dhcpRecord{}
+	for line := range strings.SplitSeq(record, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "ip_address":
+			rec.ip = value
+		case "hw_address":
+			rec.mac = value
+			if _, m, ok := strings.Cut(rec.mac, ","); ok {
+				rec.mac = m
+			}
+		case "lease":
+			rec.expiry = value
+		}
+	}
+	return rec
+}
+
+// limactlStart runs limactl start for the instance and waits until it is
+// ready.
+func (a *agent) limactlStart(ctx context.Context, name string) error {
+	cmd := exec.CommandContext(ctx, a.binary, "start", "--timeout="+a.opTimeout.String(), name)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	log.Printf("running: %v", cmd.Args)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("limactl start %s: %w (details in the lima-agent log)", name, err)
+	}
+	return nil
 }
 
 func (a *agent) del(w http.ResponseWriter, r *http.Request) {

@@ -10,7 +10,8 @@
 //   - the Cluster reaches the Provisioned phase and the LimaCluster is
 //     Ready/provisioned,
 //   - the control-plane LimaMachine is Ready with a ProviderID and its
-//     Lima instance is running on the host,
+//     Lima instance is running on the host, and the machine status
+//     carries the shared-network IP and the hostname as addresses,
 //   - the worker machine stops at WaitingForControlPlaneInitialized:
 //     the workload API endpoint is not exposed yet, so the control
 //     plane never initializes and the worker VM is never created.
@@ -185,6 +186,25 @@ var _ = Describe("examples/cluster.yaml", func() {
 			}
 			if !limactl.IsRunning(st.Instance) {
 				return fmt.Sprintf("instance %q is not running (status: %v)", wantProviderID, st.Instance), nil
+			}
+			sharedIP, ok := st.NetworkIPs["shared"]
+			if !ok || sharedIP == "" {
+				return fmt.Sprintf("instance %q holds no address on the shared network: %v", wantProviderID, st.NetworkIPs), nil
+			}
+			var internalIP, internalDNS string
+			for _, addr := range limaMachine.Status.Addresses {
+				switch addr.Type {
+				case clusterv1.MachineInternalIP:
+					internalIP = addr.Address
+				case clusterv1.MachineInternalDNS:
+					internalDNS = addr.Address
+				}
+			}
+			if internalIP != sharedIP {
+				return fmt.Sprintf("status InternalIP is %q, want the shared-network address %q", internalIP, sharedIP), nil
+			}
+			if want := st.Instance.Hostname + ".internal"; internalDNS != want {
+				return fmt.Sprintf("status InternalDNS is %q, want %q", internalDNS, want), nil
 			}
 			return "", nil
 		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())

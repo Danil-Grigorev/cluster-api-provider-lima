@@ -23,8 +23,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -137,5 +139,25 @@ var _ = Describe("lima-agent", func() {
 		It("resolves LIMA_HOME through the store the same way", func() {
 			Expect(store.Directory()).NotTo(BeEmpty(), "store.Directory must resolve the LIMA_HOME set by the test")
 		})
+	})
+})
+
+var _ = Describe("managed network leases", func() {
+	const mac = "52:55:0a:1b:2c:3d"
+
+	It("reads the IP leased to the instance MAC", func() {
+		dir := GinkgoT().TempDir()
+		leases := "# dnsmasq lease file\n192.168.105.2 " + mac + " * 1733750000\n"
+		Expect(os.WriteFile(filepath.Join(dir, "shared_"+networks.LimaPrivilegedNet+".leases"), []byte(leases), 0o644)).To(Succeed())
+		cfg := networks.Config{Paths: networks.Paths{VarRun: dir}}
+		ip, ok := managedNetworkIP(cfg, "shared", strings.ToUpper(mac))
+		Expect(ok).To(BeTrue(), "the lease must match the MAC regardless of case")
+		Expect(ip).To(Equal("192.168.105.2"))
+	})
+
+	It("reports no address when the lease file is absent", func() {
+		cfg := networks.Config{Paths: networks.Paths{VarRun: GinkgoT().TempDir()}}
+		_, ok := managedNetworkIP(cfg, "shared", mac)
+		Expect(ok).To(BeFalse())
 	})
 })

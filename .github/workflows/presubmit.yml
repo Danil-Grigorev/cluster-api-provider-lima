@@ -69,6 +69,20 @@ jobs:
         uses: lima-vm/lima-actions/setup@v1
         id: lima
 
+      - name: Set up Lima privileged networking
+        # The user-v2 shared network needs a root-owned lima-privileged-net
+        # helper plus a sudoers whitelist; lima-actions installs Lima as the
+        # runner user, so fix ownership and install the sudoers file.
+        run: |
+          sudo chown root:root /usr/local /usr/local/libexec
+          sudo chown -R root:root /usr/local/libexec/lima
+          sudo chmod 0755 /usr/local/libexec/lima/privileged/lima-privileged-net
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dnsmasq
+          limactl sudoers > /tmp/lima-sudoers
+          sudo install -o root -m 0440 /tmp/lima-sudoers /etc/sudoers.d/lima
+          rm /tmp/lima-sudoers
+
       - name: Cache Lima instance state
         uses: actions/cache@v4
         with:
@@ -80,6 +94,24 @@ jobs:
 
       - name: E2E tests
         run: make e2e
+
+      - name: Collect logs
+        if: failure()
+        run: |
+          mkdir -p logs
+          cp bin/lima-agent.log logs/lima-agent.log 2>/dev/null || true
+          for dir in "${LIMA_HOME:-$HOME/.lima}"/*/; do
+            name=$(basename "$dir")
+            find "$dir" -maxdepth 1 -name '*.log' -exec cp {} "logs/lima-${name}-$(basename {})" \; 2>/dev/null || true
+          done
+          ls -la logs/
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: logs/
+          if-no-files-found: warn
 
       - name: Clean up
         if: always()
