@@ -21,6 +21,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,12 +35,14 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
@@ -72,6 +75,9 @@ const (
 	deleteTimeout    = 150 * time.Second
 	leftoverTimeout  = 60 * time.Second
 	pollInterval     = 3 * time.Second
+	// dumpTimeout bounds the best-effort diagnostics dump after a failed
+	// run.
+	dumpTimeout = 60 * time.Second
 	// clusterctlConfigPath satisfies the framework input validation; the
 	// path is only read when an artifact folder is configured for
 	// deletion-timeout dumps, which this suite does not use.
@@ -148,7 +154,6 @@ var _ = Describe("examples/cluster.yaml", func() {
 			}
 			return "", nil
 		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
-
 
 		By("making the cluster available with all machines ready")
 		verifyClusterAvailable(ctx)
@@ -285,3 +290,37 @@ func verifyMachinesReady(ctx SpecContext) {
 		return "", nil
 	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(BeEmpty())
 }
+
+// The ReportAfterEach hook dumps every CAPI and provider object of the
+// example cluster to the test output when the spec failed, so the
+// failure can be diagnosed without re-running against a live cluster.
+var _ = ReportAfterEach(func(report SpecReport) {
+	if !report.Failed() || k8s == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dumpTimeout)
+	defer cancel()
+	dumps := []struct {
+		kind string
+		list client.ObjectList
+	}{
+		{"ClusterList", &clusterv1.ClusterList{}},
+		{"MachineList", &clusterv1.MachineList{}},
+		{"MachineDeploymentList", &clusterv1.MachineDeploymentList{}},
+		{"LimaClusterList", &infrav1alpha1.LimaClusterList{}},
+		{"LimaMachineList", &infrav1alpha1.LimaMachineList{}},
+		{"NodeList", &corev1.NodeList{}},
+	}
+	for _, dump := range dumps {
+		if err := k8s.List(ctx, dump.list, client.InNamespace(namespace)); err != nil {
+			fmt.Fprintf(GinkgoWriter, "=== %s: %v\n", dump.kind, err)
+			continue
+		}
+		out, err := yaml.Marshal(dump.list)
+		if err != nil {
+			fmt.Fprintf(GinkgoWriter, "=== %s: %v\n", dump.kind, err)
+			continue
+		}
+		fmt.Fprintf(GinkgoWriter, "=== %s ===\n%s\n", dump.kind, out)
+	}
+})
