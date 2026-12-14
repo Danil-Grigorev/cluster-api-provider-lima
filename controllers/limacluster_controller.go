@@ -215,7 +215,10 @@ func (r *LimaClusterReconciler) lbConfig(ctx context.Context, cluster *clusterv1
 	machines := &infrav1alpha1.LimaMachineList{}
 	if err := r.List(ctx, machines,
 		client.InNamespace(cluster.Namespace),
-		client.MatchingLabels{clusterv1.ClusterNameLabel: cluster.Name},
+		client.MatchingLabels{
+			clusterv1.ClusterNameLabel:         cluster.Name,
+			clusterv1.MachineControlPlaneLabel: "",
+		},
 	); err != nil {
 		return "", fmt.Errorf("failed to list the cluster machines: %w", err)
 	}

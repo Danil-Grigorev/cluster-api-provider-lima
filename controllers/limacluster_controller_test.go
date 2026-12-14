@@ -114,13 +114,16 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(lima.lbConfig).NotTo(ContainSubstring("  server "))
 	})
 
-	It("collects the machine addresses as backends", func(ctx context.Context) {
+	It("collects the control plane machine addresses as backends", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{}
 		limamachine := &infrav1alpha1.LimaMachine{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "test-machine",
 				Namespace: namespace,
-				Labels:    map[string]string{clusterv1.ClusterNameLabel: name},
+				Labels: map[string]string{
+					clusterv1.ClusterNameLabel:         name,
+					clusterv1.MachineControlPlaneLabel: "",
+				},
 			},
 		}
 		Expect(r.Client.Create(ctx, limamachine)).To(Succeed())
@@ -129,9 +132,23 @@ var _ = Describe("LimaClusterReconciler", func() {
 		}
 		Expect(r.Client.Status().Update(ctx, limamachine)).To(Succeed())
 
+		worker := &infrav1alpha1.LimaMachine{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      "test-worker",
+				Namespace: namespace,
+				Labels:    map[string]string{clusterv1.ClusterNameLabel: name},
+			},
+		}
+		Expect(r.Client.Create(ctx, worker)).To(Succeed())
+		worker.Status.Addresses = []clusterv1.MachineAddress{
+			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.11"},
+		}
+		Expect(r.Client.Status().Update(ctx, worker)).To(Succeed())
+
 		_, err := r.Reconcile(ctx, limacluster)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lima.lbConfig).To(ContainSubstring("server test-machine 192.168.105.10:6443 weight 1 check check-ssl verify none"))
+		Expect(lima.lbConfig).NotTo(ContainSubstring("test-worker"))
 	})
 
 	It("publishes the guest DNS name as the endpoint on the user-v2 network", func(ctx context.Context) {

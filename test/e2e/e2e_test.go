@@ -38,7 +38,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -46,10 +45,12 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/yaml"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/test/helpers"
 	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
@@ -87,9 +88,6 @@ const (
 	deleteTimeout   = 150 * time.Second
 	leftoverTimeout = 60 * time.Second
 	pollInterval    = 3 * time.Second
-	// dumpTimeout bounds the best-effort diagnostics dump after a failed
-	// run.
-	dumpTimeout = 60 * time.Second
 	// clusterctlConfigPath satisfies the framework input validation; the
 	// path is only read when an artifact folder is configured for
 	// deletion-timeout dumps, which this suite does not use.
@@ -103,6 +101,8 @@ var (
 )
 
 func TestE2E(t *testing.T) {
+	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
+
 	// The CAPI test framework's default schemes cover the built-in groups
 	// (appsv1, corev1, ...) and clusterv1 the contract needs; the provider
 	// scheme is added on top.
@@ -350,36 +350,18 @@ func scaleAndWait(ctx SpecContext, controlPlaneReplicas, workerReplicas int32) {
 	verifyMachinesReady(ctx)
 }
 
-// The ReportAfterEach hook dumps every CAPI and provider object of the
-// example cluster to the test output when the spec failed, so the
-// failure can be diagnosed without re-running against a live cluster.
+// The ReportAfterEach hook collects load balancer diagnostics and a
+// crust-gather archive when the spec failed.
 var _ = ReportAfterEach(func(report SpecReport) {
 	if !report.Failed() || k8s == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), dumpTimeout)
-	defer cancel()
-	dumps := []struct {
-		kind string
-		list client.ObjectList
-	}{
-		{"ClusterList", &clusterv1.ClusterList{}},
-		{"MachineList", &clusterv1.MachineList{}},
-		{"MachineDeploymentList", &clusterv1.MachineDeploymentList{}},
-		{"LimaClusterList", &infrav1alpha1.LimaClusterList{}},
-		{"LimaMachineList", &infrav1alpha1.LimaMachineList{}},
-		{"NodeList", &corev1.NodeList{}},
-	}
-	for _, dump := range dumps {
-		if err := k8s.List(ctx, dump.list, client.InNamespace(namespace)); err != nil {
-			fmt.Fprintf(GinkgoWriter, "=== %s: %v\n", dump.kind, err)
-			continue
-		}
-		out, err := yaml.Marshal(dump.list)
-		if err != nil {
-			fmt.Fprintf(GinkgoWriter, "=== %s: %v\n", dump.kind, err)
-			continue
-		}
-		fmt.Fprintf(GinkgoWriter, "=== %s ===\n%s\n", dump.kind, out)
-	}
+	helpers.RunDiagnostics(controllers.LBInstanceName(&infrav1alpha1.LimaCluster{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName},
+	}))
+	RegisterFailHandler(func(message string, _ ...int) {
+		fmt.Fprintf(GinkgoWriter, "%s\n", message)
+	})
+	defer RegisterFailHandler(Fail)
+	helpers.RunArchiveCollection(context.Background())
 })

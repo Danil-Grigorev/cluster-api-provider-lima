@@ -8,22 +8,6 @@ containers through the Docker daemon.
 
 See [architecture.md](architecture.md) for the full design.
 
-## Components
-
-- `api/v1alpha1` — CRDs in the `infrastructure.cluster.x-k8s.io` group:
-  `LimaCluster`, `LimaMachine`, `LimaMachineTemplate`.
-- `cloud/limactl` — the provider's contract: the `Client` interface and
-  the wire-protocol types shared with the agent; instances are Lima's
-  own `limatype.Instance`.
-- `cloud/limactl/adapter` — the only `Client` implementation: routes
-  requests to the host-side lima-agent over HTTP.
-- `cmd/lima-agent` — the host-side daemon (the "Docker daemon" of this
-  provider): reads instances in-process via Lima's `pkg/store`, and
-  runs `limactl` for start/delete on behalf of the manager.
-- `controllers` — reconcilers that provision/delete Lima instances for
-  `LimaMachine` objects created by the Cluster API core controllers.
-- `config`, `deploy` — kustomize manifests and kind development setup.
-
 ## Getting started
 
 Requirements: Go 1.27+, `limactl` >= 2.0 on the host, `kubectl`,
@@ -57,13 +41,17 @@ LIMA_AGENT_ENDPOINT=http://host.docker.internal:9785   # macOS / Docker Desktop
 LIMA_AGENT_ENDPOINT=http://172.18.0.1:9785             # Linux / kind (gateway IP)
 ```
 
-The fast dev-loop test applies a LimaMachine, waits for it to become
-Ready, deletes it and confirms cleanup; it fails fast with diagnostics
-and cleans up on any failure:
+The fast dev-loop test provisions the example cluster to the reachable
+state, scales it and deletes it, confirming the host is left clean; it
+fails fast with diagnostics and cleans up on any failure:
 
 ```sh
 make e2e
 ```
+
+On failure, a crust-gather archive is pushed to an OCI registry and can
+be served locally for debugging (see
+[test/helpers/README.md](test/helpers/README.md)).
 
 On Linux the whole dev setup differs in two ways: the agent must listen
 on an address reachable from the kind network (it can't use
@@ -89,13 +77,3 @@ Handy targets:
 make agent-start   # start the host agent (idempotent)
 make agent-stop    # stop it
 ```
-
-## Roadmap
-
-- [ ] Wire the provider into CAPI core controllers (MachineSet ->
-      LimaMachine -> Lima instance) via `sigs.k8s.io/cluster-api`.
-- [ ] RBAC for the in-cluster ServiceAccount (config/rbac/role.yaml has
-      the generated rules; needs binding into config/default).
-- [ ] Defaulting/conversion webhooks for `LimaMachineTemplate`.
-- [ ] envtest-based integration tests.
-- [ ] Provider image + `clusterctl` release automation.

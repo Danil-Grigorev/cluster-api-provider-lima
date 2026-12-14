@@ -43,6 +43,14 @@ linters:
         - name: package-comments
           disabled: true
 
+    staticcheck:
+      checks:
+        - all
+        # Ginkgo/Gomega suites read best with dot imports, and package
+        # comments live at the type level outside the API packages.
+        - "-ST1001"
+        - "-ST1000"
+
   exclusions:
     rules:
       # controller-gen output is not ours to style.

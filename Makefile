@@ -7,6 +7,9 @@ IMG ?= controller:latest
 # BUILD_LDFLAGS="" once the toolchain is fixed.
 BUILD_LDFLAGS ?= -w
 
+# Name embedded in crust-gather archive tags for failed e2e runs.
+RUN_NAME ?= capi-e2e
+
 # Lima's Go packages stamp instances with pkg/version.Version, which is only
 # filled in at link time. Without this the lima-agent creates instances whose
 # lima-version file is "<unknown>" (limactl then warns on every command), so
@@ -70,6 +73,10 @@ else
 LIMA_AGENT_LISTEN ?= 127.0.0.1:$(LIMA_AGENT_PORT)
 endif
 
+GITHUB_ACTOR ?= $(shell gh api user -q .login 2>/dev/null | grep -E '^[A-Za-z0-9-]+$$' | head -1)
+# To configure run: gh auth refresh -s write:packages
+GITHUB_TOKEN ?= $(shell gh auth token 2>/dev/null)
+
 ##@ General
 
 .PHONY: help
@@ -117,7 +124,8 @@ envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
 .PHONY: e2e
 e2e: ## Fast dev-loop test against the deployed controller; fails fast with diagnostics and cleans up.
 	LIMA_AGENT_LOG=$(LIMA_AGENT_LOG) LIMA_AGENT_PORT=$(LIMA_AGENT_PORT) \
-		go test -tags=e2e ./test/e2e -count=1 -timeout 30m
+	RUN_NAME=$(RUN_NAME) GITHUB_ACTOR=$(GITHUB_ACTOR) GITHUB_TOKEN=$(GITHUB_TOKEN) \
+		go test -tags=e2e ./test/e2e -count=1 -timeout 30m -v -ginkgo.v
 
 ##@ Build
 
