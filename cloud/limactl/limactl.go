@@ -65,6 +65,10 @@ type Client interface {
 	GetStatus(ctx context.Context, name string) (*InstanceStatus, error)
 	// Start asynchronously creates the named instance from req and boots it.
 	Start(ctx context.Context, name string, req StartRequest) error
+	// Prepare asynchronously creates the named instance from req, fills
+	// the host-side download cache from its template, and deletes the
+	// instance again without booting it.
+	Prepare(ctx context.Context, name string, req StartRequest) error
 	// Delete asynchronously stops and removes the named instance.
 	Delete(ctx context.Context, name string) error
 	// WriteLBConfig updates the load balancer config for the LB VM instance.

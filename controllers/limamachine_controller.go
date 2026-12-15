@@ -149,6 +149,21 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		return ctrl.Result{}, nil
 	}
 
+	// The referenced LimaVMTemplate must have its base image cache
+	// prepared on the host before the instance is created.
+	if limamachine.Spec.TemplateRef != nil {
+		vmTemplate := &infrav1alpha1.LimaVMTemplate{}
+		ref := limamachine.Spec.TemplateRef
+		key := client.ObjectKey{Namespace: cmp.Or(ref.Namespace, limamachine.Namespace), Name: ref.Name}
+		if err := r.Get(ctx, key, vmTemplate); err != nil {
+			return ctrl.Result{}, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", key.Namespace, key.Name, err)
+		}
+		if !conditions.IsTrue(vmTemplate, infrav1alpha1.ReadyCondition) {
+			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonTemplateNotCached, fmt.Sprintf("LimaVMTemplate %s/%s is not cached yet", key.Namespace, key.Name))
+			return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+		}
+	}
+
 	name := InstanceName(limamachine)
 	st, err := r.Lima.Status(ctx, name)
 	if errors.Is(err, limactl.ErrBusy) {

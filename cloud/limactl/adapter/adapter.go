@@ -60,6 +60,15 @@ func (a *Adapter) Start(ctx context.Context, name string, req limactl.StartReque
 	return nil
 }
 
+// Prepare issues a prepare operation for the instance name; ErrBusy if
+// one is already in flight.
+func (a *Adapter) Prepare(ctx context.Context, name string, req limactl.StartRequest) error {
+	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/prepare", req, nil, http.StatusAccepted); err != nil {
+		return fmt.Errorf("failed to prepare lima instance %q: %w", name, err)
+	}
+	return nil
+}
+
 // Delete issues a delete operation for the instance; ErrBusy if one is
 // already in flight, ErrNotFound if the instance does not exist.
 func (a *Adapter) Delete(ctx context.Context, name string) error {

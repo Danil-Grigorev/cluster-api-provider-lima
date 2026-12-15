@@ -67,6 +67,7 @@ rules:
   resources:
   - limaclusters/status
   - limamachines/status
+  - limavmtemplates/status
   verbs:
   - get
   - patch
@@ -75,16 +76,9 @@ rules:
   - infrastructure.cluster.x-k8s.io
   resources:
   - limamachinetemplates
-  verbs:
-  - get
-  - list
-  - patch
-  - watch
-- apiGroups:
-  - infrastructure.cluster.x-k8s.io
-  resources:
   - limavmtemplates
   verbs:
   - get
   - list
+  - patch
   - watch

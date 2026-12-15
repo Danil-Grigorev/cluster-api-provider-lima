@@ -33,7 +33,7 @@ const (
 
 // Operation is a host-side operation tracked by lima-agent.
 type Operation struct {
-	Action    string     `json:"action"` // start | delete
+	Action    string     `json:"action"` // start | prepare | delete
 	State     string     `json:"state"`  // Running | Succeeded | Failed
 	Error     string     `json:"error,omitempty"`
 	StartedAt time.Time  `json:"startedAt"`

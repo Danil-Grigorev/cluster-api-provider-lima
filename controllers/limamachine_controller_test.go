@@ -48,13 +48,16 @@ func TestControllers(t *testing.T) {
 
 // fakeLimaClient is a scripted limactl.Client.
 type fakeLimaClient struct {
-	status       *limactl.InstanceStatus
-	startErr     error
-	startCalled  bool
-	startReq     limactl.StartRequest
-	deleteCalled bool
-	deleteErr    error
-	lbConfig     string
+	status        *limactl.InstanceStatus
+	startErr      error
+	startCalled   bool
+	startReq      limactl.StartRequest
+	prepareCalled bool
+	prepareErr    error
+	prepareReq    limactl.StartRequest
+	deleteCalled  bool
+	deleteErr     error
+	lbConfig      string
 }
 
 func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceStatus, error) {
@@ -65,6 +68,12 @@ func (f *fakeLimaClient) Start(_ context.Context, _ string, req limactl.StartReq
 	f.startCalled = true
 	f.startReq = req
 	return f.startErr
+}
+
+func (f *fakeLimaClient) Prepare(_ context.Context, _ string, req limactl.StartRequest) error {
+	f.prepareCalled = true
+	f.prepareReq = req
+	return f.prepareErr
 }
 
 func (f *fakeLimaClient) Delete(context.Context, string) error {
@@ -161,7 +170,7 @@ runcmd:
 		k8s := fake.NewClientBuilder().
 			WithScheme(scheme).
 			WithObjects(cluster, ownerMachine, machine, bootstrapSecret).
-			WithStatusSubresource(machine).
+			WithStatusSubresource(machine, &infrav1alpha1.LimaVMTemplate{}).
 			Build()
 		// The reconciler stamps providerID on the workload cluster Node;
 		// simulate the workload API server with a node under the name
@@ -332,6 +341,13 @@ runcmd:
 			},
 		}
 		Expect(r.Client.Create(ctx, vmTemplate)).To(Succeed())
+		conditions.Set(vmTemplate, metav1.Condition{
+			Type:    infrav1alpha1.ReadyCondition,
+			Status:  metav1.ConditionTrue,
+			Reason:  infrav1alpha1.ReasonCached,
+			Message: "cached",
+		})
+		Expect(r.Client.Status().Update(ctx, vmTemplate)).To(Succeed())
 		machine.Spec.TemplateRef = &corev1.ObjectReference{
 			APIVersion: infrav1alpha1.GroupVersion.String(),
 			Kind:       "LimaVMTemplate",

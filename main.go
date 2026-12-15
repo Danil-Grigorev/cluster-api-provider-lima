@@ -141,6 +141,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = (&controllers.LimaVMTemplateReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Lima:   controllers.NewLimaClient(limaClient),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "LimaVMTemplate")
+		os.Exit(1)
+	}
 	if err = (&controllers.LimaClusterReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),

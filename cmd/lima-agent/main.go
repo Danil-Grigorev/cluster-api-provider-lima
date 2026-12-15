@@ -6,6 +6,7 @@
 //	GET    /healthz                          -> liveness probe
 //	GET    /v1/instances/{name}               -> instance status, plus any operation in progress
 //	POST   /v1/instances/{name}/start         -> create+start (body limactl.StartRequest)
+//	POST   /v1/instances/{name}/prepare       -> create+download cache+delete, no boot (body limactl.StartRequest)
 //	DELETE /v1/instances/{name}                -> delete
 //
 // The listener doubles as an HTTP CONNECT proxy: CONNECT requests are
@@ -167,6 +168,7 @@ func main() {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /v1/instances/{name}", a.get)
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
+	mux.HandleFunc("POST /v1/instances/{name}/prepare", a.prepare)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
 	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
 
@@ -238,6 +240,34 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		return a.limactlStart(ctx, inst.Name)
+	})
+}
+
+// prepare creates the instance, downloads its base images into the
+// global Lima cache, and deletes the instance again without booting it.
+func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req limactl.StartRequest
+	if r.ContentLength != 0 {
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
+	a.launch(w, name, "prepare", func(ctx context.Context) error {
+		inst, err := a.createInstance(ctx, name, req)
+		if err != nil {
+			return err
+		}
+		prepErr := func() error {
+			_, err := instance.Prepare(ctx, inst, "")
+			return err
+		}()
+		if delErr := instance.Delete(ctx, inst, true); delErr != nil {
+			return errors.Join(prepErr, delErr)
+		}
+		return prepErr
 	})
 }
 

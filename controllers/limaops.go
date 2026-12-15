@@ -105,6 +105,18 @@ func (l *LimaClient) Start(ctx context.Context, name string, req limactl.StartRe
 	return err
 }
 
+// Prepare asynchronously pre-caches the instance's base images on the
+// host; busy prepares return limactl.ErrBusy.
+func (l *LimaClient) Prepare(ctx context.Context, name string, req limactl.StartRequest) error {
+	log := log.FromContext(ctx)
+	err := l.client.Prepare(ctx, name, req)
+	if err != nil && errors.Is(err, limactl.ErrBusy) {
+		log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
+		return limactl.ErrBusy
+	}
+	return err
+}
+
 // Delete asynchronously stops and removes the named instance.
 func (l *LimaClient) Delete(ctx context.Context, name string) error {
 	return l.client.Delete(ctx, name)
