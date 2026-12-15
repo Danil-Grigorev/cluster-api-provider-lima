@@ -30,6 +30,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -171,22 +172,18 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	limamachine.Status.Addresses = machineAddresses(st)
 	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
 
-	if err := r.reconcileControlPlaneNode(ctx, cluster, limamachine); err != nil {
-		return ctrl.Result{}, err
-	}
-
-	return ctrl.Result{}, nil
+	return r.reconcileControlPlaneNode(ctx, cluster, limamachine)
 }
 
 // reconcileControlPlaneNode stamps the workload cluster Node with the machine's providerID.
-func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine) error {
+func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
 	if !conditions.IsTrue(cluster, clusterv1.ClusterControlPlaneInitializedCondition) {
-		return nil
+		return ctrl.Result{}, nil
 	}
 
 	remoteClient, err := r.ClusterCache.GetClient(ctx, client.ObjectKeyFromObject(cluster))
 	if err != nil {
-		return err
+		return ctrl.Result{}, err
 	}
 
 	return r.reconcileNode(ctx, remoteClient, limamachine)
@@ -257,28 +254,32 @@ func machineAddresses(st *limactl.InstanceStatus) []clusterv1.MachineAddress {
 }
 
 // reconcileNode stamps the workload cluster Node with the machine's providerID.
-func (r *LimaMachineReconciler) reconcileNode(ctx context.Context, remoteClient client.Client, limamachine *infrav1alpha1.LimaMachine) error {
+func (r *LimaMachineReconciler) reconcileNode(ctx context.Context, remoteClient client.Client, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 
 	nodeName := nodeName(limamachine)
 	node := &corev1.Node{}
 	if err := remoteClient.Get(ctx, client.ObjectKey{Name: nodeName}, node); err != nil {
-		return err
+		if apierrors.IsNotFound(err) {
+			log.Info("Workload node is not registered yet, requeuing", "node", nodeName, "retryAfter", busyRetryDelay)
+			return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+		}
+		return ctrl.Result{}, err
 	}
 
 	// spec.providerID is immutable once set
 	if node.Spec.ProviderID != "" {
-		return nil
+		return ctrl.Result{}, nil
 	}
 
 	log.Info("Stamping providerID on workload cluster Node", "node", node.Name, "providerID", limamachine.Spec.ProviderID)
 	base := node.DeepCopy()
 	node.Spec.ProviderID = limamachine.Spec.ProviderID
 	if err := remoteClient.Patch(ctx, node, client.MergeFrom(base)); err != nil {
-		return err
+		return ctrl.Result{}, err
 	}
 
-	return nil
+	return ctrl.Result{}, nil
 }
 
 // nodeName returns the name the kubelet registers the Node under.

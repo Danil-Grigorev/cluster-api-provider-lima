@@ -68,7 +68,10 @@ func (l *LimaClient) reconcileDeleteInstance(ctx context.Context, name, finalize
 	return ctrl.Result{}, nil
 }
 
-// Status fetches the instance status, logging failures; busy operations return limactl.ErrBusy.
+// Status fetches the instance status, logging failures. A running instance
+// is authoritative even while operation bookkeeping is still in flight or
+// settled with an error; not-yet-running instances requeue via
+// limactl.ErrBusy and surface failed operations as errors.
 func (l *LimaClient) Status(ctx context.Context, name string) (*limactl.InstanceStatus, error) {
 	log := log.FromContext(ctx)
 	st, err := l.client.GetStatus(ctx, name)
@@ -77,6 +80,8 @@ func (l *LimaClient) Status(ctx context.Context, name string) (*limactl.Instance
 		return st, err
 	}
 	switch {
+	case limactl.IsRunning(st.Instance):
+		return st, nil
 	case st.OperationFailed():
 		msg := st.OperationErrorMessage()
 		log.Error(errors.New(msg), "Lima operation failed", "instance", name, "action", st.Operation.Action)

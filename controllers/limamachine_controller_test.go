@@ -179,19 +179,34 @@ runcmd:
 	})
 
 	// The instance reports "Running" as soon as the VM process has
-	// started, while the agent's start operation (boot and
-	// provisioning) may still be in flight. Ready must not be claimed
-	// until the operation settles.
-	It("does not mark ready while a start operation is in flight, even if the instance reports running", func(ctx context.Context) {
+	// started, while the agent's start operation may still be in
+	// flight. A running instance is authoritative, so Ready is claimed
+	// without waiting for the operation to settle.
+	It("marks ready while a start operation is still in flight once the instance reports running", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
-			Instance:  &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
+			Instance:  &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
+			Operation: &limactl.Operation{Action: "start", State: limactl.OperationRunning},
+		}
+
+		res, err := r.Reconcile(ctx, machine)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeZero())
+		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeTrue(),
+			"reason: %s", conditions.GetReason(machine, infrav1alpha1.ReadyCondition))
+		Expect(machine.Status.Initialization.Provisioned).NotTo(BeNil())
+		Expect(*machine.Status.Initialization.Provisioned).To(BeTrue())
+		Expect(machine.Spec.ProviderID).To(Equal("lima://" + instanceName))
+	})
+
+	It("requeues while a start operation is in flight and the instance is not running", func(ctx context.Context) {
+		lima.status = &limactl.InstanceStatus{
+			Instance:  &limatype.Instance{Name: instanceName, Status: limatype.StatusStopped},
 			Operation: &limactl.Operation{Action: "start", State: limactl.OperationRunning},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
-		Expect(conditions.Get(machine, infrav1alpha1.ReadyCondition)).NotTo(BeNil())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(machine.Status.Initialization.Provisioned).To(BeNil())
 		Expect(machine.Spec.ProviderID).To(BeEmpty())
