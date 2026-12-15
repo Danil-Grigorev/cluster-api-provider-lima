@@ -484,6 +484,9 @@ func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate) ([]byte, error) {
 	if t.Disk != nil {
 		y.Disk = new(t.Disk.String())
 	}
+	if t.MountInotify != nil {
+		y.MountInotify = new(*t.MountInotify)
+	}
 	for _, m := range t.Mounts {
 		mount := limatype.Mount{
 			Location:   m.Location,

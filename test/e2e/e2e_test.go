@@ -77,9 +77,11 @@ const (
 	provisionTimeout = 8 * time.Minute
 	// Worker machines are gated on the control plane being initialized
 	// before their instance starts, and their boot scripts install
-	// kubelet/kubeadm and run kubeadm join; the budget covers all of it
-	// plus the rollout accounting on top of the provision budget.
-	availableTimeout = 15 * time.Minute
+	// kubelet/kubeadm and run kubeadm join. The chain (load balancer,
+	// control plane, CAPI node detection, worker join) can take several
+	// minutes on an emulated CI runner, so the budget covers all of
+	// it plus the rollout accounting on top of the provision budget.
+	availableTimeout = 20 * time.Minute
 	// Scaling reuses the cached base image, but new instances still
 	// boot and join; on emulated CI runners (qemu without KVM) the KCP
 	// controller and machine creation can take several minutes, so the
