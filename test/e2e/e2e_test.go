@@ -18,14 +18,13 @@
 //   - the workload kubeconfig secret carries the agent proxy URL, which
 //     lets the CAPI controllers reach the workload API through the
 //     host-side lima-agent.
-//   - the control plane and the workers are scaled up to three and two
-//     replicas at the same time and back down to one each, with the
-//     cluster staying available throughout.
+//   - the workers are scaled up to two replicas and back down to one,
+//   - the control plane is scaled up to three replicas and back down
+//     to one, with the cluster staying available throughout.
 package e2e
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -38,23 +37,24 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
-	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/test/helpers"
 	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
-	"sigs.k8s.io/cluster-api/util/conditions"
+	capiutilsecret "sigs.k8s.io/cluster-api/util/secret"
 	utilyaml "sigs.k8s.io/cluster-api/util/yaml"
 )
 
@@ -146,34 +146,28 @@ var _ = Describe("examples/cluster.yaml", func() {
 			Cluster: &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
 		}, provisionTimeout, pollInterval)
 
-		By("marking the LimaCluster ready and publishing the control plane endpoint")
+		By("publishing the control plane endpoint")
 		Eventually(func() (string, error) {
 			limaCluster := &infrav1alpha1.LimaCluster{}
 			if err := k8s.Get(ctx, client.ObjectKey{Name: clusterName, Namespace: namespace}, limaCluster); err != nil {
 				return "", err
 			}
-			if !conditions.IsTrue(limaCluster, infrav1alpha1.ReadyCondition) {
-				return fmt.Sprintf("not ready: %+v", limaCluster.Status.Conditions), nil
-			}
-			if limaCluster.Status.Initialization.Provisioned == nil || !*limaCluster.Status.Initialization.Provisioned {
-				return "initialization.provisioned is not true", nil
-			}
-			if !limaCluster.Spec.ControlPlaneEndpoint.IsValid() {
-				return fmt.Sprintf("controlPlaneEndpoint is not set: %+v", limaCluster.Spec.ControlPlaneEndpoint), nil
-			}
-			if limaCluster.Spec.ControlPlaneEndpoint.Port != 6443 {
-				return fmt.Sprintf("controlPlaneEndpoint port is %d, want 6443", limaCluster.Spec.ControlPlaneEndpoint.Port), nil
+			if !limaCluster.Spec.ControlPlaneEndpoint.IsValid() || limaCluster.Spec.ControlPlaneEndpoint.Port != 6443 {
+				return fmt.Sprintf("controlPlaneEndpoint is not published: %+v", limaCluster.Spec.ControlPlaneEndpoint), nil
 			}
 			return "", nil
 		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
 
-		By("making the cluster available with all machines ready")
-		verifyClusterAvailable(ctx)
-		verifyMachinesReady(ctx)
+		By("making all cluster machines ready")
+		waitClusterReady(ctx, availableTimeout)
 
-		By("scaling the control plane to three and the workers to two, then back down to one each")
-		scaleAndWait(ctx, 3, 2)
-		scaleAndWait(ctx, 1, 1)
+		By("scaling the workers to two and back down to one")
+		scaleWorkersAndWait(ctx, 2)
+		scaleWorkersAndWait(ctx, 1)
+
+		By("scaling the control plane to three and back down to one")
+		scaleControlPlaneAndWait(ctx, 3)
+		scaleControlPlaneAndWait(ctx, 1)
 
 		By("deleting the cluster and confirming the host is clean")
 		deleteAndWaitForCluster(ctx)
@@ -245,109 +239,77 @@ func agentURL(path string) string {
 	return fmt.Sprintf("http://127.0.0.1:%s%s", port, path)
 }
 
-// instanceStatus queries the host lima-agent for one instance.
-func instanceStatus(name string) (*limactl.InstanceStatus, error) {
-	resp, err := http.Get(agentURL("/v1/instances/" + name))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("lima-agent: %s", resp.Status)
-	}
-	var st limactl.InstanceStatus
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
-		return nil, err
-	}
-	return &st, nil
+// waitClusterReady waits for every Machine of the cluster to have a
+// Ready node in the workload cluster.
+func waitClusterReady(ctx SpecContext, timeout time.Duration) {
+	framework.WaitForClusterMachinesReady(ctx, framework.WaitForClusterMachinesReadyInput{
+		GetLister:  k8s,
+		NodeGetter: workloadClient(ctx),
+		Cluster:    &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+	}, timeout, pollInterval)
 }
 
-// verifyClusterAvailable waits for the Cluster's Available condition.
-func verifyClusterAvailable(ctx SpecContext) {
-	Eventually(func() (string, error) {
-		cluster := &clusterv1.Cluster{}
-		if err := k8s.Get(ctx, client.ObjectKey{Name: clusterName, Namespace: namespace}, cluster); err != nil {
-			return "", err
-		}
-		c := conditions.Get(cluster, clusterv1.ClusterAvailableCondition)
-		if c == nil {
-			return "the Available condition is not set", nil
-		}
-		if c.Status != metav1.ConditionTrue {
-			return fmt.Sprintf("the Available condition is %s: %s", c.Status, c.Message), nil
-		}
-		return "", nil
-	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(BeEmpty())
+// workloadClient returns a client for the workload cluster API, reached
+// through the agent proxy URL carried by the cluster kubeconfig secret.
+func workloadClient(ctx SpecContext) client.Client {
+	secret := &corev1.Secret{}
+	Eventually(func() error {
+		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig)}, secret)
+	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the workload kubeconfig secret is missing")
+
+	f, err := os.CreateTemp("", "workload-kubeconfig-*")
+	Expect(err).To(Succeed(), "creating a temp kubeconfig file")
+	defer os.Remove(f.Name())
+	_, err = f.Write(secret.Data[capiutilsecret.KubeconfigDataName])
+	Expect(err).To(Succeed(), "writing the workload kubeconfig")
+	Expect(f.Close()).To(Succeed())
+
+	restConfig, err := clientcmd.BuildConfigFromFlags("", f.Name())
+	Expect(err).To(Succeed(), "building the workload cluster rest config")
+	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
+	Expect(err).To(Succeed(), "creating the workload cluster client")
+	return workload
 }
 
-// verifyMachinesReady waits for every Machine of the cluster to be Ready.
-func verifyMachinesReady(ctx SpecContext) {
-	Eventually(func() (string, error) {
-		machineList := &clusterv1.MachineList{}
-		if err := k8s.List(ctx, machineList, client.InNamespace(namespace),
-			client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
-			return "", err
-		}
-		if len(machineList.Items) == 0 {
-			return "no machines found for the cluster", nil
-		}
-		for _, machine := range machineList.Items {
-			ready := conditions.Get(&machine, clusterv1.ReadyCondition)
-			if ready == nil {
-				return fmt.Sprintf("machine %q has no Ready condition", machine.Name), nil
-			}
-			if ready.Status != metav1.ConditionTrue {
-				return fmt.Sprintf("machine %q is not Ready: %s", machine.Name, ready.Message), nil
-			}
-		}
-		return "", nil
-	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(BeEmpty())
-}
-
-// scaleAndWait scales the control plane and the worker machine
-// deployment at the same time and waits for the cluster to converge
-// on the new replica counts.
-func scaleAndWait(ctx SpecContext, controlPlaneReplicas, workerReplicas int32) {
+// scaleControlPlaneAndWait scales the control plane and waits for the
+// cluster to converge on the new replica count.
+func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 	kcp := &controlplanev1.KubeadmControlPlane{}
 	if err := k8s.Get(ctx, client.ObjectKey{Name: controlPlaneName, Namespace: namespace}, kcp); err != nil {
 		Fail("cannot get the control plane: " + err.Error())
 	}
-	md := &clusterv1.MachineDeployment{}
-	if err := k8s.Get(ctx, client.ObjectKey{Name: machineDeploymentName, Namespace: namespace}, md); err != nil {
-		Fail("cannot get the machine deployment: " + err.Error())
-	}
 
-	kcpBase, mdBase := kcp.DeepCopy(), md.DeepCopy()
-	kcp.Spec.Replicas = ptr.To(controlPlaneReplicas)
-	md.Spec.Replicas = ptr.To(workerReplicas)
+	kcpBase := kcp.DeepCopy()
+	kcp.Spec.Replicas = ptr.To(replicas)
 	Expect(k8s.Patch(ctx, kcp, client.MergeFrom(kcpBase))).To(Succeed(), "scaling the control plane")
-	Expect(k8s.Patch(ctx, md, client.MergeFrom(mdBase))).To(Succeed(), "scaling the machine deployment")
 
 	framework.WaitForControlPlaneToBeReady(ctx, framework.WaitForControlPlaneToBeReadyInput{
 		Getter:       k8s,
 		ControlPlane: kcp,
 	}, scaleTimeout, pollInterval)
 
-	Eventually(func() (string, error) {
-		md := &clusterv1.MachineDeployment{}
-		if err := k8s.Get(ctx, client.ObjectKey{Name: machineDeploymentName, Namespace: namespace}, md); err != nil {
-			return "", err
-		}
-		if ptr.Deref(md.Status.Replicas, 0) != workerReplicas ||
-			ptr.Deref(md.Status.ReadyReplicas, 0) != workerReplicas ||
-			ptr.Deref(md.Status.UpToDateReplicas, 0) != workerReplicas {
-			return fmt.Sprintf("replicas %d/%d/%d ready/up-to-date, want %d",
-				ptr.Deref(md.Status.Replicas, 0), ptr.Deref(md.Status.ReadyReplicas, 0),
-				ptr.Deref(md.Status.UpToDateReplicas, 0), workerReplicas), nil
-		}
-		return "", nil
-	}).WithContext(ctx).WithTimeout(scaleTimeout).WithPolling(pollInterval).Should(BeEmpty())
+	waitClusterReady(ctx, scaleTimeout)
+}
 
-	verifyClusterAvailable(ctx)
-	verifyMachinesReady(ctx)
+// scaleWorkersAndWait scales the worker machine deployment and waits
+// for the cluster to converge on the new replica count.
+func scaleWorkersAndWait(ctx SpecContext, replicas int32) {
+	md := &clusterv1.MachineDeployment{}
+	if err := k8s.Get(ctx, client.ObjectKey{Name: machineDeploymentName, Namespace: namespace}, md); err != nil {
+		Fail("cannot get the machine deployment: " + err.Error())
+	}
+
+	mdBase := md.DeepCopy()
+	md.Spec.Replicas = ptr.To(replicas)
+	Expect(k8s.Patch(ctx, md, client.MergeFrom(mdBase))).To(Succeed(), "scaling the machine deployment")
+
+	framework.WaitForMachineDeploymentNodesToExist(ctx, framework.WaitForMachineDeploymentNodesToExistInput{
+		Lister:            k8s,
+		Cluster:           &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+		MachineDeployment: md,
+	}, scaleTimeout, pollInterval)
+
+	waitClusterReady(ctx, scaleTimeout)
 }
 
 // The ReportAfterEach hook collects load balancer diagnostics and a

@@ -150,8 +150,8 @@ spec:
         kind: LimaVMTemplate
         name: quick-start-vm
       resources:
-        cpus: 4
-        memory: 4Gi
+        cpus: 2
+        memory: 2Gi
         disk: 20Gi
 ---
 apiVersion: cluster.x-k8s.io/v1beta2
@@ -191,8 +191,8 @@ spec:
         kind: LimaVMTemplate
         name: quick-start-vm
       resources:
-        cpus: 2
-        memory: 2Gi
+        cpus: 1
+        memory: 1Gi
         disk: 10Gi
 ---
 apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
