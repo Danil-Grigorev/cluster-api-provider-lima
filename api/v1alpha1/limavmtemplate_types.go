@@ -68,6 +68,11 @@ type LimaTemplate struct {
 	// +optional
 	Mounts []LimaMount `json:"mounts,omitempty"`
 
+	// MountInotify enables inotify-based propagation of host-side
+	// changes to guest mounts.
+	// +optional
+	MountInotify *bool `json:"mountInotify,omitempty"`
+
 	// Provision lists the provisioning steps.
 	// +optional
 	Provision []LimaProvision `json:"provision,omitempty"`
@@ -129,6 +134,17 @@ type LimaMount struct {
 	// Writable is whether the mount is writable; defaults to true.
 	// +optional
 	Writable *bool `json:"writable,omitempty"`
+
+	// NineP configures the 9p filesystem options for the mount.
+	// +optional
+	NineP *LimaNineP `json:"9p,omitempty"`
+}
+
+// LimaNineP mirrors github.com/lima-vm/lima/v2/pkg/limatype.NineP.
+type LimaNineP struct {
+	// Cache is the 9p cache mode; "none" keeps host-side writes visible to the guest.
+	// +optional
+	Cache *string `json:"cache,omitempty"`
 }
 
 // LimaProvision mirrors github.com/lima-vm/lima/v2/pkg/limatype.Provision.

@@ -48,7 +48,6 @@ func TestControllers(t *testing.T) {
 
 // fakeLimaClient is a scripted limactl.Client.
 type fakeLimaClient struct {
-	hostGOOS     string
 	status       *limactl.InstanceStatus
 	startErr     error
 	startCalled  bool
@@ -56,10 +55,6 @@ type fakeLimaClient struct {
 	deleteCalled bool
 	deleteErr    error
 	lbConfig     string
-}
-
-func (f *fakeLimaClient) Host(context.Context) (*limactl.HostInfo, error) {
-	return &limactl.HostInfo{GOOS: f.hostGOOS}, nil
 }
 
 func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceStatus, error) {
@@ -154,7 +149,7 @@ runcmd:
 		}
 		controllerutil.AddFinalizer(machine, MachineFinalizer)
 
-		lima = &fakeLimaClient{hostGOOS: "darwin"}
+		lima = &fakeLimaClient{}
 		// The reconciler reads the bootstrap data secret when creating the
 		// instance; simulate it with a minimal secret carrying a CAPI
 		// cloud-config bootstrap document under the "value" key.
@@ -370,17 +365,14 @@ runcmd:
 })
 
 var _ = Describe("machineNetwork", func() {
-	It("attaches user-v2 on macOS and for vz machines", func() {
-		Expect(networksFor("darwin", limatype.VZ)).To(Equal([]limatype.Network{
-			{Lima: userV2NetworkName},
-		}))
-		Expect(networksFor("linux", limatype.VZ)).To(Equal([]limatype.Network{
+	It("attaches user-v2 for vz machines", func() {
+		Expect(networksFor(limatype.VZ)).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
 		}))
 	})
 
 	It("attaches the shared managed network for machines that do not run vz", func() {
-		Expect(networksFor("linux", limatype.QEMU)).To(Equal([]limatype.Network{
+		Expect(networksFor(limatype.QEMU)).To(Equal([]limatype.Network{
 			{Lima: limactl.SharedNetworkName},
 		}))
 	})
@@ -391,7 +383,7 @@ var _ = Describe("machineNetwork", func() {
 			Spec: infrav1alpha1.LimaVMTemplateSpec{
 				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
 			},
-		}, "darwin")
+		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(networks).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
@@ -404,7 +396,7 @@ var _ = Describe("machineNetwork", func() {
 			Spec: infrav1alpha1.LimaVMTemplateSpec{
 				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
 			},
-		}, "linux")
+		})
 		Expect(err).To(HaveOccurred())
 	})
 })

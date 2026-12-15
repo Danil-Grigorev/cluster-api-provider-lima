@@ -71,6 +71,14 @@ spec:
                     minimum: 1
                     type: integer
                 type: object
+              vmType:
+                description: |-
+                  VMType is the virtualization backend of the cluster's load
+                  balancer instance; defaults to the host's default.
+                enum:
+                - qemu
+                - vz
+                type: string
             type: object
           status:
             description: LimaClusterStatus defines the observed state of LimaCluster.

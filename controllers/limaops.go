@@ -68,11 +68,6 @@ func (l *LimaClient) reconcileDeleteInstance(ctx context.Context, name, finalize
 	return ctrl.Result{}, nil
 }
 
-// Host returns information about the host Lima runs on.
-func (l *LimaClient) Host(ctx context.Context) (*limactl.HostInfo, error) {
-	return l.client.Host(ctx)
-}
-
 // Status fetches the instance status, logging failures; busy operations return limactl.ErrBusy.
 func (l *LimaClient) Status(ctx context.Context, name string) (*limactl.InstanceStatus, error) {
 	log := log.FromContext(ctx)

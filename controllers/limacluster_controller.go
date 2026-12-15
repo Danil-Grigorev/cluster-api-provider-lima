@@ -28,7 +28,6 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -147,11 +146,7 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
-	host, err := r.Lima.Host(ctx)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	networks, err := lbNetworks(host.GOOS)
+	networks, err := lbNetworks(limacluster.Spec.VMType)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -181,15 +176,11 @@ func (r *LimaClusterReconciler) createInstance(ctx context.Context, limacluster 
 	setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, "creating the load balancer instance")
 	log.Info("Creating the load balancer instance", "instance", lbName)
 
-	templateYAML, err := lbTemplateYAML(lbName)
+	templateYAML, err := lbTemplateYAML(limacluster)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	host, err := r.Lima.Host(ctx)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	networks, err := lbNetworks(host.GOOS)
+	networks, err := lbNetworks(limacluster.Spec.VMType)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -262,25 +253,31 @@ func renderHaproxyConfig(backends []lbBackend) (string, error) {
 }
 
 // lbTemplateYAML renders the built-in load balancer instance template.
-func lbTemplateYAML(instanceName string) ([]byte, error) {
+func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 	return marshalLimaTemplate(&infrav1alpha1.LimaTemplate{
-		Base: []string{"template:_images/ubuntu-lts"},
+		Base:   []string{"template:_images/ubuntu-lts"},
+		VMType: limacluster.Spec.VMType,
 		Mounts: []infrav1alpha1.LimaMount{{
-			Location:   filepath.Join(limactl.LBConfigDir, instanceName),
-			MountPoint: ptr.To(limactl.LBMountPoint()),
+			Location:   filepath.Join(limactl.LBConfigDir, LBInstanceName(limacluster)),
+			MountPoint: new(limactl.LBMountPoint()),
+			Writable:   new(true),
+			NineP:      &infrav1alpha1.LimaNineP{Cache: new("none")},
 		}},
+		MountInotify: new(true),
 	})
 }
 
 // lbNetworks returns the Lima networks of the load balancer instance.
-func lbNetworks(hostGOOS string) ([]limatype.Network, error) {
-	y := &limatype.LimaYAML{}
-	networks, err := resolveNetworks(hostGOOS, y)
+func lbNetworks(vmType *string) ([]limatype.Network, error) {
+	y := &limatype.LimaYAML{
+		VMType: vmType,
+	}
+	networks, err := resolveNetworks(y)
 	if err != nil {
 		return nil, err
 	}
-	if hostGOOS == "darwin" || *y.VMType == limatype.VZ {
-		networks = append(networks, limatype.Network{VZNAT: ptr.To(true)})
+	if *y.VMType == limatype.VZ {
+		networks = append(networks, limatype.Network{VZNAT: new(true)})
 	}
 	return networks, nil
 }

@@ -44,6 +44,12 @@ type LimaClusterSpec struct {
 	// to Cluster.spec.controlPlaneEndpoint, if it is unset.
 	// +optional
 	ControlPlaneEndpoint clusterv1.APIEndpoint `json:"controlPlaneEndpoint,omitempty,omitzero"`
+
+	// VMType is the virtualization backend of the cluster's load
+	// balancer instance; defaults to the host's default.
+	// +optional
+	// +kubebuilder:validation:Enum:=qemu;vz
+	VMType *string `json:"vmType,omitempty"`
 }
 
 // LimaClusterStatus defines the observed state of LimaCluster.

@@ -214,11 +214,7 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	host, err := r.Lima.Host(ctx)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	networks, err := machineNetwork(vmTemplate, host.GOOS)
+	networks, err := machineNetwork(vmTemplate)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -439,31 +435,29 @@ func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine
 }
 
 // machineNetwork returns the Lima networks to attach the machine to.
-func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate, hostGOOS string) ([]limatype.Network, error) {
+func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate) ([]limatype.Network, error) {
 	y := &limatype.LimaYAML{}
 	if vmTemplate != nil && vmTemplate.Spec.Template.VMType != nil {
 		y.VMType = vmTemplate.Spec.Template.VMType
 	}
-	return resolveNetworks(hostGOOS, y)
+	return resolveNetworks(y)
 }
 
-// resolveNetworks resolves the VM type and returns the Lima networks for the instance on the given OS.
-func resolveNetworks(hostGOOS string, y *limatype.LimaYAML) ([]limatype.Network, error) {
+// resolveNetworks resolves the VM type and returns the Lima networks for the instance.
+func resolveNetworks(y *limatype.LimaYAML) ([]limatype.Network, error) {
 	if err := driverutil.ResolveVMType(y); err != nil {
 		return nil, err
 	}
-	return networksFor(hostGOOS, *y.VMType), nil
+	return networksFor(*y.VMType), nil
 }
 
-// networksFor returns the VM-to-VM Lima network for an instance on the
-// given OS running the given driver.
-func networksFor(goos string, vmType limatype.VMType) []limatype.Network {
-	if goos == "darwin" || vmType == limatype.VZ {
+// networksFor returns the VM-to-VM Lima network for an instance running the given driver.
+func networksFor(vmType limatype.VMType) []limatype.Network {
+	if vmType == limatype.VZ {
 		return []limatype.Network{{Lima: userV2NetworkName}}
 	}
-	// user-v2 is not used on Linux: its user-mode daemon breaks under the
-	// sustained internal traffic of cluster bootstrap. The shared managed
-	// network carries vm-to-vm and host-to-vm traffic on a kernel bridge.
+	// qemu instances use the shared managed network, which carries
+	// vm-to-vm and host-to-vm traffic on a kernel bridge.
 	return []limatype.Network{{Lima: limactl.SharedNetworkName}}
 }
 
@@ -490,11 +484,15 @@ func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate) ([]byte, error) {
 		y.Disk = new(t.Disk.String())
 	}
 	for _, m := range t.Mounts {
-		y.Mounts = append(y.Mounts, limatype.Mount{
+		mount := limatype.Mount{
 			Location:   m.Location,
 			MountPoint: m.MountPoint,
 			Writable:   m.Writable,
-		})
+		}
+		if m.NineP != nil {
+			mount.NineP.Cache = m.NineP.Cache
+		}
+		y.Mounts = append(y.Mounts, mount)
 	}
 	for _, p := range t.Provision {
 		y.Provision = append(y.Provision, limatype.Provision{

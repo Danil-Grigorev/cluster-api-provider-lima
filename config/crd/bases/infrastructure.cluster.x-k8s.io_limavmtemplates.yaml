@@ -105,11 +105,25 @@ spec:
                     description: Memory is the amount of memory, e.g. "16GiB".
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
+                  mountInotify:
+                    description: |-
+                      MountInotify enables inotify-based propagation of host-side
+                      changes to guest mounts.
+                    type: boolean
                   mounts:
                     description: Mounts lists the guest mounts.
                     items:
                       description: LimaMount mirrors github.com/lima-vm/lima/v2/pkg/limatype.Mount.
                       properties:
+                        9p:
+                          description: NineP configures the 9p filesystem options
+                            for the mount.
+                          properties:
+                            cache:
+                              description: Cache is the 9p cache mode; "none" keeps
+                                host-side writes visible to the guest.
+                              type: string
+                          type: object
                         location:
                           description: Location is the host path to mount.
                           minLength: 1

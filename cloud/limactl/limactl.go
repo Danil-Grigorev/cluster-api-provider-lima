@@ -43,8 +43,11 @@ const SharedNetworkName = "shared"
 // balancer config.
 const LBConfigDir = "/tmp/capl"
 
-// LBMountPoint returns the guest-side path where the load balancer config is mounted
-// inside the instance.
+// LBConfigFile is the load balancer config file name within LBConfigDir.
+const LBConfigFile = "haproxy.cfg"
+
+// LBMountPoint returns the guest-side directory where the load balancer config
+// lives inside the instance.
 func LBMountPoint() string {
 	return "/etc/" + filepath.Base(LBConfigDir)
 }
@@ -58,8 +61,6 @@ func IsRunning(i *limatype.Instance) bool {
 //
 // Start and Delete are asynchronous: they return ErrBusy if an operation is already in flight, and progress is observed with GetStatus.
 type Client interface {
-	// Host returns information about the host Lima runs on.
-	Host(ctx context.Context) (*HostInfo, error)
 	// GetStatus returns the instance status or nil when the instance is not on the host.
 	GetStatus(ctx context.Context, name string) (*InstanceStatus, error)
 	// Start asynchronously creates the named instance from req and boots it.

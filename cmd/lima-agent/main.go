@@ -31,7 +31,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,7 +165,6 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	mux.HandleFunc("GET /v1/host", a.host)
 	mux.HandleFunc("GET /v1/instances/{name}", a.get)
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
@@ -198,11 +196,6 @@ func main() {
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
-}
-
-// host reports the operating system of the host Lima runs on.
-func (a *agent) host(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, limactl.HostInfo{GOOS: runtime.GOOS})
 }
 
 func (a *agent) get(w http.ResponseWriter, r *http.Request) {
@@ -362,7 +355,7 @@ func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Networ
 		ip, ok := networkIP(ctx, cfg, nw.Lima, instMAC, nw.MACAddress)
 		return nw.Lima, ip, ok
 	case nw.VZNAT != nil && *nw.VZNAT:
-		ip, ok := vzNATNetworkIP(nw.MACAddress)
+		ip, ok := systemDHCPNetworkIP(nw.MACAddress)
 		return limactl.VZNATNetworkName, ip, ok
 	}
 	return "", "", false
@@ -371,7 +364,11 @@ func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Networ
 // networkIP resolves the IP leased to one of the instance's MAC addresses.
 func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC string) (string, bool) {
 	if isUsernet, err := cfg.Usernet(name); err == nil && !isUsernet {
-		return managedNetworkIP(cfg, name, cmp.Or(nwMAC, instMAC))
+		mac := cmp.Or(nwMAC, instMAC)
+		if ip, ok := managedNetworkIP(cfg, name, mac); ok {
+			return ip, true
+		}
+		return systemDHCPNetworkIP(mac)
 	}
 	leases, err := usernet.NewClientByName(name).Leases(ctx)
 	if err != nil {
@@ -410,8 +407,9 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 // dhcpdLeasesFile is the system DHCP lease file in macOS.
 const dhcpdLeasesFile = "/var/db/dhcpd_leases"
 
-// vzNATNetworkIP resolves the address leased to the given MAC on the vzNAT.
-func vzNATNetworkIP(mac string) (string, bool) {
+// systemDHCPNetworkIP resolves the address leased to the given MAC in the
+// macOS system DHCP lease file.
+func systemDHCPNetworkIP(mac string) (string, bool) {
 	b, err := os.ReadFile(dhcpdLeasesFile)
 	if err != nil {
 		return "", false

@@ -21,7 +21,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -76,6 +75,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 		limacluster.Name = name
 		limacluster.Namespace = namespace
 		limacluster.Labels = map[string]string{clusterv1.ClusterNameLabel: cluster.Name}
+		limacluster.Spec.VMType = ptr.To("vz")
 		limacluster.OwnerReferences = []metav1.OwnerReference{
 			{
 				APIVersion: clusterv1.GroupVersion.String(),
@@ -91,7 +91,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 			WithObjects(cluster, limacluster).
 			WithStatusSubresource(limacluster, &infrav1alpha1.LimaMachine{}).
 			Build()
-		lima = &fakeLimaClient{hostGOOS: "darwin"}
+		lima = &fakeLimaClient{}
 		r = &LimaClusterReconciler{Client: k8s, Scheme: scheme, Lima: NewLimaClient(lima)}
 	})
 
@@ -255,14 +255,10 @@ var _ = Describe("lbEndpointHost", func() {
 	})
 })
 
-// expectedLBNetworks returns the networks the load balancer is expected to
-// be started with, resolved the way Lima resolves the VM type.
+// expectedLBNetworks returns the networks the load balancer is started with;
+// the test cluster pins VMType to vz, so it rides user-v2 plus vzNAT.
 func expectedLBNetworks() []limatype.Network {
-	y := &limatype.LimaYAML{}
-	Expect(driverutil.ResolveVMType(y)).To(Succeed())
-	networks := networksFor("darwin", *y.VMType)
-	// The load balancer keeps the vzNAT host-access network (see lbNetworks).
-	return append(networks, limatype.Network{VZNAT: ptr.To(true)})
+	return []limatype.Network{{Lima: userV2NetworkName}, {VZNAT: ptr.To(true)}}
 }
 
 var _ = Describe("renderHaproxyConfig", func() {

@@ -84,7 +84,7 @@ const (
 	// boot and join; on emulated CI runners (qemu without KVM) the KCP
 	// controller and machine creation can take several minutes, so the
 	// budget covers the scaled-out machines plus that slack.
-	scaleTimeout    = 20 * time.Minute
+	scaleTimeout    = 15 * time.Minute
 	deleteTimeout   = 150 * time.Second
 	leftoverTimeout = 60 * time.Second
 	pollInterval    = 3 * time.Second
