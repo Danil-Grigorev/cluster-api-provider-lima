@@ -96,6 +96,9 @@ jobs:
           path: ~/.cache/lima
           key: lima-${{ steps.lima.outputs.version }}
 
+      - name: Docker login
+        run: echo "${{ secrets.REGISTRY_TOKEN }}" | docker login -u "${{ secrets.REGISTRY_USERNAME }}" --password-stdin
+
       - name: Deploy (kind cluster, image, lima-agent, controller)
         run: make deploy
 
