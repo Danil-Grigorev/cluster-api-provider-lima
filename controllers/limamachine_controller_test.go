@@ -255,8 +255,8 @@ runcmd:
 				Status:   limatype.StatusRunning,
 				Config:   &limatype.LimaYAML{Networks: []limatype.Network{{Lima: userV2NetworkName}}},
 			},
+			NetworkIPs: map[string]string{userV2NetworkName: "192.168.105.2"},
 			Operation:  &limactl.Operation{Action: "start", State: limactl.OperationRunning},
-			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
@@ -298,7 +298,7 @@ runcmd:
 			Operation: &limactl.Operation{
 				Action: "start", State: limactl.OperationSucceeded,
 			},
-			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
+			NetworkIPs: map[string]string{userV2NetworkName: "192.168.105.2"},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
@@ -321,7 +321,7 @@ runcmd:
 		Expect(workloadNode.Spec.ProviderID).To(Equal(machine.Spec.ProviderID))
 	})
 
-	It("restarts a shared-network instance onto user-v2 once the Node is stamped", func(ctx context.Context) {
+	It("switches a shared-network instance onto user-v2", func(ctx context.Context) {
 		setControlPlaneInitialized(ctx)
 
 		lima.status = &limactl.InstanceStatus{
@@ -338,8 +338,31 @@ runcmd:
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(lima.updateCalled).To(BeTrue())
 		Expect(lima.updateReq.Networks).To(Equal([]limatype.Network{{Lima: userV2NetworkName}}))
+		Expect(lima.restartCalled).To(BeFalse())
+		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
+		Expect(conditions.IsTrue(machine, infrav1alpha1.NetworkReadyCondition)).To(BeFalse())
+		Expect(conditions.GetReason(machine, infrav1alpha1.NetworkReadyCondition)).To(Equal(infrav1alpha1.ReasonSwitchingNetwork))
+	})
+
+	It("restarts an instance whose config is user-v2 but which still rides another network", func(ctx context.Context) {
+		setControlPlaneInitialized(ctx)
+
+		lima.status = &limactl.InstanceStatus{
+			Instance: &limatype.Instance{
+				Name:   instanceName,
+				Status: limatype.StatusRunning,
+				Config: &limatype.LimaYAML{Networks: []limatype.Network{{Lima: userV2NetworkName}}},
+			},
+			NetworkIPs: map[string]string{limactl.SharedNetworkName: "192.168.105.2"},
+		}
+
+		res, err := r.Reconcile(ctx, machine)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
+		Expect(lima.updateCalled).To(BeFalse())
 		Expect(lima.restartCalled).To(BeTrue())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
+		Expect(conditions.IsTrue(machine, infrav1alpha1.NetworkReadyCondition)).To(BeFalse())
 	})
 
 	It("requeues when the user-v2 switch hits a busy instance", func(ctx context.Context) {
@@ -379,13 +402,15 @@ runcmd:
 					Metric:     ptr.To(uint32(100)),
 				}}},
 			},
-			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
+			NetworkIPs: map[string]string{userV2NetworkName: "192.168.105.2"},
 		}
 
 		_, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(lima.updateCalled).To(BeFalse())
 		Expect(lima.restartCalled).To(BeFalse())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeTrue())
+		Expect(conditions.IsTrue(machine, infrav1alpha1.NetworkReadyCondition)).To(BeTrue())
 	})
 	It("does not mark ready and requeues while the running instance holds no network address yet", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
@@ -410,12 +435,13 @@ runcmd:
 				Status: limatype.StatusRunning,
 				Config: &limatype.LimaYAML{Networks: []limatype.Network{{Lima: userV2NetworkName}}},
 			},
-			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
+			NetworkIPs: map[string]string{userV2NetworkName: "192.168.105.2"},
 		}
 
 		_, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeTrue())
+		Expect(conditions.IsTrue(machine, infrav1alpha1.NetworkReadyCondition)).To(BeTrue())
 	})
 
 	It("does not mark ready when the instance exists but is not running", func(ctx context.Context) {
