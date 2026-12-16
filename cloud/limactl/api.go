@@ -33,7 +33,7 @@ const (
 
 // Operation is a host-side operation tracked by lima-agent.
 type Operation struct {
-	Action    string     `json:"action"` // start | prepare | delete
+	Action    string     `json:"action"` // start | prepare | restart | delete
 	State     string     `json:"state"`  // Running | Succeeded | Failed
 	Error     string     `json:"error,omitempty"`
 	StartedAt time.Time  `json:"startedAt"`
@@ -157,4 +157,10 @@ type ErrorResponse struct {
 type LBConfigRequest struct {
 	// Config is the full load balancer config, written to the instance's host-side config directory as-is.
 	Config string `json:"config"`
+}
+
+// RestartRequest is the body of POST /v1/instances/{name}/restart.
+type RestartRequest struct {
+	// Networks replaces the instance's Lima network attachments.
+	Networks []limatype.Network `json:"networks"`
 }

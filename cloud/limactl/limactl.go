@@ -71,6 +71,8 @@ type Client interface {
 	Prepare(ctx context.Context, name string, req StartRequest) error
 	// Delete asynchronously stops and removes the named instance.
 	Delete(ctx context.Context, name string) error
+	// Restart asynchronously rewrites the instance's networks and restarts it.
+	Restart(ctx context.Context, name string, req RestartRequest) error
 	// WriteLBConfig updates the load balancer config for the LB VM instance.
 	WriteLBConfig(ctx context.Context, name, config string) error
 	// HostDefaults returns the Lima built-in defaults derived from the host.

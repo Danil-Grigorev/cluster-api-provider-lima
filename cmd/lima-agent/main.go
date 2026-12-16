@@ -18,7 +18,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	_ "embed"
@@ -46,6 +45,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
 	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
@@ -205,6 +205,7 @@ func main() {
 	mux.HandleFunc("GET /v1/instances/{name}", a.get)
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
 	mux.HandleFunc("POST /v1/instances/{name}/prepare", a.prepare)
+	mux.HandleFunc("POST /v1/instances/{name}/restart", a.restart)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
 	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
 	mux.HandleFunc("GET /v1/host", a.host)
@@ -341,6 +342,83 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 
 		return prepErr
 	})
+}
+
+// restart rewrites the instance's networks in its config file and restarts it.
+func (a *agent) restart(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req limactl.RestartRequest
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
+	a.launch(w, name, "restart", func(ctx context.Context) error {
+		inst, err := store.Inspect(ctx, name)
+		if err != nil {
+			return err
+		}
+		if limactl.IsRunning(inst) && onNetworks(inst, req.Networks) {
+			return nil
+		}
+		if err := writeNetworks(ctx, inst, req.Networks); err != nil {
+			return err
+		}
+		return a.limactlRestart(ctx, name)
+	})
+}
+
+// writeNetworks applies the networks override to the instance's lima.yaml on disk.
+func writeNetworks(ctx context.Context, inst *limatype.Instance, networks []limatype.Network) error {
+	content, err := os.ReadFile(filepath.Join(inst.Dir, filenames.LimaYAML))
+	if err != nil {
+		return err
+	}
+	expr, err := json.Marshal(networks)
+	if err != nil {
+		return err
+	}
+	out, err := yqutil.EvaluateExpression(ctx, fmt.Sprintf(".networks = %s", expr), content)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(inst.Dir, filenames.LimaYAML), out, 0o644)
+}
+
+// onNetworks reports whether the instance is attached to exactly the
+// requested Lima networks.
+func onNetworks(inst *limatype.Instance, requested []limatype.Network) bool {
+	if inst == nil || inst.Config == nil {
+		return false
+	}
+	current := []string{}
+	for _, nw := range inst.Config.Networks {
+		if nw.Lima != "" {
+			current = append(current, nw.Lima)
+		}
+	}
+	want := []string{}
+	for _, nw := range requested {
+		if nw.Lima != "" {
+			want = append(want, nw.Lima)
+		}
+	}
+	slices.Sort(current)
+	slices.Sort(want)
+	return slices.Equal(current, want)
+}
+
+// limactlRestart restarts the instance via the limactl binary; the
+// in-process instance.Restart would launch lima-agent itself as hostagent.
+func (a *agent) limactlRestart(ctx context.Context, name string) error {
+	cmd := exec.CommandContext(ctx, a.binary, "restart", name)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	log.Printf("running: %v", cmd.Args)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("limactl restart %s: %w (details in the lima-agent log)", name, err)
+	}
+	return nil
 }
 
 // lbConfig writes the load balancer config into the host-side mount
@@ -501,12 +579,36 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 	}
 
 	for ipAddr, leaseAddr := range leases {
-		if macEqual(leaseAddr, instMAC) {
+		if sameMAC(leaseAddr, instMAC) {
 			return ipAddr, true
 		}
 	}
 
 	return "", false
+}
+
+// sameMAC reports whether two MAC addresses match, ignoring case and
+// zero-padding of octets.
+func sameMAC(a, b string) bool {
+	return normalizeMAC(a) == normalizeMAC(b)
+}
+
+// normalizeMAC returns the MAC with lowercase zero-padded octets, or the
+// input unchanged when it does not parse as a MAC.
+func normalizeMAC(mac string) string {
+	parts := strings.FieldsFunc(mac, func(r rune) bool { return r == ':' || r == '-' })
+	if len(parts) != 6 {
+		return mac
+	}
+	octets := []string{}
+	for _, part := range parts {
+		n, err := strconv.ParseUint(part, 16, 8)
+		if err != nil {
+			return mac
+		}
+		octets = append(octets, fmt.Sprintf("%02x", n))
+	}
+	return strings.Join(octets, ":")
 }
 
 // managedNetworkIP reads the dnsmasq lease file that the managed network's
@@ -526,7 +628,7 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 		}
 
 		fields := strings.Fields(line)
-		if len(fields) < 3 || !macEqual(fields[1], mac) {
+		if len(fields) < 3 || !sameMAC(fields[1], mac) {
 			continue
 		}
 
@@ -534,44 +636,6 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	}
 
 	return "", false
-}
-
-// macEqual compares two MAC addresses, tolerating case and zero-padding
-// differences in their textual representation.
-func macEqual(a, b string) bool {
-	ha, err := parseMAC(a)
-	if err != nil {
-		return false
-	}
-
-	hb, err := parseMAC(b)
-
-	return err == nil && bytes.Equal(ha, hb)
-}
-
-// parseMAC parses a MAC address, zero-padding single-digit octets as
-// written by macOS dhcpd before handing the address to net.ParseMAC.
-func parseMAC(mac string) (net.HardwareAddr, error) {
-	hw, err := net.ParseMAC(mac)
-	if err == nil {
-		return hw, nil
-	}
-
-	parts := strings.Split(mac, ":")
-	if len(parts) != 6 {
-		return nil, err
-	}
-
-	padded := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if len(part) == 1 {
-			part = "0" + part
-		}
-
-		padded = append(padded, part)
-	}
-
-	return net.ParseMAC(strings.Join(padded, ":"))
 }
 
 // dhcpdLeasesFile is the system DHCP lease file in macOS.
@@ -591,8 +655,7 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 		if ts, err := strconv.ParseInt(strings.TrimPrefix(rec.expiry, "0x"), 16, 64); err == nil && ts < time.Now().Unix() {
 			continue
 		}
-
-		if rec.ip == "" || !macEqual(rec.mac, mac) {
+		if rec.ip == "" || !sameMAC(rec.mac, mac) {
 			continue
 		}
 

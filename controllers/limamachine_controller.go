@@ -211,15 +211,33 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	limamachine.Status.Addresses = addresses
-	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
 
-	return r.reconcileControlPlaneNode(ctx, cluster, limamachine)
+	// The stamped Node proves kubeadm finished; only then is a restart cheap.
+	res, err = r.reconcileControlPlaneNode(ctx, cluster, limamachine)
+	if err != nil || !res.IsZero() {
+		return res, err
+	}
+
+	if needsUserV2Switch(st.Instance) {
+		if err := r.Lima.Restart(ctx, name, limactl.RestartRequest{
+			Networks: []limatype.Network{{Lima: userV2NetworkName}},
+		}); err != nil {
+			if errors.Is(err, limactl.ErrBusy) {
+				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+	}
+
+	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
+	return ctrl.Result{}, nil
 }
 
 // reconcileControlPlaneNode stamps the workload cluster Node with the machine's providerID.
 func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
 	if !conditions.IsTrue(cluster, clusterv1.ClusterControlPlaneInitializedCondition) {
-		return ctrl.Result{}, nil
+		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
 	remoteClient, err := r.ClusterCache.GetClient(ctx, client.ObjectKeyFromObject(cluster))
@@ -233,6 +251,17 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 	}
 
 	return r.reconcileNode(ctx, remoteClient, limamachine)
+}
+
+// needsUserV2Switch reports whether the instance is still attached to a
+// network other than user-v2 and must be restarted onto it.
+func needsUserV2Switch(inst *limatype.Instance) bool {
+	if inst == nil || inst.Config == nil {
+		return false
+	}
+	return !slices.ContainsFunc(inst.Config.Networks, func(nw limatype.Network) bool {
+		return nw.Lima == userV2NetworkName
+	})
 }
 
 // createInstance provisions the Lima instance backing the machine.

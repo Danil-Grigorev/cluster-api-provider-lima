@@ -62,8 +62,8 @@ func TestMacEqual(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got := macEqual(tt.a, tt.b); got != tt.want {
-				t.Errorf("macEqual(%q, %q) = %v, want %v", tt.a, tt.b, got, tt.want)
+			if got := sameMAC(tt.a, tt.b); got != tt.want {
+				t.Errorf("sameMAC(%q, %q) = %v, want %v", tt.a, tt.b, got, tt.want)
 			}
 		})
 	}
