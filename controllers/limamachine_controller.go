@@ -179,6 +179,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 
 	if !limactl.IsRunning(st.Instance) {
 		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", name, st.Instance.Status))
+		setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", name, st.Instance.Status))
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
@@ -186,28 +187,14 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	limamachine.Spec.ProviderID = providerID
 	limamachine.Status.Addresses = machineAddresses(st)
 
-	// The stamped Node proves kubeadm finished; only then is a restart cheap.
-	res, err = r.reconcileControlPlaneNode(ctx, cluster, limamachine)
+	res, err = r.reconcileNetwork(ctx, limamachine, name, st)
 	if err != nil || !res.IsZero() {
 		return res, err
 	}
 
-	if needsUserV2Switch(st.Instance) {
-		if err := r.Lima.Update(ctx, name, limactl.StartRequest{
-			Networks: []limatype.Network{{Lima: userV2NetworkName}},
-		}); err != nil {
-			if errors.Is(err, limactl.ErrBusy) {
-				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
-			}
-			return ctrl.Result{}, err
-		}
-		if err := r.Lima.Restart(ctx, name); err != nil {
-			if errors.Is(err, limactl.ErrBusy) {
-				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
-			}
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+	res, err = r.reconcileControlPlaneNode(ctx, cluster, limamachine)
+	if err != nil || !res.IsZero() {
+		return res, err
 	}
 
 	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
@@ -228,13 +215,53 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 	return r.reconcileNode(ctx, remoteClient, limamachine)
 }
 
-// needsUserV2Switch reports whether the instance is still attached to a
-// network other than user-v2 and must be restarted onto it.
-func needsUserV2Switch(inst *limatype.Instance) bool {
+// reconcileNetwork keeps the instance attached to the user-v2 network and
+// reports the NetworkReady condition; the switch is decided on the runtime
+// lease state, never on the config file.
+func (r *LimaMachineReconciler) reconcileNetwork(ctx context.Context, limamachine *infrav1alpha1.LimaMachine, name string, st *limactl.InstanceStatus) (ctrl.Result, error) {
+	if isUserV2Attached(st) {
+		setNetworkReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonNetworkReady, "Lima instance is attached to the user-v2 network")
+		return ctrl.Result{}, nil
+	}
+
+	setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonSwitchingNetwork, fmt.Sprintf("Lima instance %q is not attached to the user-v2 network yet", name))
+	if !hasUserV2Config(st.Instance) {
+		if err := r.Lima.Update(ctx, name, limactl.StartRequest{
+			Networks: []limatype.Network{{Lima: userV2NetworkName}},
+		}); err != nil {
+			if errors.Is(err, limactl.ErrBusy) {
+				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+	}
+	if err := r.Lima.Restart(ctx, name); err != nil {
+		if errors.Is(err, limactl.ErrBusy) {
+			return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+}
+
+// isUserV2Attached reports whether the instance currently holds a lease on
+// the user-v2 network; the lease is the runtime proof that it rides it.
+func isUserV2Attached(st *limactl.InstanceStatus) bool {
+	if st == nil {
+		return false
+	}
+	_, ok := st.NetworkIPs[userV2NetworkName]
+	return ok
+}
+
+// hasUserV2Config reports whether the instance config on disk already
+// declares the user-v2 network.
+func hasUserV2Config(inst *limatype.Instance) bool {
 	if inst == nil || inst.Config == nil {
 		return false
 	}
-	return !slices.ContainsFunc(inst.Config.Networks, func(nw limatype.Network) bool {
+	return slices.ContainsFunc(inst.Config.Networks, func(nw limatype.Network) bool {
 		return nw.Lima == userV2NetworkName
 	})
 }
@@ -354,6 +381,16 @@ func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.Con
 	if status == metav1.ConditionTrue {
 		limamachine.Status.Initialization.Provisioned = new(true)
 	}
+}
+
+// setNetworkReadyCondition sets the NetworkReady condition.
+func setNetworkReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.ConditionStatus, reason, message string) {
+	conditions.Set(limamachine, metav1.Condition{
+		Type:    infrav1alpha1.NetworkReadyCondition,
+		Status:  status,
+		Reason:  reason,
+		Message: message,
+	})
 }
 
 // templateRefIndexField indexes LimaMachines under the effective
