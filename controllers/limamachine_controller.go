@@ -219,9 +219,15 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	if needsUserV2Switch(st.Instance) {
-		if err := r.Lima.Restart(ctx, name, limactl.RestartRequest{
+		if err := r.Lima.Update(ctx, name, limactl.StartRequest{
 			Networks: []limatype.Network{{Lima: userV2NetworkName}},
 		}); err != nil {
+			if errors.Is(err, limactl.ErrBusy) {
+				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		if err := r.Lima.Restart(ctx, name); err != nil {
 			if errors.Is(err, limactl.ErrBusy) {
 				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 			}

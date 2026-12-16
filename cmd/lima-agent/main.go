@@ -7,6 +7,8 @@
 //	GET    /v1/instances/{name}               -> instance status, plus any operation in progress
 //	POST   /v1/instances/{name}/start         -> create+start (body limactl.StartRequest)
 //	POST   /v1/instances/{name}/prepare       -> create+download cache+delete, no boot (body limactl.StartRequest)
+//	POST   /v1/instances/{name}/restart       -> restart
+//	PUT    /v1/instances/{name}               -> edit the instance config (body limactl.StartRequest)
 //	DELETE /v1/instances/{name}                -> delete
 //	GET    /v1/host                            -> Lima built-in defaults derived from the host
 //
@@ -206,6 +208,7 @@ func main() {
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
 	mux.HandleFunc("POST /v1/instances/{name}/prepare", a.prepare)
 	mux.HandleFunc("POST /v1/instances/{name}/restart", a.restart)
+	mux.HandleFunc("PUT /v1/instances/{name}", a.update)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
 	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
 	mux.HandleFunc("GET /v1/host", a.host)
@@ -344,68 +347,115 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// restart rewrites the instance's networks in its config file and restarts it.
+// restart restarts the instance.
 func (a *agent) restart(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	var req limactl.RestartRequest
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
+	a.launch(w, name, "restart", func(ctx context.Context) error {
+		return a.limactlRestart(ctx, name)
+	})
+}
+
+// update edits the instance's config on disk from the request's template and overrides.
+func (a *agent) update(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req limactl.StartRequest
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
 	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
-	a.launch(w, name, "restart", func(ctx context.Context) error {
+	a.launch(w, name, "update", func(ctx context.Context) error {
 		inst, err := store.Inspect(ctx, name)
 		if err != nil {
 			return err
 		}
-		if limactl.IsRunning(inst) && onNetworks(inst, req.Networks) {
-			return nil
-		}
-		if err := writeNetworks(ctx, inst, req.Networks); err != nil {
-			return err
-		}
-		return a.limactlRestart(ctx, name)
+		return a.updateInstance(ctx, inst, req)
 	})
 }
 
-// writeNetworks applies the networks override to the instance's lima.yaml on disk.
-func writeNetworks(ctx context.Context, inst *limatype.Instance, networks []limatype.Network) error {
-	content, err := os.ReadFile(filepath.Join(inst.Dir, filenames.LimaYAML))
+// updateInstance writes the resolved config into the instance's lima.yaml on disk.
+func (a *agent) updateInstance(ctx context.Context, inst *limatype.Instance, req limactl.StartRequest) error {
+	config, err := instanceConfig(ctx, inst.Name, inst, req)
 	if err != nil {
 		return err
 	}
-	expr, err := json.Marshal(networks)
-	if err != nil {
-		return err
-	}
-	out, err := yqutil.EvaluateExpression(ctx, fmt.Sprintf(".networks = %s", expr), content)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(inst.Dir, filenames.LimaYAML), out, 0o644)
+	return os.WriteFile(filepath.Join(inst.Dir, filenames.LimaYAML), config, 0o644)
 }
 
-// onNetworks reports whether the instance is attached to exactly the
-// requested Lima networks.
-func onNetworks(inst *limatype.Instance, requested []limatype.Network) bool {
-	if inst == nil || inst.Config == nil {
-		return false
-	}
-	current := []string{}
-	for _, nw := range inst.Config.Networks {
-		if nw.Lima != "" {
-			current = append(current, nw.Lima)
+// instanceConfig resolves the request's template and overrides into the
+// instance's config, falling back to the config currently on disk.
+func instanceConfig(ctx context.Context, name string, inst *limatype.Instance, req limactl.StartRequest) ([]byte, error) {
+	var config []byte
+	switch {
+	case req.TemplateYAML != "":
+		tmpl := &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
+		if err := tmpl.Embed(ctx, true, true); err != nil {
+			return nil, err
+		}
+		config = tmpl.Bytes
+	case req.Template != "" || inst == nil:
+		tmpl, err := limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
+		if err != nil {
+			return nil, err
+		}
+		if err := tmpl.Embed(ctx, true, true); err != nil {
+			return nil, err
+		}
+		config = tmpl.Bytes
+	default:
+		var err error
+		config, err = os.ReadFile(filepath.Join(inst.Dir, filenames.LimaYAML))
+		if err != nil {
+			return nil, err
 		}
 	}
-	want := []string{}
-	for _, nw := range requested {
-		if nw.Lima != "" {
-			want = append(want, nw.Lima)
-		}
+	exprs, err := configOverrides(req)
+	if err != nil {
+		return nil, err
 	}
-	slices.Sort(current)
-	slices.Sort(want)
-	return slices.Equal(current, want)
+	if len(exprs) == 0 {
+		return config, nil
+	}
+	out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// configOverrides builds the yq expressions applying the request's resource,
+// provision and network overrides to a Lima config.
+func configOverrides(req limactl.StartRequest) ([]string, error) {
+	exprs := []string{}
+	if req.CPUs > 0 {
+		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
+	}
+	if req.Memory > 0 {
+		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
+	}
+	if req.Disk > 0 {
+		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
+	}
+	provision := req.Provision
+	if req.Flavor == limactl.FlavorLB {
+		provision = append(provision, limactl.Provision{Mode: "system", Script: lbProvisionScript})
+	}
+	if len(provision) > 0 {
+		entries, err := json.Marshal(provision)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
+	}
+	if len(req.Networks) > 0 {
+		networks, err := json.Marshal(req.Networks)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
+	}
+	return exprs, nil
 }
 
 // limactlRestart restarts the instance via the limactl binary; the
@@ -453,72 +503,10 @@ func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
 
 // createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
-	var tmpl *limatmpl.Template
-
-	switch {
-	case req.TemplateYAML != "":
-		tmpl = &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
-	default:
-		var err error
-
-		tmpl, err = limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if err := tmpl.Embed(ctx, true, true); err != nil {
+	config, err := instanceConfig(ctx, name, nil, req)
+	if err != nil {
 		return nil, err
 	}
-
-	if req.Flavor == limactl.FlavorLB {
-		req.Provision = append(req.Provision, limactl.Provision{
-			Mode:   "system",
-			Script: lbProvisionScript,
-		})
-	}
-
-	exprs := []string{}
-	if req.CPUs > 0 {
-		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
-	}
-
-	if req.Memory > 0 {
-		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
-	}
-
-	if req.Disk > 0 {
-		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
-	}
-
-	if len(req.Provision) > 0 {
-		entries, err := json.Marshal(req.Provision)
-		if err != nil {
-			return nil, err
-		}
-
-		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
-	}
-
-	if len(req.Networks) > 0 {
-		networks, err := json.Marshal(req.Networks)
-		if err != nil {
-			return nil, err
-		}
-
-		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
-	}
-
-	config := tmpl.Bytes
-	if len(exprs) > 0 {
-		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
-		if err != nil {
-			return nil, err
-		}
-
-		config = out
-	}
-
 	return instance.Create(ctx, name, config, false)
 }
 
@@ -579,36 +567,12 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 	}
 
 	for ipAddr, leaseAddr := range leases {
-		if sameMAC(leaseAddr, instMAC) {
+		if leaseAddr == instMAC {
 			return ipAddr, true
 		}
 	}
 
 	return "", false
-}
-
-// sameMAC reports whether two MAC addresses match, ignoring case and
-// zero-padding of octets.
-func sameMAC(a, b string) bool {
-	return normalizeMAC(a) == normalizeMAC(b)
-}
-
-// normalizeMAC returns the MAC with lowercase zero-padded octets, or the
-// input unchanged when it does not parse as a MAC.
-func normalizeMAC(mac string) string {
-	parts := strings.FieldsFunc(mac, func(r rune) bool { return r == ':' || r == '-' })
-	if len(parts) != 6 {
-		return mac
-	}
-	octets := []string{}
-	for _, part := range parts {
-		n, err := strconv.ParseUint(part, 16, 8)
-		if err != nil {
-			return mac
-		}
-		octets = append(octets, fmt.Sprintf("%02x", n))
-	}
-	return strings.Join(octets, ":")
 }
 
 // managedNetworkIP reads the dnsmasq lease file that the managed network's
@@ -628,7 +592,7 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 		}
 
 		fields := strings.Fields(line)
-		if len(fields) < 3 || !sameMAC(fields[1], mac) {
+		if len(fields) < 3 || !strings.EqualFold(fields[1], mac) {
 			continue
 		}
 
@@ -655,7 +619,7 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 		if ts, err := strconv.ParseInt(strings.TrimPrefix(rec.expiry, "0x"), 16, 64); err == nil && ts < time.Now().Unix() {
 			continue
 		}
-		if rec.ip == "" || !sameMAC(rec.mac, mac) {
+		if rec.ip == "" || !strings.EqualFold(rec.mac, mac) {
 			continue
 		}
 

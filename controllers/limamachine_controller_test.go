@@ -59,7 +59,9 @@ type fakeLimaClient struct {
 	deleteErr     error
 	restartCalled bool
 	restartErr    error
-	restartReq    limactl.RestartRequest
+	updateCalled  bool
+	updateErr     error
+	updateReq     limactl.StartRequest
 	lbConfig      string
 	hostDefaults  *limactl.HostDefaults
 	hostErr       error
@@ -97,10 +99,15 @@ func (f *fakeLimaClient) Delete(context.Context, string) error {
 	return f.deleteErr
 }
 
-func (f *fakeLimaClient) Restart(_ context.Context, _ string, req limactl.RestartRequest) error {
+func (f *fakeLimaClient) Restart(_ context.Context, _ string) error {
 	f.restartCalled = true
-	f.restartReq = req
 	return f.restartErr
+}
+
+func (f *fakeLimaClient) Update(_ context.Context, _ string, req limactl.StartRequest) error {
+	f.updateCalled = true
+	f.updateReq = req
+	return f.updateErr
 }
 
 func (f *fakeLimaClient) WriteLBConfig(_ context.Context, _, config string) error {
@@ -329,8 +336,9 @@ runcmd:
 		res, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
+		Expect(lima.updateCalled).To(BeTrue())
+		Expect(lima.updateReq.Networks).To(Equal([]limatype.Network{{Lima: userV2NetworkName}}))
 		Expect(lima.restartCalled).To(BeTrue())
-		Expect(lima.restartReq.Networks).To(Equal([]limatype.Network{{Lima: userV2NetworkName}}))
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
 	})
 
@@ -345,12 +353,12 @@ runcmd:
 			},
 			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
 		}
-		lima.restartErr = limactl.ErrBusy
+		lima.updateErr = limactl.ErrBusy
 
 		res, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
-		Expect(lima.restartCalled).To(BeTrue())
+		Expect(lima.updateCalled).To(BeTrue())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
 	})
 
