@@ -71,9 +71,18 @@ func (a *Adapter) Prepare(ctx context.Context, name string, req limactl.StartReq
 
 // Restart issues a restart operation for the instance; ErrBusy if one
 // is already in flight.
-func (a *Adapter) Restart(ctx context.Context, name string, req limactl.RestartRequest) error {
-	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/restart", req, nil, http.StatusAccepted); err != nil {
+func (a *Adapter) Restart(ctx context.Context, name string) error {
+	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/restart", nil, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to restart lima instance %q: %w", name, err)
+	}
+	return nil
+}
+
+// Update issues an update operation for the instance; ErrBusy if one
+// is already in flight.
+func (a *Adapter) Update(ctx context.Context, name string, req limactl.StartRequest) error {
+	if err := a.do(ctx, http.MethodPut, "/v1/instances/"+name, req, nil, http.StatusAccepted); err != nil {
+		return fmt.Errorf("failed to update lima instance %q: %w", name, err)
 	}
 	return nil
 }

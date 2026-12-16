@@ -181,7 +181,15 @@ kind-delete: ## Delete the kind cluster used for development.
 	kind delete cluster --name=cluster-api-provider-lima
 
 .PHONY: clean-env
-clean-env: agent-stop kind-delete ## Stop the host lima-agent and delete the kind cluster (clean up the dev environment).
+clean-env: agent-stop kind-delete lima-clean ## Stop the host lima-agent, delete the kind cluster and the leftover workload Lima instances (clean up the dev environment).
+
+.PHONY: lima-clean
+lima-clean: ## Delete the Lima instances left over by the example cluster.
+	@for inst in $$(limactl list --quiet 2>/dev/null | grep '^default-quick-start-'); do \
+		echo "deleting Lima instance $$inst"; \
+		limactl stop -f $$inst >/dev/null 2>&1 || true; \
+		limactl delete $$inst >/dev/null 2>&1 || true; \
+	done
 
 .PHONY: kind-load
 kind-load: ## Load the manager image into the kind cluster.

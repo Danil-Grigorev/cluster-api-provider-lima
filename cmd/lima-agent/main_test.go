@@ -26,7 +26,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	. "github.com/onsi/ginkgo/v2"
@@ -179,25 +178,5 @@ var _ = Describe("pickNetworkIP", func() {
 	It("reports no address for an empty network set", func() {
 		_, ok := pickNetworkIP(map[string]string{})
 		Expect(ok).To(BeFalse())
-	})
-})
-
-var _ = Describe("onNetworks", func() {
-	It("matches a network by name despite filled defaults", func() {
-		inst := &limatype.Instance{Config: &limatype.LimaYAML{Networks: []limatype.Network{{
-			Lima:       "user-v2",
-			MACAddress: "5e:5c:40:d3:2f:01",
-			Interface:  "lima0",
-		}}}}
-		Expect(onNetworks(inst, []limatype.Network{{Lima: "user-v2"}})).To(BeTrue())
-	})
-
-	It("reports a different network set as absent", func() {
-		inst := &limatype.Instance{Config: &limatype.LimaYAML{Networks: []limatype.Network{{Lima: "shared"}}}}
-		Expect(onNetworks(inst, []limatype.Network{{Lima: "user-v2"}})).To(BeFalse())
-	})
-
-	It("reports a missing instance as absent", func() {
-		Expect(onNetworks(nil, []limatype.Network{{Lima: "user-v2"}})).To(BeFalse())
 	})
 })

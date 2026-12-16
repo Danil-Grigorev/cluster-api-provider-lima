@@ -71,8 +71,10 @@ type Client interface {
 	Prepare(ctx context.Context, name string, req StartRequest) error
 	// Delete asynchronously stops and removes the named instance.
 	Delete(ctx context.Context, name string) error
-	// Restart asynchronously rewrites the instance's networks and restarts it.
-	Restart(ctx context.Context, name string, req RestartRequest) error
+	// Restart asynchronously restarts the named instance.
+	Restart(ctx context.Context, name string) error
+	// Update asynchronously edits the named instance's config from req.
+	Update(ctx context.Context, name string, req StartRequest) error
 	// WriteLBConfig updates the load balancer config for the LB VM instance.
 	WriteLBConfig(ctx context.Context, name, config string) error
 }

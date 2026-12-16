@@ -105,11 +105,21 @@ func (l *LimaClient) Start(ctx context.Context, name string, req limactl.StartRe
 	return err
 }
 
-// Restart asynchronously restarts the instance with new networks; busy
-// restarts return limactl.ErrBusy.
-func (l *LimaClient) Restart(ctx context.Context, name string, req limactl.RestartRequest) error {
+// Restart asynchronously restarts the instance; busy restarts return limactl.ErrBusy.
+func (l *LimaClient) Restart(ctx context.Context, name string) error {
 	log := log.FromContext(ctx)
-	err := l.client.Restart(ctx, name, req)
+	err := l.client.Restart(ctx, name)
+	if err != nil && errors.Is(err, limactl.ErrBusy) {
+		log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
+		return limactl.ErrBusy
+	}
+	return err
+}
+
+// Update asynchronously edits the instance's config; busy updates return limactl.ErrBusy.
+func (l *LimaClient) Update(ctx context.Context, name string, req limactl.StartRequest) error {
+	log := log.FromContext(ctx)
+	err := l.client.Update(ctx, name, req)
 	if err != nil && errors.Is(err, limactl.ErrBusy) {
 		log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
 		return limactl.ErrBusy
