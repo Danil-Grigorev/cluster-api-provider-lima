@@ -17,6 +17,11 @@ on:
   push:
     branches: [main]
 
+# One run per ref at a time; a new push cancels the previous run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -48,7 +53,9 @@ jobs:
   e2e:
     needs: unit
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
+    permissions:
+      packages: write
     steps:
       - uses: actions/checkout@v7
 
@@ -93,6 +100,9 @@ jobs:
         run: make deploy
 
       - name: E2E tests
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: make e2e
 
       - name: Collect logs
@@ -100,9 +110,21 @@ jobs:
         run: |
           mkdir -p logs
           cp bin/lima-agent.log logs/lima-agent.log 2>/dev/null || true
-          for dir in "${LIMA_HOME:-$HOME/.lima}"/*/; do
+          for res in clusters machines machinedeployments limaclusters limamachines nodes; do
+            kubectl get "$res" -A -o wide >> logs/k8s-state.txt 2>&1 || true
+            kubectl describe "$res" -A >> logs/k8s-describe.txt 2>&1 || true
+          done
+          kubectl get events -A --sort-by=.metadata.creationTimestamp > logs/k8s-events.txt 2>&1 || true
+          limactl list > logs/limactl-list.txt 2>&1 || true
+          cp -r /tmp/capl logs/capl 2>/dev/null || true
+          LIMA_HOME="${LIMA_HOME:-$HOME/.lima}"
+          for dir in "$LIMA_HOME"/*/; do
             name=$(basename "$dir")
-            find "$dir" -maxdepth 1 -name '*.log' -exec cp {} "logs/lima-${name}-$(basename {})" \; 2>/dev/null || true
+            case "$name" in _*) continue ;; esac
+            for f in "$dir"*.log; do
+              cp "$f" "logs/lima-${name}-$(basename "$f")" 2>/dev/null || true
+            done
+            timeout 60 limactl shell "$name" -- sudo sh -c 'echo "=== cloud-init ==="; cat /var/log/cloud-init-output.log; journalctl -u cloud-final -u cloud-init --no-pager; if [ -d /etc/capl ]; then echo "=== haproxy ==="; cat /etc/capl/haproxy.cfg; systemctl status haproxy haproxy-reload.timer --no-pager; journalctl -u haproxy -u haproxy-reload.service --no-pager | tail -n 50; fi' > "logs/lima-${name}-guest.log" 2>/dev/null || true
           done
           ls -la logs/
       - name: Upload logs

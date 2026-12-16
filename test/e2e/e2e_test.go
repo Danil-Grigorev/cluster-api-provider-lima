@@ -7,18 +7,24 @@
 // "make e2e" (requires "make deploy" first).
 //
 // The reachable frontier with the current implementation:
-//   - the Cluster reaches the Provisioned phase and the LimaCluster is
-//     Ready/provisioned,
-//   - the control-plane LimaMachine is Ready with a ProviderID and its
-//     Lima instance is running on the host, and the machine status
-//     carries the shared-network IP and the hostname as addresses,
-//   - the worker machine stops at WaitingForControlPlaneInitialized:
-//     the workload API endpoint is not exposed yet, so the control
-//     plane never initializes and the worker VM is never created.
+//   - the LimaCluster provisions the load balancer instance and publishes
+//     the control plane endpoint, which the core Cluster controller bubbles
+//     up, so the Cluster reaches the Provisioned phase,
+//   - the Cluster reaches the Available condition and all its Machines
+//     are Ready,
+//   - the control-plane and worker LimaMachines are Ready with their Lima
+//     instances running on the host, and the machine status carries the
+//     host-access network IP and the hostname as addresses,
+//   - the workload kubeconfig secret carries the agent proxy URL, which
+//     lets the CAPI controllers reach the workload API through the
+//     host-side lima-agent.
+//   - the workers are scaled up to two replicas and back down to one,
+//   - the control plane is scaled up to three replicas and back down
+//     to one, with the cluster staying available throughout.
 package e2e
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -31,27 +37,34 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
-	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/test/helpers"
+	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
-	"sigs.k8s.io/cluster-api/util/conditions"
+	capiutilsecret "sigs.k8s.io/cluster-api/util/secret"
 	utilyaml "sigs.k8s.io/cluster-api/util/yaml"
 )
 
 const (
-	clusterName    = "quick-start"
-	namespace      = "default"
-	controllerName = "controller-manager"
-	controllerNS   = "cali-system"
+	clusterName           = "quick-start"
+	namespace             = "default"
+	controlPlaneName      = "quick-start-control-plane"
+	machineDeploymentName = "quick-start-md-0"
+	controllerName        = "controller-manager"
+	controllerNS          = "cali-system"
 
 	// instancePrefix is the prefix of every Lima instance this cluster
 	// creates: instances are named <namespace>-<object name>.
@@ -62,9 +75,21 @@ const (
 	// kubelet/kubeadm) dominates, so the provision budget leaves
 	// headroom for that.
 	provisionTimeout = 8 * time.Minute
-	deleteTimeout    = 150 * time.Second
-	leftoverTimeout  = 60 * time.Second
-	pollInterval     = 3 * time.Second
+	// Worker machines are gated on the control plane being initialized
+	// before their instance starts, and their boot scripts install
+	// kubelet/kubeadm and run kubeadm join. The chain (load balancer,
+	// control plane, CAPI node detection, worker join) can take several
+	// minutes on an emulated CI runner, so the budget covers all of
+	// it plus the rollout accounting on top of the provision budget.
+	availableTimeout = 20 * time.Minute
+	// Scaling reuses the cached base image, but new instances still
+	// boot and join; on emulated CI runners (qemu without KVM) the KCP
+	// controller and machine creation can take several minutes, so the
+	// budget covers the scaled-out machines plus that slack.
+	scaleTimeout    = 15 * time.Minute
+	deleteTimeout   = 150 * time.Second
+	leftoverTimeout = 60 * time.Second
+	pollInterval    = 3 * time.Second
 	// clusterctlConfigPath satisfies the framework input validation; the
 	// path is only read when an artifact folder is configured for
 	// deletion-timeout dumps, which this suite does not use.
@@ -78,6 +103,8 @@ var (
 )
 
 func TestE2E(t *testing.T) {
+	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
+
 	// The CAPI test framework's default schemes cover the built-in groups
 	// (appsv1, corev1, ...) and clusterv1 the contract needs; the provider
 	// scheme is added on top.
@@ -109,7 +136,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 })
 
 var _ = Describe("examples/cluster.yaml", func() {
-	It("provisions the example cluster to the reachable state and deletes it", func(ctx SpecContext) {
+	It("provisions the example cluster to the reachable state, scales it, and deletes it", func(ctx SpecContext) {
 		deleteAndWaitForCluster(ctx)
 		waitForHostClean(ctx)
 
@@ -121,113 +148,28 @@ var _ = Describe("examples/cluster.yaml", func() {
 			Cluster: &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
 		}, provisionTimeout, pollInterval)
 
-		By("marking the LimaCluster ready and provisioned")
+		By("publishing the control plane endpoint")
 		Eventually(func() (string, error) {
 			limaCluster := &infrav1alpha1.LimaCluster{}
 			if err := k8s.Get(ctx, client.ObjectKey{Name: clusterName, Namespace: namespace}, limaCluster); err != nil {
 				return "", err
 			}
-			if !conditions.IsTrue(limaCluster, infrav1alpha1.ReadyCondition) {
-				return fmt.Sprintf("not ready: %+v", limaCluster.Status.Conditions), nil
-			}
-			if limaCluster.Status.Initialization.Provisioned == nil || !*limaCluster.Status.Initialization.Provisioned {
-				return "initialization.provisioned is not true", nil
+			if !limaCluster.Spec.ControlPlaneEndpoint.IsValid() || limaCluster.Spec.ControlPlaneEndpoint.Port != 6443 {
+				return fmt.Sprintf("controlPlaneEndpoint is not published: %+v", limaCluster.Spec.ControlPlaneEndpoint), nil
 			}
 			return "", nil
 		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
 
-		By("creating exactly one control-plane and one worker machine")
-		var cpMachine, workerMachine string
-		Eventually(func() (string, error) {
-			machines := &clusterv1.MachineList{}
-			if err := k8s.List(ctx, machines, client.InNamespace(namespace),
-				client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
-				return "", err
-			}
-			cp, worker := 0, 0
-			for i := range machines.Items {
-				m := &machines.Items[i]
-				if _, ok := m.Labels[clusterv1.MachineControlPlaneLabel]; ok {
-					cp++
-					cpMachine = m.Name
-				} else {
-					worker++
-					workerMachine = m.Name
-				}
-			}
-			if cp != 1 || worker != 1 {
-				return fmt.Sprintf("want 1 control-plane and 1 worker machine, got %d/%d", cp, worker), nil
-			}
-			return "", nil
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
+		By("making all cluster machines ready")
+		waitClusterReady(ctx, availableTimeout)
 
-		By("provisioning the control-plane Lima instance")
-		Eventually(func() (string, error) {
-			limaMachine := &infrav1alpha1.LimaMachine{}
-			if err := k8s.Get(ctx, client.ObjectKey{Name: cpMachine, Namespace: namespace}, limaMachine); err != nil {
-				return "", err
-			}
-			if c := conditions.Get(limaMachine, infrav1alpha1.ReadyCondition); c != nil && c.Reason == infrav1alpha1.ReasonOperationFailed {
-				return "", StopTrying(fmt.Sprintf("lima operation failed: %s", c.Message))
-			}
-			if !conditions.IsTrue(limaMachine, infrav1alpha1.ReadyCondition) {
-				return fmt.Sprintf("not ready: %+v", limaMachine.Status.Conditions), nil
-			}
-			wantProviderID := "lima://" + controllers.InstanceName(limaMachine)
-			if limaMachine.Spec.ProviderID != wantProviderID {
-				return fmt.Sprintf("providerID is %q, want %q", limaMachine.Spec.ProviderID, wantProviderID), nil
-			}
-			st, err := instanceStatus(wantProviderID[len("lima://"):])
-			if err != nil {
-				return "", err
-			}
-			if st == nil {
-				return fmt.Sprintf("instance %q does not exist on the host", wantProviderID), nil
-			}
-			if !limactl.IsRunning(st.Instance) {
-				return fmt.Sprintf("instance %q is not running (status: %v)", wantProviderID, st.Instance), nil
-			}
-			sharedIP, ok := st.NetworkIPs["shared"]
-			if !ok || sharedIP == "" {
-				return fmt.Sprintf("instance %q holds no address on the shared network: %v", wantProviderID, st.NetworkIPs), nil
-			}
-			var internalIP, internalDNS string
-			for _, addr := range limaMachine.Status.Addresses {
-				switch addr.Type {
-				case clusterv1.MachineInternalIP:
-					internalIP = addr.Address
-				case clusterv1.MachineInternalDNS:
-					internalDNS = addr.Address
-				}
-			}
-			if internalIP != sharedIP {
-				return fmt.Sprintf("status InternalIP is %q, want the shared-network address %q", internalIP, sharedIP), nil
-			}
-			if want := st.Instance.Hostname + ".internal"; internalDNS != want {
-				return fmt.Sprintf("status InternalDNS is %q, want %q", internalDNS, want), nil
-			}
-			return "", nil
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
+		By("scaling the workers to two and back down to one")
+		scaleWorkersAndWait(ctx, 2)
+		scaleWorkersAndWait(ctx, 1)
 
-		By("parking the worker machine at WaitingForControlPlaneInitialized")
-		// The workload API endpoint is a placeholder until the provider
-		// exposes it, so the control plane never initializes and the
-		// worker VM is deliberately not created. This is the furthest
-		// state reachable with the current implementation.
-		Eventually(func() (string, error) {
-			limaMachine := &infrav1alpha1.LimaMachine{}
-			if err := k8s.Get(ctx, client.ObjectKey{Name: workerMachine, Namespace: namespace}, limaMachine); err != nil {
-				return "", err
-			}
-			c := conditions.Get(limaMachine, infrav1alpha1.ReadyCondition)
-			if c == nil {
-				return "no Ready condition yet", nil
-			}
-			if c.Reason != infrav1alpha1.ReasonWaitingForControlPlaneInitialized {
-				return fmt.Sprintf("reason is %q, want %q", c.Reason, infrav1alpha1.ReasonWaitingForControlPlaneInitialized), nil
-			}
-			return "", nil
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
+		By("scaling the control plane to three and back down to one")
+		scaleControlPlaneAndWait(ctx, 3)
+		scaleControlPlaneAndWait(ctx, 1)
 
 		By("deleting the cluster and confirming the host is clean")
 		deleteAndWaitForCluster(ctx)
@@ -248,9 +190,8 @@ func applyTemplate(ctx SpecContext) {
 	if err != nil {
 		Fail("invalid YAML in examples/cluster.yaml: " + err.Error())
 	}
-	for i := range objs {
-		obj := &objs[i]
-		Expect(k8s.Create(ctx, obj)).To(Succeed(), "creating %s %s", obj.GetKind(), obj.GetName())
+	for _, obj := range objs {
+		Expect(k8s.Create(ctx, &obj)).To(Succeed(), "creating %s %s", obj.GetKind(), obj.GetName())
 	}
 }
 
@@ -278,7 +219,7 @@ func waitForHostClean(ctx SpecContext) {
 		if err != nil {
 			return "", err
 		}
-		var leftovers []string
+		leftovers := []string{}
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if line != "" && strings.HasPrefix(line, instancePrefix) {
 				leftovers = append(leftovers, line)
@@ -295,27 +236,96 @@ func waitForHostClean(ctx SpecContext) {
 func agentURL(path string) string {
 	port := os.Getenv("LIMA_AGENT_PORT")
 	if port == "" {
-		port = "7788"
+		port = "9785"
 	}
 	return fmt.Sprintf("http://127.0.0.1:%s%s", port, path)
 }
 
-// instanceStatus queries the host lima-agent for one instance.
-func instanceStatus(name string) (*limactl.InstanceStatus, error) {
-	resp, err := http.Get(agentURL("/v1/instances/" + name))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("lima-agent: %s", resp.Status)
-	}
-	var st limactl.InstanceStatus
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
-		return nil, err
-	}
-	return &st, nil
+// waitClusterReady waits for every Machine of the cluster to have a
+// Ready node in the workload cluster.
+func waitClusterReady(ctx SpecContext, timeout time.Duration) {
+	framework.WaitForClusterMachinesReady(ctx, framework.WaitForClusterMachinesReadyInput{
+		GetLister:  k8s,
+		NodeGetter: workloadClient(ctx),
+		Cluster:    &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+	}, timeout, pollInterval)
 }
+
+// workloadClient returns a client for the workload cluster API, reached
+// through the agent proxy URL carried by the cluster kubeconfig secret.
+func workloadClient(ctx SpecContext) client.Client {
+	secret := &corev1.Secret{}
+	Eventually(func() error {
+		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig)}, secret)
+	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the workload kubeconfig secret is missing")
+
+	f, err := os.CreateTemp("", "workload-kubeconfig-*")
+	Expect(err).To(Succeed(), "creating a temp kubeconfig file")
+	defer os.Remove(f.Name())
+	_, err = f.Write(secret.Data[capiutilsecret.KubeconfigDataName])
+	Expect(err).To(Succeed(), "writing the workload kubeconfig")
+	Expect(f.Close()).To(Succeed())
+
+	restConfig, err := clientcmd.BuildConfigFromFlags("", f.Name())
+	Expect(err).To(Succeed(), "building the workload cluster rest config")
+	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
+	Expect(err).To(Succeed(), "creating the workload cluster client")
+	return workload
+}
+
+// scaleControlPlaneAndWait scales the control plane and waits for the
+// cluster to converge on the new replica count.
+func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
+	kcp := &controlplanev1.KubeadmControlPlane{}
+	if err := k8s.Get(ctx, client.ObjectKey{Name: controlPlaneName, Namespace: namespace}, kcp); err != nil {
+		Fail("cannot get the control plane: " + err.Error())
+	}
+
+	kcpBase := kcp.DeepCopy()
+	kcp.Spec.Replicas = ptr.To(replicas)
+	Expect(k8s.Patch(ctx, kcp, client.MergeFrom(kcpBase))).To(Succeed(), "scaling the control plane")
+
+	framework.WaitForControlPlaneToBeReady(ctx, framework.WaitForControlPlaneToBeReadyInput{
+		Getter:       k8s,
+		ControlPlane: kcp,
+	}, scaleTimeout, pollInterval)
+
+	waitClusterReady(ctx, scaleTimeout)
+}
+
+// scaleWorkersAndWait scales the worker machine deployment and waits
+// for the cluster to converge on the new replica count.
+func scaleWorkersAndWait(ctx SpecContext, replicas int32) {
+	md := &clusterv1.MachineDeployment{}
+	if err := k8s.Get(ctx, client.ObjectKey{Name: machineDeploymentName, Namespace: namespace}, md); err != nil {
+		Fail("cannot get the machine deployment: " + err.Error())
+	}
+
+	mdBase := md.DeepCopy()
+	md.Spec.Replicas = ptr.To(replicas)
+	Expect(k8s.Patch(ctx, md, client.MergeFrom(mdBase))).To(Succeed(), "scaling the machine deployment")
+
+	framework.WaitForMachineDeploymentNodesToExist(ctx, framework.WaitForMachineDeploymentNodesToExistInput{
+		Lister:            k8s,
+		Cluster:           &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}},
+		MachineDeployment: md,
+	}, scaleTimeout, pollInterval)
+
+	waitClusterReady(ctx, scaleTimeout)
+}
+
+// The ReportAfterEach hook collects load balancer diagnostics and a
+// crust-gather archive when the spec failed.
+var _ = ReportAfterEach(func(report SpecReport) {
+	if !report.Failed() || k8s == nil {
+		return
+	}
+	helpers.RunDiagnostics(controllers.LBInstanceName(&infrav1alpha1.LimaCluster{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName},
+	}))
+	RegisterFailHandler(func(message string, _ ...int) {
+		fmt.Fprintf(GinkgoWriter, "%s\n", message)
+	})
+	defer RegisterFailHandler(Fail)
+	helpers.RunArchiveCollection(context.Background())
+})

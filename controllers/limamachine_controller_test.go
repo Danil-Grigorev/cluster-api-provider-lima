@@ -19,6 +19,7 @@ package controllers
 import (
 	"context"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,7 +30,9 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -45,16 +48,16 @@ func TestControllers(t *testing.T) {
 
 // fakeLimaClient is a scripted limactl.Client.
 type fakeLimaClient struct {
-	hostGOOS     string
-	status       *limactl.InstanceStatus
-	startErr     error
-	startCalled  bool
-	startReq     limactl.StartRequest
-	deleteCalled bool
-}
-
-func (f *fakeLimaClient) Host(context.Context) (*limactl.HostInfo, error) {
-	return &limactl.HostInfo{GOOS: f.hostGOOS}, nil
+	status        *limactl.InstanceStatus
+	startErr      error
+	startCalled   bool
+	startReq      limactl.StartRequest
+	prepareCalled bool
+	prepareErr    error
+	prepareReq    limactl.StartRequest
+	deleteCalled  bool
+	deleteErr     error
+	lbConfig      string
 }
 
 func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceStatus, error) {
@@ -67,8 +70,19 @@ func (f *fakeLimaClient) Start(_ context.Context, _ string, req limactl.StartReq
 	return f.startErr
 }
 
+func (f *fakeLimaClient) Prepare(_ context.Context, _ string, req limactl.StartRequest) error {
+	f.prepareCalled = true
+	f.prepareReq = req
+	return f.prepareErr
+}
+
 func (f *fakeLimaClient) Delete(context.Context, string) error {
 	f.deleteCalled = true
+	return f.deleteErr
+}
+
+func (f *fakeLimaClient) WriteLBConfig(_ context.Context, _, config string) error {
+	f.lbConfig = config
 	return nil
 }
 
@@ -95,12 +109,13 @@ runcmd:
 	)
 
 	var (
-		scheme       *runtime.Scheme
-		lima         *fakeLimaClient
-		r            *LimaMachineReconciler
-		cluster      *clusterv1.Cluster
-		ownerMachine *clusterv1.Machine
-		machine      *infrav1alpha1.LimaMachine
+		scheme         *runtime.Scheme
+		lima           *fakeLimaClient
+		r              *LimaMachineReconciler
+		cluster        *clusterv1.Cluster
+		ownerMachine   *clusterv1.Machine
+		machine        *infrav1alpha1.LimaMachine
+		workloadClient client.Client
 	)
 
 	BeforeEach(func() {
@@ -143,7 +158,7 @@ runcmd:
 		}
 		controllerutil.AddFinalizer(machine, MachineFinalizer)
 
-		lima = &fakeLimaClient{hostGOOS: "darwin"}
+		lima = &fakeLimaClient{}
 		// The reconciler reads the bootstrap data secret when creating the
 		// instance; simulate it with a minimal secret carrying a CAPI
 		// cloud-config bootstrap document under the "value" key.
@@ -155,31 +170,69 @@ runcmd:
 		k8s := fake.NewClientBuilder().
 			WithScheme(scheme).
 			WithObjects(cluster, ownerMachine, machine, bootstrapSecret).
-			WithStatusSubresource(machine).
+			WithStatusSubresource(machine, &infrav1alpha1.LimaVMTemplate{}).
 			Build()
-		r = &LimaMachineReconciler{Client: k8s, Scheme: scheme, LimaClient: lima}
+		// The reconciler stamps providerID on the workload cluster Node;
+		// simulate the workload API server with a node under the name
+		// kubelet registers it with (the Lima guest hostname).
+		workloadClient = fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName(machine)}}).
+			Build()
+		r = &LimaMachineReconciler{
+			Client:       k8s,
+			Scheme:       scheme,
+			Lima:         NewLimaClient(lima),
+			ClusterCache: clustercache.NewFakeClusterCache(workloadClient, client.ObjectKeyFromObject(cluster)),
+		}
 	})
 
 	// The instance reports "Running" as soon as the VM process has
-	// started, while the agent's start operation (boot and
-	// provisioning) may still be in flight. Ready must not be claimed
-	// until the operation settles.
-	It("does not mark ready while a start operation is in flight, even if the instance reports running", func(ctx context.Context) {
+	// started, while the agent's start operation may still be in
+	// flight. A running instance is authoritative, so Ready is claimed
+	// without waiting for the operation to settle.
+	It("marks ready while a start operation is still in flight once the instance reports running", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
-			Instance:  &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
+			Instance:  &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
+			Operation: &limactl.Operation{Action: "start", State: limactl.OperationRunning},
+		}
+
+		res, err := r.Reconcile(ctx, machine)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(BeZero())
+		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeTrue(),
+			"reason: %s", conditions.GetReason(machine, infrav1alpha1.ReadyCondition))
+		Expect(machine.Status.Initialization.Provisioned).NotTo(BeNil())
+		Expect(*machine.Status.Initialization.Provisioned).To(BeTrue())
+		Expect(machine.Spec.ProviderID).To(Equal("lima://" + instanceName))
+	})
+
+	It("requeues while a start operation is in flight and the instance is not running", func(ctx context.Context) {
+		lima.status = &limactl.InstanceStatus{
+			Instance:  &limatype.Instance{Name: instanceName, Status: limatype.StatusStopped},
 			Operation: &limactl.Operation{Action: "start", State: limactl.OperationRunning},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
-		Expect(conditions.Get(machine, infrav1alpha1.ReadyCondition)).NotTo(BeNil())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(machine.Status.Initialization.Provisioned).To(BeNil())
 		Expect(machine.Spec.ProviderID).To(BeEmpty())
 	})
 
 	It("marks ready once the start operation succeeded and the instance is running", func(ctx context.Context) {
+		// The reconciler stamps the workload Node only after the control plane is
+		// initialized; simulate the condition so the stamping path runs.
+		conditions.Set(cluster, metav1.Condition{
+			Type:               clusterv1.ClusterControlPlaneInitializedCondition,
+			Status:             metav1.ConditionTrue,
+			Reason:             clusterv1.ClusterControlPlaneInitializedReason,
+			Message:            "Test setup: control plane initialized",
+			LastTransitionTime: metav1.Now(),
+		})
+		Expect(r.Client.Update(ctx, cluster)).To(Succeed())
+
 		lima.status = &limactl.InstanceStatus{
 			Instance: &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
 			Operation: &limactl.Operation{
@@ -201,6 +254,11 @@ runcmd:
 			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.2"},
 			{Type: clusterv1.MachineInternalDNS, Address: "lima-" + instanceName + ".internal"},
 		}))
+
+		// The workload cluster Node is stamped with the same providerID.
+		workloadNode := &corev1.Node{}
+		Expect(workloadClient.Get(ctx, client.ObjectKey{Name: nodeName(machine)}, workloadNode)).To(Succeed())
+		Expect(workloadNode.Spec.ProviderID).To(Equal(machine.Spec.ProviderID))
 	})
 
 	It("reports no addresses while the instance holds no network address yet", func(ctx context.Context) {
@@ -283,6 +341,13 @@ runcmd:
 			},
 		}
 		Expect(r.Client.Create(ctx, vmTemplate)).To(Succeed())
+		conditions.Set(vmTemplate, metav1.Condition{
+			Type:    infrav1alpha1.ReadyCondition,
+			Status:  metav1.ConditionTrue,
+			Reason:  infrav1alpha1.ReasonCached,
+			Message: "cached",
+		})
+		Expect(r.Client.Status().Update(ctx, vmTemplate)).To(Succeed())
 		machine.Spec.TemplateRef = &corev1.ObjectReference{
 			APIVersion: infrav1alpha1.GroupVersion.String(),
 			Kind:       "LimaVMTemplate",
@@ -317,23 +382,29 @@ runcmd:
 		Expect(conditions.GetReason(machine, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonOperationFailed))
 		Expect(lima.startCalled).To(BeFalse())
 	})
+
+	It("drops the finalizer when the instance is already gone", func(ctx context.Context) {
+		lima.deleteErr = limactl.ErrNotFound
+		lima.status = &limactl.InstanceStatus{}
+		machine.DeletionTimestamp = ptr.To(metav1.NewTime(time.Now()))
+
+		_, err := r.Reconcile(ctx, machine)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lima.deleteCalled).To(BeTrue())
+		Expect(controllerutil.ContainsFinalizer(machine, MachineFinalizer)).To(BeFalse())
+	})
 })
 
 var _ = Describe("machineNetwork", func() {
-	It("attaches user-v2 and VZNAT on macOS and for vz machines", func() {
-		Expect(networksFor("darwin", limatype.VZ)).To(Equal([]limatype.Network{
+	It("attaches user-v2 for vz machines", func() {
+		Expect(networksFor(limatype.VZ)).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
-			{VZNAT: ptr.To(true)},
-		}))
-		Expect(networksFor("linux", limatype.VZ)).To(Equal([]limatype.Network{
-			{Lima: userV2NetworkName},
-			{VZNAT: ptr.To(true)},
 		}))
 	})
 
 	It("attaches the shared managed network for machines that do not run vz", func() {
-		Expect(networksFor("linux", limatype.QEMU)).To(Equal([]limatype.Network{
-			{Lima: sharedNetworkName},
+		Expect(networksFor(limatype.QEMU)).To(Equal([]limatype.Network{
+			{Lima: limactl.SharedNetworkName},
 		}))
 	})
 
@@ -343,11 +414,10 @@ var _ = Describe("machineNetwork", func() {
 			Spec: infrav1alpha1.LimaVMTemplateSpec{
 				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
 			},
-		}, "darwin")
+		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(networks).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
-			{VZNAT: ptr.To(true)},
 		}))
 	})
 
@@ -357,7 +427,7 @@ var _ = Describe("machineNetwork", func() {
 			Spec: infrav1alpha1.LimaVMTemplateSpec{
 				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
 			},
-		}, "linux")
+		})
 		Expect(err).To(HaveOccurred())
 	})
 })

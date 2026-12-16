@@ -68,6 +68,11 @@ type LimaTemplate struct {
 	// +optional
 	Mounts []LimaMount `json:"mounts,omitempty"`
 
+	// MountInotify enables inotify-based propagation of host-side
+	// changes to guest mounts.
+	// +optional
+	MountInotify *bool `json:"mountInotify,omitempty"`
+
 	// Provision lists the provisioning steps.
 	// +optional
 	Provision []LimaProvision `json:"provision,omitempty"`
@@ -129,6 +134,17 @@ type LimaMount struct {
 	// Writable is whether the mount is writable; defaults to true.
 	// +optional
 	Writable *bool `json:"writable,omitempty"`
+
+	// NineP configures the 9p filesystem options for the mount.
+	// +optional
+	NineP *LimaNineP `json:"9p,omitempty"`
+}
+
+// LimaNineP mirrors github.com/lima-vm/lima/v2/pkg/limatype.NineP.
+type LimaNineP struct {
+	// Cache is the 9p cache mode; "none" keeps host-side writes visible to the guest.
+	// +optional
+	Cache *string `json:"cache,omitempty"`
 }
 
 // LimaProvision mirrors github.com/lima-vm/lima/v2/pkg/limatype.Provision.
@@ -159,7 +175,34 @@ type LimaProvision struct {
 	Script *string `json:"script,omitempty"`
 }
 
+// Condition reasons reported on LimaVMTemplate.
+const (
+	// ReasonPreparing reports the Ready condition as False while the
+	// base image cache is being prepared on the host.
+	ReasonPreparing = "Preparing"
+
+	// ReasonCached reports the Ready condition as True: the template's
+	// base images are cached on the host and instances can be created
+	// from it without downloading anything.
+	ReasonCached = "Cached"
+
+	// ReasonTemplateOperationFailed reports the Ready condition as
+	// False because the host-side cache preparation failed; the
+	// condition message carries the reported error.
+	ReasonTemplateOperationFailed = "OperationFailed"
+)
+
+// LimaVMTemplateStatus defines the observed state of LimaVMTemplate.
+type LimaVMTemplateStatus struct {
+	// Conditions is the list of conditions observed on the LimaVMTemplate.
+	// +optional
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
 // +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
 // +kubebuilder:resource:path=limavmtemplates,scope=Namespaced,shortName=lvmtemplate
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=`.metadata.creationTimestamp`
 
@@ -171,6 +214,8 @@ type LimaVMTemplate struct {
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	Spec LimaVMTemplateSpec `json:"spec,omitempty"`
+
+	Status LimaVMTemplateStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -181,4 +226,18 @@ type LimaVMTemplateList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []LimaVMTemplate `json:"items"`
+}
+
+// GetConditions returns the list of conditions observed on the
+// LimaVMTemplate. It implements the conditions.Getter interface of
+// sigs.k8s.io/cluster-api/util/conditions.
+func (limavmtemplate *LimaVMTemplate) GetConditions() []metav1.Condition {
+	return limavmtemplate.Status.Conditions
+}
+
+// SetConditions sets the conditions on the LimaVMTemplate. It implements
+// the conditions.Setter interface of
+// sigs.k8s.io/cluster-api/util/conditions.
+func (limavmtemplate *LimaVMTemplate) SetConditions(conditions []metav1.Condition) {
+	limavmtemplate.Status.Conditions = conditions
 }

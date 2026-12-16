@@ -33,6 +33,7 @@ tools/
 # Test artifacts
 cover.out
 *.test
+/logs/
 
 # env file
 .env

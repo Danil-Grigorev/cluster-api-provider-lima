@@ -57,6 +57,11 @@ const (
 	// because the bootstrap provider controller has not set the bootstrap
 	// data yet.
 	ReasonWaitingForBootstrapData = "WaitingForBootstrapData"
+
+	// ReasonTemplateNotCached reports the Ready condition as False
+	// because the referenced LimaVMTemplate has not been cached on the
+	// host yet; instance creation waits for its Ready condition.
+	ReasonTemplateNotCached = "TemplateNotCached"
 )
 
 // LimaMachineSpec defines the desired state of a LimaMachine.
@@ -83,7 +88,7 @@ type LimaMachineSpec struct {
 
 	// Resources describes the resources allocated to the Lima instance.
 	// +optional
-	Resources LimaMachineResources `json:"resources,omitempty"`
+	Resources LimaMachineResources `json:"resources,omitempty,omitzero"`
 }
 
 // LimaMachineResources defines the compute resources of a Lima instance.

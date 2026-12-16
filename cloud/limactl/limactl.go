@@ -20,12 +20,37 @@ package limactl
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
 // ErrBusy is returned when an operation for this instance is still in progress; retry later.
 var ErrBusy = errors.New("lima-agent: operation in progress")
+
+// ErrNotFound is returned when the instance does not exist on the host.
+var ErrNotFound = errors.New("lima instance not found")
+
+// VZNATNetworkName is the name Lima gives the vzNAT network on macOS VZ instances.
+const VZNATNetworkName = "vzNAT"
+
+// SharedNetworkName is the Lima managed network attached to machines that
+// do not run with the vz driver; it needs the privileged helper set up on
+// the host.
+const SharedNetworkName = "shared"
+
+// LBConfigDir is the host-side directory holding the named instance's load
+// balancer config.
+const LBConfigDir = "/tmp/capl"
+
+// LBConfigFile is the load balancer config file name within LBConfigDir.
+const LBConfigFile = "haproxy.cfg"
+
+// LBMountPoint returns the guest-side directory where the load balancer config
+// lives inside the instance.
+func LBMountPoint() string {
+	return "/etc/" + filepath.Base(LBConfigDir)
+}
 
 // IsRunning reports whether the Lima instance is in the Running state.
 func IsRunning(i *limatype.Instance) bool {
@@ -36,12 +61,16 @@ func IsRunning(i *limatype.Instance) bool {
 //
 // Start and Delete are asynchronous: they return ErrBusy if an operation is already in flight, and progress is observed with GetStatus.
 type Client interface {
-	// Host returns information about the host Lima runs on.
-	Host(ctx context.Context) (*HostInfo, error)
 	// GetStatus returns the instance status or nil when the instance is not on the host.
 	GetStatus(ctx context.Context, name string) (*InstanceStatus, error)
 	// Start asynchronously creates the named instance from req and boots it.
 	Start(ctx context.Context, name string, req StartRequest) error
+	// Prepare asynchronously creates the named instance from req, fills
+	// the host-side download cache from its template, and deletes the
+	// instance again without booting it.
+	Prepare(ctx context.Context, name string, req StartRequest) error
 	// Delete asynchronously stops and removes the named instance.
 	Delete(ctx context.Context, name string) error
+	// WriteLBConfig updates the load balancer config for the LB VM instance.
+	WriteLBConfig(ctx context.Context, name, config string) error
 }

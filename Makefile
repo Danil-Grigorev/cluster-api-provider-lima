@@ -7,6 +7,9 @@ IMG ?= controller:latest
 # BUILD_LDFLAGS="" once the toolchain is fixed.
 BUILD_LDFLAGS ?= -w
 
+# Name embedded in crust-gather archive tags for failed e2e runs.
+RUN_NAME ?= capi-e2e
+
 # Lima's Go packages stamp instances with pkg/version.Version, which is only
 # filled in at link time. Without this the lima-agent creates instances whose
 # lima-version file is "<unknown>" (limactl then warns on every command), so
@@ -55,7 +58,8 @@ CAPI_OP_TIMEOUT ?= 5m
 CAIO_SET ?= core.cluster-api.enabled=true,bootstrap.kubeadm.enabled=true,controlPlane.kubeadm.enabled=true
 
 # lima-agent (host-side) settings.
-LIMA_AGENT_PORT ?= 7788
+# CALI host agent port (c=99→9, a=97→7, l=108→8, i=105→5)
+LIMA_AGENT_PORT ?= 9785
 LIMA_AGENT_LOG ?= $(BIN_DIR)/lima-agent.log
 
 # Where the agent listens and how the in-cluster controller reaches it.
@@ -68,6 +72,10 @@ LIMA_AGENT_LISTEN ?= 0.0.0.0:$(LIMA_AGENT_PORT)
 else
 LIMA_AGENT_LISTEN ?= 127.0.0.1:$(LIMA_AGENT_PORT)
 endif
+
+GITHUB_ACTOR ?= $(shell gh api user -q .login 2>/dev/null | grep -E '^[A-Za-z0-9-]+$$' | head -1)
+# To configure run: gh auth refresh -s write:packages
+GITHUB_TOKEN ?= $(shell gh auth token 2>/dev/null)
 
 ##@ General
 
@@ -106,7 +114,7 @@ lint-fix: $(GOLANGCI_LINT) ## Run golangci-lint and apply automatic fixes.
 	$(GOLANGCI_LINT) run --fix
 .PHONY: test
 test: vet ## Run tests.
-	go test ./... -coverprofile=cover.out -covermode=atomic
+	go test ./... -v -coverprofile=cover.out -covermode=atomic
 
 .PHONY: envtest
 envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
@@ -116,7 +124,8 @@ envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
 .PHONY: e2e
 e2e: ## Fast dev-loop test against the deployed controller; fails fast with diagnostics and cleans up.
 	LIMA_AGENT_LOG=$(LIMA_AGENT_LOG) LIMA_AGENT_PORT=$(LIMA_AGENT_PORT) \
-		go test -tags=e2e ./test/e2e -count=1 -timeout 20m
+	RUN_NAME=$(RUN_NAME) GITHUB_ACTOR=$(GITHUB_ACTOR) GITHUB_TOKEN=$(GITHUB_TOKEN) \
+		go test -tags=e2e ./test/e2e -count=1 -timeout 30m -v -ginkgo.v
 
 ##@ Build
 

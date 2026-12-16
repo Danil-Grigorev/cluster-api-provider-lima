@@ -6,8 +6,12 @@
 //	GET    /healthz                          -> liveness probe
 //	GET    /v1/instances/{name}               -> instance status, plus any operation in progress
 //	POST   /v1/instances/{name}/start         -> create+start (body limactl.StartRequest)
+//	POST   /v1/instances/{name}/prepare       -> create+download cache+delete, no boot (body limactl.StartRequest)
 //	DELETE /v1/instances/{name}                -> delete
 //
+// The listener doubles as an HTTP CONNECT proxy: CONNECT requests are
+// tunneled to the network addresses of known Lima instances, so clients
+// without a route to them can reach the instances over the host.
 // Start and delete are asynchronous: they return 202 and run in the
 // background, one operation per instance at a time.
 package main
@@ -15,24 +19,27 @@ package main
 import (
 	"cmp"
 	"context"
+	_ "embed"
 	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	gproxy "github.com/elazarl/goproxy"
 	"github.com/lima-vm/lima/v2/pkg/autostart"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
@@ -47,6 +54,11 @@ import (
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
 
+// lbProvisionScript installs HAProxy into the guest.
+//
+//go:embed scripts/lb-provision.sh
+var lbProvisionScript string
+
 type agent struct {
 	binary    string
 	opTimeout time.Duration
@@ -55,8 +67,78 @@ type agent struct {
 	ops map[string]*limactl.Operation // last operation per instance
 }
 
+// newTunnelProxy returns a proxy that tunnels CONNECT requests only to
+// network addresses of known Lima instances.
+func (a *agent) newTunnelProxy() *gproxy.ProxyHttpServer {
+	p := gproxy.NewProxyHttpServer()
+	p.Logger = log.New(os.Stderr, "", log.LstdFlags)
+	p.OnRequest().HandleConnectFunc(func(target string, ctx *gproxy.ProxyCtx) (*gproxy.ConnectAction, string) {
+		host, err := resolveConnectTarget(ctx.Req.Context(), target)
+		if err != nil {
+			return gproxy.RejectConnect, target
+		}
+		return gproxy.OkConnect, host
+	})
+	return p
+}
+
+// resolveConnectTarget maps a CONNECT target to a tunneled address.
+func resolveConnectTarget(ctx context.Context, target string) (string, error) {
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		return "", err
+	}
+	if net.ParseIP(host) != nil {
+		return target, nil
+	}
+	inst, err := findInstance(ctx, strings.TrimSuffix(host, ".internal"))
+	if err != nil {
+		return "", err
+	}
+	ips, err := resolveNetworkIPs(ctx, inst)
+	if err != nil {
+		return "", err
+	}
+	ip, ok := pickNetworkIP(ips)
+	if !ok {
+		return "", fmt.Errorf("instance %q has no resolved network address", inst.Name)
+	}
+	return net.JoinHostPort(ip, port), nil
+}
+
+// findInstance looks up an instance by name or by its Lima hostname,
+// skipping instances that fail to inspect.
+func findInstance(ctx context.Context, name string) (*limatype.Instance, error) {
+	names, err := store.Instances()
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range names {
+		inst, err := store.Inspect(ctx, n)
+		if err != nil {
+			continue
+		}
+		if inst.Name == name || inst.Hostname == name {
+			return inst, nil
+		}
+	}
+	return nil, fmt.Errorf("no instance named %q", name)
+}
+
+// pickNetworkIP chooses a host-routable address for the instance,
+// preferring the vzNAT address.
+func pickNetworkIP(ips map[string]string) (string, bool) {
+	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
+		return ip, true
+	}
+	for _, name := range slices.Sorted(maps.Keys(ips)) {
+		return ips[name], true
+	}
+	return "", false
+}
+
 func main() {
-	listen := flag.String("listen", "127.0.0.1:7788", "TCP address to listen on")
+	listen := flag.String("listen", "127.0.0.1:9785", "TCP address to listen on")
 	limactlPath := flag.String("limactl", "limactl", "path to limactl")
 	opTimeout := flag.Duration("op-timeout", 15*time.Minute, "timeout for a single limactl operation")
 	flag.Parse()
@@ -84,12 +166,23 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	mux.HandleFunc("GET /v1/host", a.host)
 	mux.HandleFunc("GET /v1/instances/{name}", a.get)
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
+	mux.HandleFunc("POST /v1/instances/{name}/prepare", a.prepare)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
+	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
 
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	// CONNECT proxies API server requests via ha-proxy endpoint of the LB VM
+	tunnel := a.newTunnelProxy()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
+			tunnel.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, c := context.WithTimeout(context.Background(), 5*time.Second)
@@ -105,11 +198,6 @@ func main() {
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
-}
-
-// host reports the operating system of the host Lima runs on.
-func (a *agent) host(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, limactl.HostInfo{GOOS: runtime.GOOS})
 }
 
 func (a *agent) get(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +243,60 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// prepare creates the instance, downloads its base images into the
+// global Lima cache, and deletes the instance again without booting it.
+func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req limactl.StartRequest
+	if r.ContentLength != 0 {
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
+	a.launch(w, name, "prepare", func(ctx context.Context) error {
+		inst, err := a.createInstance(ctx, name, req)
+		if err != nil {
+			return err
+		}
+		prepErr := func() error {
+			_, err := instance.Prepare(ctx, inst, "")
+			return err
+		}()
+		if delErr := instance.Delete(ctx, inst, true); delErr != nil {
+			return errors.Join(prepErr, delErr)
+		}
+		return prepErr
+	})
+}
+
+// lbConfig writes the load balancer config into the host-side mount
+// directory of the instance.
+func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if name == "" || filepath.Base(name) != name {
+		writeErr(w, http.StatusBadRequest, "invalid instance name")
+		return
+	}
+	var req limactl.LBConfigRequest
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	dir := filepath.Join(limactl.LBConfigDir, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	path := filepath.Join(dir, "haproxy.cfg")
+	if err := os.WriteFile(path, []byte(req.Config), 0o644); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
 	var tmpl *limatmpl.Template
@@ -171,7 +313,14 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	if err := tmpl.Embed(ctx, true, true); err != nil {
 		return nil, err
 	}
-	var exprs []string
+	if req.Flavor == limactl.FlavorLB {
+		req.Provision = append(req.Provision, limactl.Provision{
+			Mode:   "system",
+			Script: lbProvisionScript,
+		})
+	}
+
+	exprs := []string{}
 	if req.CPUs > 0 {
 		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
 	}
@@ -236,8 +385,8 @@ func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Networ
 		ip, ok := networkIP(ctx, cfg, nw.Lima, instMAC, nw.MACAddress)
 		return nw.Lima, ip, ok
 	case nw.VZNAT != nil && *nw.VZNAT:
-		ip, ok := vzNATNetworkIP(nw.MACAddress)
-		return vzNATNetworkName, ip, ok
+		ip, ok := systemDHCPNetworkIP(nw.MACAddress)
+		return limactl.VZNATNetworkName, ip, ok
 	}
 	return "", "", false
 }
@@ -245,7 +394,11 @@ func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Networ
 // networkIP resolves the IP leased to one of the instance's MAC addresses.
 func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC string) (string, bool) {
 	if isUsernet, err := cfg.Usernet(name); err == nil && !isUsernet {
-		return managedNetworkIP(cfg, name, cmp.Or(nwMAC, instMAC))
+		mac := cmp.Or(nwMAC, instMAC)
+		if ip, ok := managedNetworkIP(cfg, name, mac); ok {
+			return ip, true
+		}
+		return systemDHCPNetworkIP(mac)
 	}
 	leases, err := usernet.NewClientByName(name).Leases(ctx)
 	if err != nil {
@@ -261,7 +414,7 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 
 // managedNetworkIP reads the dnsmasq lease file that the managed network's
 // privileged helper keeps under its varRun directory. Each lease line reads
-// "<ip> <mac> <hostname> * <end-timestamp>".
+// "<end-timestamp> <mac> <ip> <hostname> <*|client-id>".
 func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	leaseFile := filepath.Join(cfg.Paths.VarRun, fmt.Sprintf("%s_%s.leases", name, networks.LimaPrivilegedNet))
 	b, err := os.ReadFile(leaseFile)
@@ -273,23 +426,20 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.EqualFold(fields[1], mac) {
+		if len(fields) < 3 || !strings.EqualFold(fields[1], mac) {
 			continue
 		}
-		return fields[0], true
+		return fields[2], true
 	}
 	return "", false
 }
 
-// vzNATNetworkName is the key under which the address on the vzNAT
-// network is reported.
-const vzNATNetworkName = "vzNAT"
-
 // dhcpdLeasesFile is the system DHCP lease file in macOS.
 const dhcpdLeasesFile = "/var/db/dhcpd_leases"
 
-// vzNATNetworkIP resolves the address leased to the given MAC on the vzNAT.
-func vzNATNetworkIP(mac string) (string, bool) {
+// systemDHCPNetworkIP resolves the address leased to the given MAC in the
+// macOS system DHCP lease file.
+func systemDHCPNetworkIP(mac string) (string, bool) {
 	b, err := os.ReadFile(dhcpdLeasesFile)
 	if err != nil {
 		return "", false
@@ -353,12 +503,18 @@ func (a *agent) limactlStart(ctx context.Context, name string) error {
 
 func (a *agent) del(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if _, err := store.Inspect(r.Context(), name); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, fmt.Sprintf("instance %q not found", name))
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
 	a.launch(w, name, "delete", func(ctx context.Context) error {
 		inst, err := store.Inspect(ctx, name)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		} else if err != nil {
+		if err != nil {
 			return err
 		}
 		if err := instance.Delete(ctx, inst, true); err != nil {
