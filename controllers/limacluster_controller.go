@@ -278,6 +278,8 @@ func lbNetworks(vmType *string) ([]limatype.Network, error) {
 	}
 	if *y.VMType == limatype.VZ {
 		networks = append(networks, limatype.Network{VZNAT: new(true)})
+	} else {
+		networks = append(networks, limatype.Network{Lima: userV2NetworkName})
 	}
 	return networks, nil
 }
