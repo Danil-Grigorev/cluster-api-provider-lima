@@ -81,9 +81,11 @@ func Config(data *ConfigData, configTemplate string) (config string, err error) 
 	}
 	// execute the template
 	var buff bytes.Buffer
+
 	err = t.Execute(&buff, data)
 	if err != nil {
 		return "", err
 	}
+
 	return buff.String(), nil
 }

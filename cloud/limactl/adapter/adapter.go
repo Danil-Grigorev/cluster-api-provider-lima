@@ -57,6 +57,7 @@ func (a *Adapter) Start(ctx context.Context, name string, req limactl.StartReque
 	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/start", req, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to start lima instance %q: %w", name, err)
 	}
+
 	return nil
 }
 
@@ -66,6 +67,7 @@ func (a *Adapter) Prepare(ctx context.Context, name string, req limactl.StartReq
 	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/prepare", req, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to prepare lima instance %q: %w", name, err)
 	}
+
 	return nil
 }
 
@@ -75,6 +77,7 @@ func (a *Adapter) Delete(ctx context.Context, name string) error {
 	if err := a.do(ctx, http.MethodDelete, "/v1/instances/"+name, nil, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to delete lima instance %q: %w", name, err)
 	}
+
 	return nil
 }
 
@@ -84,6 +87,7 @@ func (a *Adapter) WriteLBConfig(ctx context.Context, name, config string) error 
 	if err := a.do(ctx, http.MethodPut, "/v1/instances/"+name+"/lb-config", limactl.LBConfigRequest{Config: config}, nil, http.StatusNoContent); err != nil {
 		return fmt.Errorf("failed to write the load balancer config of lima instance %q: %w", name, err)
 	}
+
 	return nil
 }
 
@@ -94,6 +98,7 @@ func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.Instance
 	if err := a.do(ctx, http.MethodGet, "/v1/instances/"+name, nil, &st, http.StatusOK); err != nil {
 		return nil, err
 	}
+
 	return &st, nil
 }
 
@@ -101,37 +106,48 @@ func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.Instance
 // limactl.ErrBusy and a 404 response maps to limactl.ErrNotFound.
 func (a *Adapter) do(ctx context.Context, method, path string, in, out any, want int) error {
 	var body io.Reader
+
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
 		}
+
 		body = bytes.NewReader(b)
 	}
+
 	req, err := http.NewRequestWithContext(ctx, method, a.base+path, body)
 	if err != nil {
 		return err
 	}
+
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+
 	resp, err := a.http.Do(req)
 	if err != nil {
 		return err
 	}
+
 	defer func() { _ = resp.Body.Close() }()
+
 	if resp.StatusCode == http.StatusConflict {
 		return limactl.ErrBusy
 	}
+
 	if resp.StatusCode == http.StatusNotFound {
 		return limactl.ErrNotFound
 	}
+
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("lima-agent %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
 	}
+
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
+
 	return nil
 }

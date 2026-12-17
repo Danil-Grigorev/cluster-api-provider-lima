@@ -61,18 +61,29 @@ type fakeLimaClient struct {
 }
 
 func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceStatus, error) {
-	return f.status, nil
+	st := limactl.InstanceStatus{}
+	if f.status != nil {
+		st = *f.status
+	}
+
+	if st.HostVMType == "" {
+		st.HostVMType = limatype.QEMU
+	}
+
+	return &st, nil
 }
 
 func (f *fakeLimaClient) Start(_ context.Context, _ string, req limactl.StartRequest) error {
 	f.startCalled = true
 	f.startReq = req
+
 	return f.startErr
 }
 
 func (f *fakeLimaClient) Prepare(_ context.Context, _ string, req limactl.StartRequest) error {
 	f.prepareCalled = true
 	f.prepareReq = req
+
 	return f.prepareErr
 }
 
@@ -395,26 +406,25 @@ runcmd:
 	})
 })
 
-var _ = Describe("machineNetwork", func() {
+var _ = Describe("networksFor", func() {
 	It("attaches user-v2 for vz machines", func() {
-		Expect(networksFor(limatype.VZ)).To(Equal([]limatype.Network{
+		networks, err := networksFor(ptr.To(limatype.VZ), limatype.QEMU)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(networks).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
 		}))
 	})
 
 	It("attaches the shared managed network for machines that do not run vz", func() {
-		Expect(networksFor(limatype.QEMU)).To(Equal([]limatype.Network{
+		networks, err := networksFor(ptr.To(limatype.QEMU), limatype.QEMU)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(networks).To(Equal([]limatype.Network{
 			{Lima: limactl.SharedNetworkName},
 		}))
 	})
 
-	It("resolves the driver from the referenced template", func() {
-		vmType := "vz"
-		networks, err := machineNetwork(&infrav1alpha1.LimaVMTemplate{
-			Spec: infrav1alpha1.LimaVMTemplateSpec{
-				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
-			},
-		})
+	It("resolves an unset vmType against the host", func() {
+		networks, err := networksFor(nil, "vz")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(networks).To(Equal([]limatype.Network{
 			{Lima: userV2NetworkName},
@@ -422,12 +432,7 @@ var _ = Describe("machineNetwork", func() {
 	})
 
 	It("rejects a driver that Lima does not know", func() {
-		vmType := "nonexistent"
-		_, err := machineNetwork(&infrav1alpha1.LimaVMTemplate{
-			Spec: infrav1alpha1.LimaVMTemplateSpec{
-				Template: infrav1alpha1.LimaTemplate{VMType: &vmType},
-			},
-		})
+		_, err := networksFor(ptr.To("nonexistent"), "")
 		Expect(err).To(HaveOccurred())
 	})
 })

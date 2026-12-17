@@ -19,6 +19,12 @@ On failure the helper installs the crust-gather helm chart
 (`oci://ghcr.io/crust-gather/crust-gather`) into the cluster as a job,
 which gathers the cluster state and pushes it as an OCI archive.
 
+`helpers.RunChildArchiveCollection` additionally collects the workload
+cluster state: it reads the kubeconfig from the CAPI `<cluster>-kubeconfig`
+secret, writes it to a temporary file, and installs the same chart into
+the child cluster itself. The archive tag gets a `-child` suffix. It is a
+no-op when the workload kubeconfig secret is absent (e.g. the failure
+happened before the control plane was bootstrapped).
 Configuration is read from the environment:
 
 | Variable       | Default                                | Purpose                                    |

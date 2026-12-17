@@ -34,6 +34,7 @@ tools/
 cover.out
 *.test
 /logs/
+test/logs/
 
 # env file
 .env

@@ -49,12 +49,14 @@ var (
 		if err != nil {
 			return false
 		}
+
 		return purpose == capiutilsecret.Kubeconfig
 	})
 )
 
 func init() {
 	var err error
+
 	workloadKubeconfigLabelSelector, err = predicate.LabelSelectorPredicate(metav1.LabelSelector{
 		MatchExpressions: []metav1.LabelSelectorRequirement{
 			{
@@ -85,6 +87,7 @@ func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to create patch helper for secret %s: %w", client.ObjectKeyFromObject(s), err)
 	}
+
 	defer func() {
 		if err := ph.Patch(ctx, s); err != nil {
 			log.Error(err, "failed to patch the workload kubeconfig secret")
@@ -107,6 +110,7 @@ func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.
 	}
 
 	s.Data[capiutilsecret.KubeconfigDataName] = out
+
 	return ctrl.Result{}, nil
 }
 
@@ -122,10 +126,12 @@ func (r *WorkloadKubeconfigReconciler) SetupWithManager(ctx context.Context, mgr
 			predicate.NewPredicateFuncs(func(secret client.Object) bool {
 				clusterName := secret.GetLabels()[clusterv1.ClusterNameLabel]
 				cluster := &clusterv1.Cluster{}
+
 				key := client.ObjectKey{Namespace: secret.GetNamespace(), Name: clusterName}
 				if err := r.Get(ctx, key, cluster); err != nil && !apierrors.IsNotFound(err) {
 					log.Error(err, "failed to get cluster for workload kubeconfig secret", "cluster", key)
 				}
+
 				return cluster.Spec.InfrastructureRef.GroupKind() == infrav1alpha1.GroupVersion.WithKind(infrav1alpha1.LimaClusterKind).GroupKind()
 			}))).
 		Complete(reconcile.AsReconciler(r.Client, r))
