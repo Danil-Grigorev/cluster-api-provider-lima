@@ -150,6 +150,7 @@ clusters:
 		// A second pass is a no-op: the server already holds the current IP.
 		_, err = r.Reconcile(ctx, fetched)
 		Expect(err).NotTo(HaveOccurred())
+
 		again := &corev1.Secret{}
 		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(s), again)).To(Succeed())
 		Expect(again.Data[capiutilsecret.KubeconfigDataName]).To(Equal(fetched.Data[capiutilsecret.KubeconfigDataName]))

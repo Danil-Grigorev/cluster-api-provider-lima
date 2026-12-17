@@ -113,10 +113,12 @@ func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.
 
 	for _, cluster := range kubeconfig.Clusters {
 		cluster.ProxyURL = r.ProxyURL
+
 		server, err := refreshServerHost(cluster.Server, endpointIP)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to refresh the kubeconfig server of secret %s: %w", client.ObjectKeyFromObject(s), err)
 		}
+
 		cluster.Server = server
 	}
 
@@ -139,6 +141,7 @@ func (r *WorkloadKubeconfigReconciler) controlPlaneEndpointIP(ctx context.Contex
 	if clusterName == "" {
 		return "", nil
 	}
+
 	machines := &infrav1alpha1.LimaMachineList{}
 	if err := r.List(ctx, machines,
 		client.InNamespace(s.GetNamespace()),
@@ -149,7 +152,9 @@ func (r *WorkloadKubeconfigReconciler) controlPlaneEndpointIP(ctx context.Contex
 	); err != nil {
 		return "", fmt.Errorf("failed to list the control-plane machines of cluster %q: %w", clusterName, err)
 	}
+
 	ips := []string{}
+
 	for _, machine := range machines.Items {
 		for _, addr := range machine.Status.Addresses {
 			if addr.Type == clusterv1.MachineInternalIP {
@@ -157,11 +162,14 @@ func (r *WorkloadKubeconfigReconciler) controlPlaneEndpointIP(ctx context.Contex
 			}
 		}
 	}
+
 	slices.Sort(ips)
+
 	ips = slices.Compact(ips)
 	if len(ips) != 1 {
 		return "", nil
 	}
+
 	return ips[0], nil
 }
 
@@ -172,18 +180,23 @@ func refreshServerHost(server, ip string) (string, error) {
 	if ip == "" {
 		return server, nil
 	}
+
 	u, err := url.Parse(server)
 	if err != nil {
 		return "", fmt.Errorf("failed to parse the kubeconfig server URL %q: %w", server, err)
 	}
+
 	if net.ParseIP(u.Hostname()) == nil {
 		return server, nil
 	}
+
 	port := u.Port()
+
 	u.Host = ip
 	if port != "" {
 		u.Host = net.JoinHostPort(ip, port)
 	}
+
 	return u.String(), nil
 }
 
@@ -194,6 +207,7 @@ func (r *WorkloadKubeconfigReconciler) kubeconfigSecretsForMachine(_ context.Con
 	if clusterName == "" {
 		return nil
 	}
+
 	return []reconcile.Request{{
 		NamespacedName: client.ObjectKey{
 			Namespace: obj.GetNamespace(),

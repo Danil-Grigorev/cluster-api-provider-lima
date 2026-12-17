@@ -152,6 +152,26 @@ spec:
             bin_dirs = ["/usr/local/libexec/cni","/opt/cni/bin"]
         EOF
         systemctl restart containerd
+    # Best-effort pre-pull of the images the cluster runs on every node,
+    # so node readiness does not race registry availability at join time.
+    - mode: system
+      script: |
+        #!/bin/bash
+        set -x
+        # The previous step restarts containerd; wait for it to come up.
+        for _ in $(seq 1 30); do
+          ctr version >/dev/null 2>&1 && break
+          sleep 2
+        done
+        # The CNI image must stay in sync with the ClusterResourceSet below.
+        IMAGES="$(kubeadm config images list | grep -e pause -e kube-proxy) kindest/kindnetd:v20250214-acbabc1a"
+        for img in $IMAGES; do
+          for _ in $(seq 1 12); do
+            ctr -n k8s.io images pull "$img" && break
+            sleep 5
+          done
+        done
+        exit 0
     probes:
     - description: "kubeadm to be installed"
       script: |

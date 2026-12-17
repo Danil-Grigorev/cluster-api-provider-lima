@@ -199,6 +199,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	if !limactl.IsRunning(st.Instance) {
 		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", name, st.Instance.Status))
 		setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", name, st.Instance.Status))
+
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
@@ -224,6 +225,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
+
 	return ctrl.Result{}, nil
 }
 
@@ -253,7 +255,9 @@ func (r *LimaMachineReconciler) reconcileNetwork(limamachine *infrav1alpha1.Lima
 		setNetworkReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonNetworkReady, "Lima instance is attached to the user-v2 network")
 		return ctrl.Result{}
 	}
+
 	setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingNetwork, fmt.Sprintf("Lima instance %q is not attached to the user-v2 network yet", name))
+
 	return ctrl.Result{RequeueAfter: busyRetryDelay}
 }
 
@@ -263,7 +267,9 @@ func isUserV2Attached(st *limactl.InstanceStatus) bool {
 	if st == nil {
 		return false
 	}
+
 	_, ok := st.NetworkIPs[userV2NetworkName]
+
 	return ok
 }
 

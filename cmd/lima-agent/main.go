@@ -163,6 +163,7 @@ func pickNetworkIP(ips map[string]string) (string, bool) {
 	if ip, ok := ips[limactl.SharedNetworkName]; ok {
 		return ip, true
 	}
+
 	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
 		return ip, true
 	}
@@ -350,40 +351,49 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 // instance's config, falling back to the config currently on disk.
 func instanceConfig(ctx context.Context, name string, inst *limatype.Instance, req limactl.StartRequest) ([]byte, error) {
 	var config []byte
+
 	switch {
 	case req.TemplateYAML != "":
 		tmpl := &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
 		if err := tmpl.Embed(ctx, true, true); err != nil {
 			return nil, err
 		}
+
 		config = tmpl.Bytes
 	case req.Template != "" || inst == nil:
 		tmpl, err := limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
 		if err != nil {
 			return nil, err
 		}
+
 		if err := tmpl.Embed(ctx, true, true); err != nil {
 			return nil, err
 		}
+
 		config = tmpl.Bytes
 	default:
 		var err error
+
 		config, err = os.ReadFile(filepath.Join(inst.Dir, filenames.LimaYAML))
 		if err != nil {
 			return nil, err
 		}
 	}
+
 	exprs, err := configOverrides(req)
 	if err != nil {
 		return nil, err
 	}
+
 	if len(exprs) == 0 {
 		return config, nil
 	}
+
 	out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
 	if err != nil {
 		return nil, err
 	}
+
 	return out, nil
 }
 
@@ -394,30 +404,38 @@ func configOverrides(req limactl.StartRequest) ([]string, error) {
 	if req.CPUs > 0 {
 		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
 	}
+
 	if req.Memory > 0 {
 		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
 	}
+
 	if req.Disk > 0 {
 		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
 	}
+
 	provision := req.Provision
 	if req.Flavor == limactl.FlavorLB {
 		provision = append(provision, limactl.Provision{Mode: "system", Script: lbProvisionScript})
 	}
+
 	if len(provision) > 0 {
 		entries, err := json.Marshal(provision)
 		if err != nil {
 			return nil, err
 		}
+
 		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
 	}
+
 	if len(req.Networks) > 0 {
 		networks, err := json.Marshal(req.Networks)
 		if err != nil {
 			return nil, err
 		}
+
 		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
 	}
+
 	return exprs, nil
 }
 
@@ -457,6 +475,7 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	if err != nil {
 		return nil, err
 	}
+
 	return instance.Create(ctx, name, config, false)
 }
 
@@ -569,6 +588,7 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 		if ts, err := strconv.ParseInt(strings.TrimPrefix(rec.expiry, "0x"), 16, 64); err == nil && ts < time.Now().Unix() {
 			continue
 		}
+
 		if rec.ip == "" || !strings.EqualFold(rec.mac, mac) {
 			continue
 		}
