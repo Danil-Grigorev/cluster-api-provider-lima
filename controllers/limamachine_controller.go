@@ -187,9 +187,9 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	limamachine.Spec.ProviderID = providerID
 	limamachine.Status.Addresses = machineAddresses(st)
 
-	res, err = r.reconcileNetwork(ctx, limamachine, name, st)
-	if err != nil || !res.IsZero() {
-		return res, err
+	res = r.reconcileNetwork(limamachine, name, st)
+	if !res.IsZero() {
+		return res, nil
 	}
 
 	res, err = r.reconcileControlPlaneNode(ctx, cluster, limamachine)
@@ -217,13 +217,13 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 
 // reconcileNetwork reports the NetworkReady condition; user-v2 is attached
 // at creation, so this only waits for the guest lease to appear.
-func (r *LimaMachineReconciler) reconcileNetwork(ctx context.Context, limamachine *infrav1alpha1.LimaMachine, name string, st *limactl.InstanceStatus) (ctrl.Result, error) {
+func (r *LimaMachineReconciler) reconcileNetwork(limamachine *infrav1alpha1.LimaMachine, name string, st *limactl.InstanceStatus) ctrl.Result {
 	if isUserV2Attached(st) {
 		setNetworkReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonNetworkReady, "Lima instance is attached to the user-v2 network")
-		return ctrl.Result{}, nil
+		return ctrl.Result{}
 	}
 	setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingNetwork, fmt.Sprintf("Lima instance %q is not attached to the user-v2 network yet", name))
-	return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+	return ctrl.Result{RequeueAfter: busyRetryDelay}
 }
 
 // isUserV2Attached reports whether the instance currently holds a lease on
