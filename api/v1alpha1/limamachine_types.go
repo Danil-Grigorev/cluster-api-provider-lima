@@ -76,9 +76,9 @@ const (
 	// instance holds a lease on the user-v2 network.
 	ReasonNetworkReady = "NetworkReady"
 
-	// ReasonSwitchingNetwork reports the NetworkReady condition as False
-	// while the instance is being moved onto the user-v2 network.
-	ReasonSwitchingNetwork = "SwitchingNetwork"
+	// ReasonWaitingNetwork reports the NetworkReady condition as False
+	// while the running instance has not leased a user-v2 address yet.
+	ReasonWaitingNetwork = "WaitingForNetwork"
 )
 
 // LimaMachineSpec defines the desired state of a LimaMachine.

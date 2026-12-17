@@ -133,7 +133,7 @@ func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.
 // controlPlaneEndpointIP returns the internal IP of the cluster's single
 // control-plane machine, empty when the cluster has none or several.
 // It is derived from the LimaMachine statuses, which track the instance
-// addresses across network switches.
+// addresses of the attached networks.
 func (r *WorkloadKubeconfigReconciler) controlPlaneEndpointIP(ctx context.Context, s *corev1.Secret) (string, error) {
 	clusterName := s.GetLabels()[clusterv1.ClusterNameLabel]
 	if clusterName == "" {

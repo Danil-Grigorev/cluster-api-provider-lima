@@ -246,33 +246,14 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 	return r.reconcileNode(ctx, remoteClient, limamachine)
 }
 
-// reconcileNetwork keeps the instance attached to the user-v2 network and
-// reports the NetworkReady condition; the switch is decided on the runtime
-// lease state, never on the config file.
+// reconcileNetwork reports the NetworkReady condition; user-v2 is attached
+// at creation, so this only waits for the guest lease to appear.
 func (r *LimaMachineReconciler) reconcileNetwork(ctx context.Context, limamachine *infrav1alpha1.LimaMachine, name string, st *limactl.InstanceStatus) (ctrl.Result, error) {
 	if isUserV2Attached(st) {
 		setNetworkReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonNetworkReady, "Lima instance is attached to the user-v2 network")
 		return ctrl.Result{}, nil
 	}
-
-	setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonSwitchingNetwork, fmt.Sprintf("Lima instance %q is not attached to the user-v2 network yet", name))
-	if !hasUserV2Config(st.Instance) {
-		if err := r.Lima.Update(ctx, name, limactl.StartRequest{
-			Networks: []limatype.Network{{Lima: userV2NetworkName}},
-		}); err != nil {
-			if errors.Is(err, limactl.ErrBusy) {
-				return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
-			}
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
-	}
-	if err := r.Lima.Restart(ctx, name); err != nil {
-		if errors.Is(err, limactl.ErrBusy) {
-			return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
-		}
-		return ctrl.Result{}, err
-	}
+	setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingNetwork, fmt.Sprintf("Lima instance %q is not attached to the user-v2 network yet", name))
 	return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 }
 
@@ -284,17 +265,6 @@ func isUserV2Attached(st *limactl.InstanceStatus) bool {
 	}
 	_, ok := st.NetworkIPs[userV2NetworkName]
 	return ok
-}
-
-// hasUserV2Config reports whether the instance config on disk already
-// declares the user-v2 network.
-func hasUserV2Config(inst *limatype.Instance) bool {
-	if inst == nil || inst.Config == nil {
-		return false
-	}
-	return slices.ContainsFunc(inst.Config.Networks, func(nw limatype.Network) bool {
-		return nw.Lima == userV2NetworkName
-	})
 }
 
 // createInstance provisions the Lima instance backing the machine.
@@ -648,8 +618,9 @@ func networksFor(vmType *string, hostVMType string) ([]limatype.Network, error) 
 		return []limatype.Network{{Lima: userV2NetworkName}}, nil
 	}
 	// qemu instances use the shared managed network, which carries
-	// vm-to-vm and host-to-vm traffic on a kernel bridge.
-	return []limatype.Network{{Lima: limactl.SharedNetworkName}}, nil
+	// vm-to-vm and host-to-vm traffic on a kernel bridge; user-v2 rides
+	// along so guest networking is guaranteed either way.
+	return []limatype.Network{{Lima: limactl.SharedNetworkName}, {Lima: userV2NetworkName}}, nil
 }
 
 // marshalLimaTemplate converts a declarative Lima template to Lima
