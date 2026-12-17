@@ -49,6 +49,7 @@ func (f *fakeAgent) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/instances/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
+
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		// Materialize an instance whose creation was reported as busy.
@@ -61,59 +62,77 @@ func (f *fakeAgent) handler() http.Handler {
 			f.pendingCreate = ""
 			f.opRunning[name] = false
 		}
+
 		resp := map[string]any{"operation": nil}
 		if inst, ok := f.instances[name]; ok {
 			resp["instance"] = inst
 		}
+
 		if f.opRunning[name] {
 			resp["operation"] = map[string]any{"action": "start", "state": "Running"}
 		}
+
 		b, _ := json.Marshal(resp)
+
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("POST /v1/instances/{name}/start", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
+
 		f.mu.Lock()
 		defer f.mu.Unlock()
+
 		if f.busyOnce {
 			f.busyOnce = false
 			f.pendingCreate = name
+
 			w.WriteHeader(http.StatusConflict)
 			_, _ = w.Write([]byte(`{"error":"operation in progress"}`))
+
 			return
 		}
+
 		var body struct {
 			Template string  `json:"template"`
 			CPUs     int32   `json:"cpus"`
 			Memory   float32 `json:"memory"`
 			Disk     float32 `json:"disk"`
 		}
+
 		_ = json.NewDecoder(r.Body).Decode(&body)
+
 		if body.Template == "" {
 			body.Template = "default"
 		}
+
 		f.instances[name] = map[string]any{
 			"name":   name,
 			"status": "Running",
 			"cpus":   body.CPUs,
 		}
+
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"action":"start","state":"Running"}`))
 	})
 	mux.HandleFunc("DELETE /v1/instances/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
+
 		f.mu.Lock()
 		defer f.mu.Unlock()
+
 		if _, ok := f.instances[name]; !ok {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"instance not found"}`))
+
 			return
 		}
+
 		delete(f.instances, name)
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"action":"delete","state":"Running"}`))
 	})
+
 	return mux
 }
 
@@ -122,8 +141,11 @@ func (f *fakeAgent) handler() http.Handler {
 func newTestAdapter() (*Adapter, *fakeAgent, *httptest.Server) {
 	f := &fakeAgent{instances: map[string]map[string]any{}, opRunning: map[string]bool{}}
 	srv := httptest.NewServer(f.handler())
+
 	GinkgoHelper()
+
 	a := New(srv.URL)
+
 	return a, f, srv
 }
 

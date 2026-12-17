@@ -92,11 +92,16 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	defer func() {
 		if err != nil {
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 		}
-		if patchErr := helper.Patch(ctx, limamachine); patchErr != nil {
+
+		patchErr := helper.Patch(ctx, limamachine, patch.WithOwnedConditions{
+			Conditions: []string{infrav1alpha1.ReadyCondition},
+		})
+		if patchErr != nil {
 			err = errors.Join(err, patchErr)
 		}
 	}()
@@ -106,6 +111,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	if machine == nil {
 		// Note: If ownerRef was not set, there is nothing to delete. Remove
 		// the finalizer so deletion can succeed; the deferred patch helper
@@ -114,7 +120,9 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 			controllerutil.RemoveFinalizer(limamachine, MachineFinalizer)
 			return ctrl.Result{}, nil
 		}
+
 		log.Info("Waiting for Machine Controller to set OwnerRef on LimaMachine")
+
 		return ctrl.Result{}, nil
 	}
 
@@ -142,10 +150,13 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		if !util.IsControlPlaneMachine(machine) && !conditions.IsTrue(cluster, clusterv1.ClusterControlPlaneInitializedCondition) {
 			log.Info("Waiting for the control plane to be initialized")
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingForControlPlaneInitialized, "Waiting for the control plane to be initialized")
+
 			return ctrl.Result{}, nil
 		}
+
 		log.Info("Waiting for the Bootstrap provider controller to set bootstrap data")
 		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingForBootstrapData, "Waiting for the Bootstrap provider controller to set bootstrap data")
+
 		return ctrl.Result{}, nil
 	}
 
@@ -154,10 +165,12 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	if limamachine.Spec.TemplateRef != nil {
 		vmTemplate := &infrav1alpha1.LimaVMTemplate{}
 		ref := limamachine.Spec.TemplateRef
+
 		key := client.ObjectKey{Namespace: cmp.Or(ref.Namespace, limamachine.Namespace), Name: ref.Name}
 		if err := r.Get(ctx, key, vmTemplate); err != nil {
 			return ctrl.Result{}, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", key.Namespace, key.Name, err)
 		}
+
 		if !conditions.IsTrue(vmTemplate, infrav1alpha1.ReadyCondition) {
 			setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonTemplateNotCached, fmt.Sprintf("LimaVMTemplate %s/%s is not cached yet", key.Namespace, key.Name))
 			return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
@@ -165,6 +178,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	name := InstanceName(limamachine)
+
 	st, err := r.Lima.Status(ctx, name)
 	if errors.Is(err, limactl.ErrBusy) {
 		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("Lima %q operation is in progress", st.Operation.Action))
@@ -174,7 +188,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	if st.Instance == nil {
-		return r.createInstance(ctx, machine, limamachine)
+		return r.createInstance(ctx, machine, limamachine, st.HostVMType)
 	}
 
 	if !limactl.IsRunning(st.Instance) {
@@ -198,6 +212,11 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 
 	remoteClient, err := r.ClusterCache.GetClient(ctx, client.ObjectKeyFromObject(cluster))
 	if err != nil {
+		if errors.Is(err, clustercache.ErrClusterNotConnected) {
+			log.FromContext(ctx).Info("Connection to the workload cluster is not established yet, requeuing", "retryAfter", busyRetryDelay)
+			return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+		}
+
 		return ctrl.Result{}, err
 	}
 
@@ -205,7 +224,7 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 }
 
 // createInstance provisions the Lima instance backing the machine.
-func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clusterv1.Machine, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
+func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clusterv1.Machine, limamachine *infrav1alpha1.LimaMachine, hostVMType string) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	name := InstanceName(limamachine)
 
@@ -219,17 +238,21 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	if err := limactl.ValidateBootstrapFormat(bootstrapData); err != nil {
 		return ctrl.Result{}, err
 	}
-	vmTemplate, templateYAML, err := r.resolveTemplate(ctx, limamachine)
+
+	vmType, templateYAML, err := r.resolveTemplate(ctx, limamachine)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	networks, err := machineNetwork(vmTemplate)
+
+	networks, err := networksFor(vmType, hostVMType)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	if err := r.Lima.Start(ctx, name, limactl.StartRequest{
 		Template:     limamachine.Spec.Image,
 		TemplateYAML: string(templateYAML),
@@ -252,6 +275,7 @@ func machineAddresses(st *limactl.InstanceStatus) []clusterv1.MachineAddress {
 	if st.Instance == nil {
 		return nil
 	}
+
 	addresses := []clusterv1.MachineAddress{}
 	for _, nw := range slices.Sorted(maps.Keys(st.NetworkIPs)) {
 		addresses = append(addresses, clusterv1.MachineAddress{
@@ -259,12 +283,14 @@ func machineAddresses(st *limactl.InstanceStatus) []clusterv1.MachineAddress {
 			Address: st.NetworkIPs[nw],
 		})
 	}
+
 	if len(addresses) > 0 && st.Instance.Hostname != "" {
 		addresses = append(addresses, clusterv1.MachineAddress{
 			Type:    clusterv1.MachineInternalDNS,
 			Address: st.Instance.Hostname + ".internal",
 		})
 	}
+
 	return addresses
 }
 
@@ -274,11 +300,13 @@ func (r *LimaMachineReconciler) reconcileNode(ctx context.Context, remoteClient 
 
 	nodeName := nodeName(limamachine)
 	node := &corev1.Node{}
+
 	if err := remoteClient.Get(ctx, client.ObjectKey{Name: nodeName}, node); err != nil {
 		if apierrors.IsNotFound(err) {
 			log.Info("Workload node is not registered yet, requeuing", "node", nodeName, "retryAfter", busyRetryDelay)
 			return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 		}
+
 		return ctrl.Result{}, err
 	}
 
@@ -290,6 +318,7 @@ func (r *LimaMachineReconciler) reconcileNode(ctx context.Context, remoteClient 
 	log.Info("Stamping providerID on workload cluster Node", "node", node.Name, "providerID", limamachine.Spec.ProviderID)
 	base := node.DeepCopy()
 	node.Spec.ProviderID = limamachine.Spec.ProviderID
+
 	if err := remoteClient.Patch(ctx, node, client.MergeFrom(base)); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -316,6 +345,7 @@ func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.Con
 		Reason:  reason,
 		Message: message,
 	})
+
 	if status == metav1.ConditionTrue {
 		limamachine.Status.Initialization.Provisioned = new(true)
 	}
@@ -330,10 +360,12 @@ func (r *LimaMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &infrav1alpha1.LimaMachine{}, templateRefIndexField, indexLimaMachineByTemplateRef); err != nil {
 		return err
 	}
+
 	clusterToLimaMachines, err := util.ClusterToTypedObjectsMapper(mgr.GetClient(), &infrav1alpha1.LimaMachineList{}, mgr.GetScheme())
 	if err != nil {
 		return err
 	}
+
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&infrav1alpha1.LimaMachine{}).
 		Watches(&clusterv1.Machine{}, handler.EnqueueRequestsFromMapFunc(util.MachineToInfrastructureMapFunc(infrav1alpha1.GroupVersion.WithKind(infrav1alpha1.LimaMachineKind)))).
@@ -351,6 +383,7 @@ func indexLimaMachineByTemplateRef(obj client.Object) []string {
 	}
 
 	ref := limamachine.Spec.TemplateRef
+
 	return []string{client.ObjectKey{
 		Namespace: cmp.Or(ref.Namespace, limamachine.Namespace),
 		Name:      ref.Name,
@@ -361,6 +394,7 @@ func indexLimaMachineByTemplateRef(obj client.Object) []string {
 // spec.templateRef with reference to it.
 func (r *LimaMachineReconciler) limaMachinesReferencingTemplate(ctx context.Context, obj client.Object) []reconcile.Request {
 	var machines infrav1alpha1.LimaMachineList
+
 	objKey := client.ObjectKeyFromObject(obj).String()
 	if err := r.List(ctx, &machines, client.MatchingFields{templateRefIndexField: objKey}); err != nil {
 		log.FromContext(ctx).Error(err, "Failed to list LimaMachines for LimaVMTemplate watch")
@@ -373,6 +407,7 @@ func (r *LimaMachineReconciler) limaMachinesReferencingTemplate(ctx context.Cont
 			NamespacedName: client.ObjectKeyFromObject(&machine),
 		})
 	}
+
 	return requests
 }
 
@@ -413,6 +448,7 @@ func quantityToGiB(q *resource.Quantity) float32 {
 	if q == nil {
 		return 0
 	}
+
 	return float32(q.Value() / oneGiB.Value())
 }
 
@@ -432,49 +468,45 @@ func (r *LimaMachineReconciler) getBootstrapData(ctx context.Context, key client
 }
 
 // resolveTemplate resolves the declarative Lima template referenced by
-// spec.templateRef.
-func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (*infrav1alpha1.LimaVMTemplate, []byte, error) {
+// spec.templateRef, returning its vmType and rendered template.
+func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (vmType *string, templateYAML []byte, err error) {
 	ref := limamachine.Spec.TemplateRef
 	if ref == nil {
 		return nil, nil, nil
 	}
+
 	namespace := cmp.Or(ref.Namespace, limamachine.Namespace)
 	vmTemplate := &infrav1alpha1.LimaVMTemplate{}
+
 	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ref.Name}, vmTemplate); err != nil {
 		return nil, nil, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", namespace, ref.Name, err)
 	}
-	templateYAML, err := marshalLimaTemplate(&vmTemplate.Spec.Template)
+
+	templateYAML, err = marshalLimaTemplate(&vmTemplate.Spec.Template)
 	if err != nil {
 		return nil, nil, err
 	}
-	return vmTemplate, templateYAML, nil
+
+	vmType = vmTemplate.Spec.Template.VMType
+
+	return vmType, templateYAML, nil
 }
 
-// machineNetwork returns the Lima networks to attach the machine to.
-func machineNetwork(vmTemplate *infrav1alpha1.LimaVMTemplate) ([]limatype.Network, error) {
-	y := &limatype.LimaYAML{}
-	if vmTemplate != nil && vmTemplate.Spec.Template.VMType != nil {
-		y.VMType = vmTemplate.Spec.Template.VMType
-	}
-	return resolveNetworks(y)
-}
+// networksFor returns the VM-to-VM Lima network for the given driver,
+// resolving an unset vmType to hostVMType.
+func networksFor(vmType *string, hostVMType string) ([]limatype.Network, error) {
+	effective := cmp.Or(vmType, new(hostVMType))
 
-// resolveNetworks resolves the VM type and returns the Lima networks for the instance.
-func resolveNetworks(y *limatype.LimaYAML) ([]limatype.Network, error) {
-	if err := driverutil.ResolveVMType(y); err != nil {
+	if err := driverutil.ResolveVMType(&limatype.LimaYAML{VMType: new(*effective)}); err != nil {
 		return nil, err
 	}
-	return networksFor(*y.VMType), nil
-}
 
-// networksFor returns the VM-to-VM Lima network for an instance running the given driver.
-func networksFor(vmType limatype.VMType) []limatype.Network {
-	if vmType == limatype.VZ {
-		return []limatype.Network{{Lima: userV2NetworkName}}
+	if *effective == limatype.VZ {
+		return []limatype.Network{{Lima: userV2NetworkName}}, nil
 	}
 	// qemu instances use the shared managed network, which carries
 	// vm-to-vm and host-to-vm traffic on a kernel bridge.
-	return []limatype.Network{{Lima: limactl.SharedNetworkName}}
+	return []limatype.Network{{Lima: limactl.SharedNetworkName}}, nil
 }
 
 // marshalLimaTemplate converts a declarative Lima template to Lima
@@ -484,24 +516,31 @@ func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate) ([]byte, error) {
 	for _, b := range t.Base {
 		y.Base = append(y.Base, limatype.LocatorWithDigest{URL: b})
 	}
+
 	if t.VMType != nil {
 		y.VMType = new(*t.VMType)
 	}
+
 	if t.Arch != nil {
 		y.Arch = new(*t.Arch)
 	}
+
 	if t.CPUs != nil {
 		y.CPUs = new(int(*t.CPUs))
 	}
+
 	if t.Memory != nil {
 		y.Memory = new(t.Memory.String())
 	}
+
 	if t.Disk != nil {
 		y.Disk = new(t.Disk.String())
 	}
+
 	if t.MountInotify != nil {
 		y.MountInotify = new(*t.MountInotify)
 	}
+
 	for _, m := range t.Mounts {
 		mount := limatype.Mount{
 			Location:   m.Location,
@@ -511,8 +550,10 @@ func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate) ([]byte, error) {
 		if m.NineP != nil {
 			mount.NineP.Cache = m.NineP.Cache
 		}
+
 		y.Mounts = append(y.Mounts, mount)
 	}
+
 	for _, p := range t.Provision {
 		y.Provision = append(y.Provision, limatype.Provision{
 			Mode:   p.Mode,
@@ -525,13 +566,16 @@ func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate) ([]byte, error) {
 			},
 		})
 	}
+
 	y.Env = map[string]string{}
 	for k, v := range t.Env {
 		y.Env[k] = v
 	}
+
 	if t.Containerd != nil {
 		y.Containerd = limatype.Containerd{System: t.Containerd.System, User: t.Containerd.User}
 	}
+
 	for _, probe := range t.Probes {
 		y.Probes = append(y.Probes, limatype.Probe{
 			Mode:        probe.Mode,
@@ -540,5 +584,6 @@ func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate) ([]byte, error) {
 			Hint:        probe.Hint,
 		})
 	}
+
 	return limayaml.Marshal(y, false)
 }

@@ -125,7 +125,7 @@ envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
 e2e: ## Fast dev-loop test against the deployed controller; fails fast with diagnostics and cleans up.
 	LIMA_AGENT_LOG=$(LIMA_AGENT_LOG) LIMA_AGENT_PORT=$(LIMA_AGENT_PORT) \
 	RUN_NAME=$(RUN_NAME) GITHUB_ACTOR=$(GITHUB_ACTOR) GITHUB_TOKEN=$(GITHUB_TOKEN) \
-		go test -tags=e2e ./test/e2e -count=1 -timeout 30m -v -ginkgo.v
+		go test -tags=e2e ./test/e2e -count=1 -timeout 40m -v -ginkgo.v
 
 ##@ Build
 

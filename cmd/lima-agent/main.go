@@ -12,8 +12,8 @@
 // The listener doubles as an HTTP CONNECT proxy: CONNECT requests are
 // tunneled to the network addresses of known Lima instances, so clients
 // without a route to them can reach the instances over the host.
-// Start and delete are asynchronous: they return 202 and run in the
-// background, one operation per instance at a time.
+// Start, prepare and delete are asynchronous: they return 202 and run in
+// the background, one operation per instance at a time.
 package main
 
 import (
@@ -40,7 +40,6 @@ import (
 	"time"
 
 	gproxy "github.com/elazarl/goproxy"
-	"github.com/lima-vm/lima/v2/pkg/autostart"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
@@ -59,12 +58,31 @@ import (
 //go:embed scripts/lb-provision.sh
 var lbProvisionScript string
 
+// operation identifies a background operation of an instance.
+type operation string
+
+const (
+	opStart   operation = "start"
+	opPrepare operation = "prepare"
+	opDelete  operation = "delete"
+)
+
+// preempt reports whether the operation cancels an in-flight one.
+func (o operation) preempt() bool { return o == opDelete }
+
+// trackedOp is an in-flight operation with the handles needed to preempt it.
+type trackedOp struct {
+	op     *limactl.Operation
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
 type agent struct {
 	binary    string
 	opTimeout time.Duration
 
 	mu  sync.Mutex
-	ops map[string]*limactl.Operation // last operation per instance
+	ops map[string]*trackedOp // last operation per instance
 }
 
 // newTunnelProxy returns a proxy that tunnels CONNECT requests only to
@@ -77,8 +95,10 @@ func (a *agent) newTunnelProxy() *gproxy.ProxyHttpServer {
 		if err != nil {
 			return gproxy.RejectConnect, target
 		}
+
 		return gproxy.OkConnect, host
 	})
+
 	return p
 }
 
@@ -88,21 +108,26 @@ func resolveConnectTarget(ctx context.Context, target string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
 	if net.ParseIP(host) != nil {
 		return target, nil
 	}
+
 	inst, err := findInstance(ctx, strings.TrimSuffix(host, ".internal"))
 	if err != nil {
 		return "", err
 	}
+
 	ips, err := resolveNetworkIPs(ctx, inst)
 	if err != nil {
 		return "", err
 	}
+
 	ip, ok := pickNetworkIP(ips)
 	if !ok {
 		return "", fmt.Errorf("instance %q has no resolved network address", inst.Name)
 	}
+
 	return net.JoinHostPort(ip, port), nil
 }
 
@@ -113,15 +138,18 @@ func findInstance(ctx context.Context, name string) (*limatype.Instance, error) 
 	if err != nil {
 		return nil, err
 	}
+
 	for _, n := range names {
 		inst, err := store.Inspect(ctx, n)
 		if err != nil {
 			continue
 		}
+
 		if inst.Name == name || inst.Hostname == name {
 			return inst, nil
 		}
 	}
+
 	return nil, fmt.Errorf("no instance named %q", name)
 }
 
@@ -131,9 +159,11 @@ func pickNetworkIP(ips map[string]string) (string, bool) {
 	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
 		return ip, true
 	}
+
 	for _, name := range slices.Sorted(maps.Keys(ips)) {
 		return ips[name], true
 	}
+
 	return "", false
 }
 
@@ -141,11 +171,13 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:9785", "TCP address to listen on")
 	limactlPath := flag.String("limactl", "limactl", "path to limactl")
 	opTimeout := flag.Duration("op-timeout", 15*time.Minute, "timeout for a single limactl operation")
+
 	flag.Parse()
 
 	if os.Geteuid() == 0 {
 		log.Fatal("run as your normal user: Lima refuses to run as root")
 	}
+
 	path, err := exec.LookPath(*limactlPath)
 	if err != nil {
 		log.Fatalf("limactl not found: %v", err)
@@ -155,7 +187,7 @@ func main() {
 	// executable; point its resolution at limactl's installation.
 	usrlocal.ExecutableViaArgs0 = func() (string, error) { return path, nil }
 
-	a := &agent{binary: path, opTimeout: *opTimeout, ops: map[string]*limactl.Operation{}}
+	a := &agent{binary: path, opTimeout: *opTimeout, ops: map[string]*trackedOp{}}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
@@ -179,12 +211,15 @@ func main() {
 			tunnel.ServeHTTP(w, r)
 			return
 		}
+
 		mux.ServeHTTP(w, r)
 	})
 
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+
 	go func() {
 		<-ctx.Done()
+
 		shutdown, c := context.WithTimeout(context.Background(), 5*time.Second)
 		defer c()
 		//nolint:contextcheck // the shutdown deadline must outlive the cancelled parent context
@@ -194,7 +229,9 @@ func main() {
 	log.Printf("lima-agent listening on %s (limactl: %s)", ln.Addr(), path)
 
 	err = srv.Serve(ln)
+
 	cancel()
+
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
@@ -202,23 +239,32 @@ func main() {
 
 func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+
 	var resp limactl.InstanceStatus
+
+	resp.HostVMType = limatype.DefaultDriver()
+
 	var err error
+
 	resp.Instance, err = store.Inspect(r.Context(), name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	resp.NetworkIPs, err = resolveNetworkIPs(r.Context(), resp.Instance)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+
+	if resp.Instance != nil {
+		resp.NetworkIPs, err = resolveNetworkIPs(r.Context(), resp.Instance)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+
 	if op := a.ops[name]; op != nil {
-		resp.Operation = op
+		resp.Operation = op.op
 	}
 	// Encode under the lock: the background goroutine mutates the operation.
 	writeJSON(w, http.StatusOK, resp)
@@ -226,6 +272,7 @@ func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 
 func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+
 	var req limactl.StartRequest
 	if r.ContentLength != 0 {
 		if err := json.UnmarshalRead(r.Body, &req); err != nil {
@@ -234,11 +281,12 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
-	a.launch(w, name, "start", func(ctx context.Context) error {
+	a.launch(w, name, opStart, func(ctx context.Context) error {
 		inst, err := a.createInstance(ctx, name, req)
 		if err != nil {
 			return err
 		}
+
 		return a.limactlStart(ctx, inst.Name)
 	})
 }
@@ -247,6 +295,7 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 // global Lima cache, and deletes the instance again without booting it.
 func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+
 	var req limactl.StartRequest
 	if r.ContentLength != 0 {
 		if err := json.UnmarshalRead(r.Body, &req); err != nil {
@@ -255,11 +304,12 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
-	a.launch(w, name, "prepare", func(ctx context.Context) error {
+	a.launch(w, name, opPrepare, func(ctx context.Context) error {
 		inst, err := a.createInstance(ctx, name, req)
 		if err != nil {
 			return err
 		}
+
 		prepErr := func() error {
 			_, err := instance.Prepare(ctx, inst, "")
 			return err
@@ -267,6 +317,7 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 		if delErr := instance.Delete(ctx, inst, true); delErr != nil {
 			return errors.Join(prepErr, delErr)
 		}
+
 		return prepErr
 	})
 }
@@ -279,40 +330,48 @@ func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid instance name")
 		return
 	}
+
 	var req limactl.LBConfigRequest
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+
 	dir := filepath.Join(limactl.LBConfigDir, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
 	path := filepath.Join(dir, "haproxy.cfg")
 	if err := os.WriteFile(path, []byte(req.Config), 0o644); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
 	var tmpl *limatmpl.Template
+
 	switch {
 	case req.TemplateYAML != "":
 		tmpl = &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
 	default:
 		var err error
+
 		tmpl, err = limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
 		if err != nil {
 			return nil, err
 		}
 	}
+
 	if err := tmpl.Embed(ctx, true, true); err != nil {
 		return nil, err
 	}
+
 	if req.Flavor == limactl.FlavorLB {
 		req.Provision = append(req.Provision, limactl.Provision{
 			Mode:   "system",
@@ -324,56 +383,68 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	if req.CPUs > 0 {
 		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
 	}
+
 	if req.Memory > 0 {
 		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
 	}
+
 	if req.Disk > 0 {
 		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
 	}
+
 	if len(req.Provision) > 0 {
 		entries, err := json.Marshal(req.Provision)
 		if err != nil {
 			return nil, err
 		}
+
 		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
 	}
+
 	if len(req.Networks) > 0 {
 		networks, err := json.Marshal(req.Networks)
 		if err != nil {
 			return nil, err
 		}
+
 		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
 	}
+
 	config := tmpl.Bytes
 	if len(exprs) > 0 {
 		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
 		if err != nil {
 			return nil, err
 		}
+
 		config = out
 	}
+
 	return instance.Create(ctx, name, config, false)
 }
 
 // resolveNetworkIPs maps each Lima network the instance is attached to
 // (named networks and vzNAT) the IP leased to it on that network.
 func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string]string, error) {
-	if inst == nil || inst.Config == nil {
-		return map[string]string{}, nil
-	}
 	cfg, err := networks.LoadConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load the Lima network config: %w", err)
 	}
-	ips := map[string]string{}
+
 	mac := limayaml.MACAddress(inst.Dir)
-	for _, nw := range inst.Config.Networks {
+	config := cmp.Or(inst.Config, new(limatype.LimaYAML))
+
+	ips := map[string]string{}
+
+	for _, nw := range config.Networks {
 		name, ip, ok := networkAddress(ctx, cfg, nw, mac)
 		if !ok {
 			continue
 		}
+
 		ips[name] = ip
 	}
+
 	return ips, nil
 }
 
@@ -388,6 +459,7 @@ func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Networ
 		ip, ok := systemDHCPNetworkIP(nw.MACAddress)
 		return limactl.VZNATNetworkName, ip, ok
 	}
+
 	return "", "", false
 }
 
@@ -398,17 +470,21 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 		if ip, ok := managedNetworkIP(cfg, name, mac); ok {
 			return ip, true
 		}
+
 		return systemDHCPNetworkIP(mac)
 	}
+
 	leases, err := usernet.NewClientByName(name).Leases(ctx)
 	if err != nil {
 		return "", false
 	}
+
 	for ipAddr, leaseAddr := range leases {
 		if leaseAddr == instMAC {
 			return ipAddr, true
 		}
 	}
+
 	return "", false
 }
 
@@ -417,20 +493,25 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 // "<end-timestamp> <mac> <ip> <hostname> <*|client-id>".
 func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	leaseFile := filepath.Join(cfg.Paths.VarRun, fmt.Sprintf("%s_%s.leases", name, networks.LimaPrivilegedNet))
+
 	b, err := os.ReadFile(leaseFile)
 	if err != nil {
 		return "", false
 	}
+
 	for line := range strings.SplitSeq(string(b), "\n") {
 		if line == "" || line[0] == '#' {
 			continue
 		}
+
 		fields := strings.Fields(line)
 		if len(fields) < 3 || !strings.EqualFold(fields[1], mac) {
 			continue
 		}
+
 		return fields[2], true
 	}
+
 	return "", false
 }
 
@@ -444,17 +525,21 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+
 	for _, record := range strings.Split(string(b), "}") {
 		rec := parseDHCPRecord(record)
 		// Skip leases whose expiry has passed; keep entries without a readable expiry.
 		if ts, err := strconv.ParseInt(strings.TrimPrefix(rec.expiry, "0x"), 16, 64); err == nil && ts < time.Now().Unix() {
 			continue
 		}
+
 		if rec.ip == "" || !strings.EqualFold(rec.mac, mac) {
 			continue
 		}
+
 		return rec.ip, true
 	}
+
 	return "", false
 }
 
@@ -468,11 +553,13 @@ type dhcpRecord struct {
 // parseDHCPRecord extracts the lease fields from one brace-delimited record.
 func parseDHCPRecord(record string) dhcpRecord {
 	rec := dhcpRecord{}
+
 	for line := range strings.SplitSeq(record, "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue
 		}
+
 		switch key {
 		case "ip_address":
 			rec.ip = value
@@ -485,6 +572,7 @@ func parseDHCPRecord(record string) dhcpRecord {
 			rec.expiry = value
 		}
 	}
+
 	return rec
 }
 
@@ -495,9 +583,11 @@ func (a *agent) limactlStart(ctx context.Context, name string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	log.Printf("running: %v", cmd.Args)
+
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("limactl start %s: %w (details in the lima-agent log)", name, err)
 	}
+
 	return nil
 }
 
@@ -508,62 +598,112 @@ func (a *agent) del(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusNotFound, fmt.Sprintf("instance %q not found", name))
 			return
 		}
+
 		writeErr(w, http.StatusInternalServerError, err.Error())
+
 		return
 	}
 	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
-	a.launch(w, name, "delete", func(ctx context.Context) error {
+	a.launch(w, name, opDelete, func(ctx context.Context) error {
 		inst, err := store.Inspect(ctx, name)
+		if errors.Is(err, os.ErrNotExist) {
+			log.Printf("Instance %q is already gone", name)
+			return nil
+		}
+
 		if err != nil {
 			return err
 		}
+
 		if err := instance.Delete(ctx, inst, true); err != nil {
 			return err
 		}
-		if registered, err := autostart.IsRegistered(ctx, inst); err != nil && !errors.Is(err, autostart.ErrNotSupported) {
-			log.Printf("Failed to check if the autostart entry for instance %q is registered: %v", name, err)
-		} else if registered {
-			if err := autostart.UnregisterFromStartAtLogin(ctx, inst); err != nil {
-				log.Printf("Failed to unregister the autostart entry for instance %q: %v", name, err)
-			} else {
-				log.Printf("The autostart entry for instance %q has been unregistered", name)
-			}
-		}
+
 		log.Printf("Deleted %q (%q)", name, inst.Dir)
+
 		return nil
 	})
 }
 
 // launch runs an operation in the background, one per instance at a time.
-func (a *agent) launch(w http.ResponseWriter, name, action string, run func(context.Context) error) {
+// Preempting operations cancel and await a running operation first.
+func (a *agent) launch(w http.ResponseWriter, name string, op operation, run func(context.Context) error) {
 	a.mu.Lock()
-	if op := a.ops[name]; op != nil && op.State == limactl.OperationRunning {
+	prev := a.ops[name]
+
+	running := prev != nil && prev.op.State == limactl.OperationRunning
+	if running && !op.preempt() {
 		a.mu.Unlock()
+		log.Printf("Rejecting %s %s: operation %q is in progress", op, name, prev.op.Action)
 		writeErr(w, http.StatusConflict, "operation in progress")
+
 		return
 	}
-	op := &limactl.Operation{Action: action, State: limactl.OperationRunning, StartedAt: time.Now()}
-	a.ops[name] = op
-	writeJSON(w, http.StatusAccepted, op)
+
+	var prevDone <-chan struct{}
+
+	if running {
+		log.Printf("Cancelling the in-flight %q operation of %s to proceed with %q", prev.op.Action, name, op)
+		prev.cancel()
+		prevDone = prev.done
+	}
+
+	opCtx, cancel := context.WithTimeout(context.Background(), a.opTimeout)
+	tracked := &trackedOp{
+		op:     &limactl.Operation{Action: string(op), State: limactl.OperationRunning, StartedAt: time.Now()},
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	a.ops[name] = tracked
+	writeJSON(w, http.StatusAccepted, tracked.op)
 	a.mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), a.opTimeout)
-		defer cancel()
-		log.Printf("%s %s: starting", action, name)
-		err := run(ctx)
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		now := time.Now()
-		op.EndedAt = &now
-		if err != nil {
-			op.State, op.Error = limactl.OperationFailed, err.Error()
-			log.Printf("%s %s failed: %v", action, name, err)
-		} else {
-			op.State = limactl.OperationSucceeded
-			log.Printf("%s %s succeeded", action, name)
+		defer close(tracked.done)
+
+		if err := awaitPrev(opCtx, prevDone); err != nil {
+			a.finish(name, tracked, err)
+			return
 		}
+
+		log.Printf("%s %s: starting", op, name)
+
+		err := run(opCtx)
+		a.finish(name, tracked, err)
 	}()
+}
+
+// awaitPrev waits for the previous operation to finish; a nil or closed channel returns immediately.
+func awaitPrev(ctx context.Context, prevDone <-chan struct{}) error {
+	if prevDone == nil {
+		return nil
+	}
+
+	select {
+	case <-prevDone:
+		return nil
+	case <-ctx.Done():
+		return errors.New("the in-flight operation did not settle within the operation timeout")
+	}
+}
+
+// finish records the outcome of an operation.
+func (a *agent) finish(name string, tracked *trackedOp, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	tracked.op.EndedAt = new(time.Now())
+
+	tracked.op.State = limactl.OperationSucceeded
+	if err != nil {
+		tracked.op.State = limactl.OperationFailed
+		tracked.op.Error = err.Error()
+		log.Printf("%s %s failed: %v", tracked.op.Action, name, err)
+
+		return
+	}
+
+	log.Printf("%s %s succeeded", tracked.op.Action, name)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
