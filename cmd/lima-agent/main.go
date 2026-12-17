@@ -7,8 +7,6 @@
 //	GET    /v1/instances/{name}               -> instance status, plus any operation in progress
 //	POST   /v1/instances/{name}/start         -> create+start (body limactl.StartRequest)
 //	POST   /v1/instances/{name}/prepare       -> create+download cache+delete, no boot (body limactl.StartRequest)
-//	POST   /v1/instances/{name}/restart       -> restart
-//	PUT    /v1/instances/{name}               -> edit the instance config (body limactl.StartRequest)
 //	DELETE /v1/instances/{name}                -> delete
 //
 // The listener doubles as an HTTP CONNECT proxy: CONNECT requests are
@@ -175,8 +173,6 @@ func main() {
 	mux.HandleFunc("GET /v1/instances/{name}", a.get)
 	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
 	mux.HandleFunc("POST /v1/instances/{name}/prepare", a.prepare)
-	mux.HandleFunc("POST /v1/instances/{name}/restart", a.restart)
-	mux.HandleFunc("PUT /v1/instances/{name}", a.update)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
 	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
 
@@ -279,42 +275,6 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// restart restarts the instance.
-func (a *agent) restart(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
-	a.launch(w, name, "restart", func(ctx context.Context) error {
-		return a.limactlRestart(ctx, name)
-	})
-}
-
-// update edits the instance's config on disk from the request's template and overrides.
-func (a *agent) update(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	var req limactl.StartRequest
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON body")
-		return
-	}
-	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
-	a.launch(w, name, "update", func(ctx context.Context) error {
-		inst, err := store.Inspect(ctx, name)
-		if err != nil {
-			return err
-		}
-		return a.updateInstance(ctx, inst, req)
-	})
-}
-
-// updateInstance writes the resolved config into the instance's lima.yaml on disk.
-func (a *agent) updateInstance(ctx context.Context, inst *limatype.Instance, req limactl.StartRequest) error {
-	config, err := instanceConfig(ctx, inst.Name, inst, req)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(inst.Dir, filenames.LimaYAML), config, 0o644)
-}
-
 // instanceConfig resolves the request's template and overrides into the
 // instance's config, falling back to the config currently on disk.
 func instanceConfig(ctx context.Context, name string, inst *limatype.Instance, req limactl.StartRequest) ([]byte, error) {
@@ -388,19 +348,6 @@ func configOverrides(req limactl.StartRequest) ([]string, error) {
 		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
 	}
 	return exprs, nil
-}
-
-// limactlRestart restarts the instance via the limactl binary; the
-// in-process instance.Restart would launch lima-agent itself as hostagent.
-func (a *agent) limactlRestart(ctx context.Context, name string) error {
-	cmd := exec.CommandContext(ctx, a.binary, "restart", name)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	log.Printf("running: %v", cmd.Args)
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("limactl restart %s: %w (details in the lima-agent log)", name, err)
-	}
-	return nil
 }
 
 // lbConfig writes the load balancer config into the host-side mount
