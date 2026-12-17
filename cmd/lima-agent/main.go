@@ -44,6 +44,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
 	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
@@ -126,8 +127,11 @@ func findInstance(ctx context.Context, name string) (*limatype.Instance, error) 
 }
 
 // pickNetworkIP chooses a host-routable address for the instance,
-// preferring the vzNAT address.
+// preferring the shared managed network, then the vzNAT address.
 func pickNetworkIP(ips map[string]string) (string, bool) {
+	if ip, ok := ips[limactl.SharedNetworkName]; ok {
+		return ip, true
+	}
 	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
 		return ip, true
 	}
@@ -271,6 +275,81 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// instanceConfig resolves the request's template and overrides into the
+// instance's config, falling back to the config currently on disk.
+func instanceConfig(ctx context.Context, name string, inst *limatype.Instance, req limactl.StartRequest) ([]byte, error) {
+	var config []byte
+	switch {
+	case req.TemplateYAML != "":
+		tmpl := &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
+		if err := tmpl.Embed(ctx, true, true); err != nil {
+			return nil, err
+		}
+		config = tmpl.Bytes
+	case req.Template != "" || inst == nil:
+		tmpl, err := limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
+		if err != nil {
+			return nil, err
+		}
+		if err := tmpl.Embed(ctx, true, true); err != nil {
+			return nil, err
+		}
+		config = tmpl.Bytes
+	default:
+		var err error
+		config, err = os.ReadFile(filepath.Join(inst.Dir, filenames.LimaYAML))
+		if err != nil {
+			return nil, err
+		}
+	}
+	exprs, err := configOverrides(req)
+	if err != nil {
+		return nil, err
+	}
+	if len(exprs) == 0 {
+		return config, nil
+	}
+	out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// configOverrides builds the yq expressions applying the request's resource,
+// provision and network overrides to a Lima config.
+func configOverrides(req limactl.StartRequest) ([]string, error) {
+	exprs := []string{}
+	if req.CPUs > 0 {
+		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
+	}
+	if req.Memory > 0 {
+		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
+	}
+	if req.Disk > 0 {
+		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
+	}
+	provision := req.Provision
+	if req.Flavor == limactl.FlavorLB {
+		provision = append(provision, limactl.Provision{Mode: "system", Script: lbProvisionScript})
+	}
+	if len(provision) > 0 {
+		entries, err := json.Marshal(provision)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
+	}
+	if len(req.Networks) > 0 {
+		networks, err := json.Marshal(req.Networks)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
+	}
+	return exprs, nil
+}
+
 // lbConfig writes the load balancer config into the host-side mount
 // directory of the instance.
 func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
@@ -299,58 +378,9 @@ func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
 
 // createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
-	var tmpl *limatmpl.Template
-	switch {
-	case req.TemplateYAML != "":
-		tmpl = &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
-	default:
-		var err error
-		tmpl, err = limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
-		if err != nil {
-			return nil, err
-		}
-	}
-	if err := tmpl.Embed(ctx, true, true); err != nil {
+	config, err := instanceConfig(ctx, name, nil, req)
+	if err != nil {
 		return nil, err
-	}
-	if req.Flavor == limactl.FlavorLB {
-		req.Provision = append(req.Provision, limactl.Provision{
-			Mode:   "system",
-			Script: lbProvisionScript,
-		})
-	}
-
-	exprs := []string{}
-	if req.CPUs > 0 {
-		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
-	}
-	if req.Memory > 0 {
-		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
-	}
-	if req.Disk > 0 {
-		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
-	}
-	if len(req.Provision) > 0 {
-		entries, err := json.Marshal(req.Provision)
-		if err != nil {
-			return nil, err
-		}
-		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
-	}
-	if len(req.Networks) > 0 {
-		networks, err := json.Marshal(req.Networks)
-		if err != nil {
-			return nil, err
-		}
-		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
-	}
-	config := tmpl.Bytes
-	if len(exprs) > 0 {
-		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
-		if err != nil {
-			return nil, err
-		}
-		config = out
 	}
 	return instance.Create(ctx, name, config, false)
 }

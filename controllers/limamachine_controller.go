@@ -179,21 +179,32 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 
 	if !limactl.IsRunning(st.Instance) {
 		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", name, st.Instance.Status))
+		setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", name, st.Instance.Status))
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
 	providerID := fmt.Sprintf("lima://%s", name)
 	limamachine.Spec.ProviderID = providerID
 	limamachine.Status.Addresses = machineAddresses(st)
-	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
 
-	return r.reconcileControlPlaneNode(ctx, cluster, limamachine)
+	res = r.reconcileNetwork(limamachine, name, st)
+	if !res.IsZero() {
+		return res, nil
+	}
+
+	res, err = r.reconcileControlPlaneNode(ctx, cluster, limamachine)
+	if err != nil || !res.IsZero() {
+		return res, err
+	}
+
+	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
+	return ctrl.Result{}, nil
 }
 
 // reconcileControlPlaneNode stamps the workload cluster Node with the machine's providerID.
 func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
 	if !conditions.IsTrue(cluster, clusterv1.ClusterControlPlaneInitializedCondition) {
-		return ctrl.Result{}, nil
+		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
 	remoteClient, err := r.ClusterCache.GetClient(ctx, client.ObjectKeyFromObject(cluster))
@@ -202,6 +213,27 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 	}
 
 	return r.reconcileNode(ctx, remoteClient, limamachine)
+}
+
+// reconcileNetwork reports the NetworkReady condition; user-v2 is attached
+// at creation, so this only waits for the guest lease to appear.
+func (r *LimaMachineReconciler) reconcileNetwork(limamachine *infrav1alpha1.LimaMachine, name string, st *limactl.InstanceStatus) ctrl.Result {
+	if isUserV2Attached(st) {
+		setNetworkReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonNetworkReady, "Lima instance is attached to the user-v2 network")
+		return ctrl.Result{}
+	}
+	setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingNetwork, fmt.Sprintf("Lima instance %q is not attached to the user-v2 network yet", name))
+	return ctrl.Result{RequeueAfter: busyRetryDelay}
+}
+
+// isUserV2Attached reports whether the instance currently holds a lease on
+// the user-v2 network; the lease is the runtime proof that it rides it.
+func isUserV2Attached(st *limactl.InstanceStatus) bool {
+	if st == nil {
+		return false
+	}
+	_, ok := st.NetworkIPs[userV2NetworkName]
+	return ok
 }
 
 // createInstance provisions the Lima instance backing the machine.
@@ -319,6 +351,16 @@ func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.Con
 	if status == metav1.ConditionTrue {
 		limamachine.Status.Initialization.Provisioned = new(true)
 	}
+}
+
+// setNetworkReadyCondition sets the NetworkReady condition.
+func setNetworkReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.ConditionStatus, reason, message string) {
+	conditions.Set(limamachine, metav1.Condition{
+		Type:    infrav1alpha1.NetworkReadyCondition,
+		Status:  status,
+		Reason:  reason,
+		Message: message,
+	})
 }
 
 // templateRefIndexField indexes LimaMachines under the effective
@@ -467,14 +509,15 @@ func resolveNetworks(y *limatype.LimaYAML) ([]limatype.Network, error) {
 	return networksFor(*y.VMType), nil
 }
 
-// networksFor returns the VM-to-VM Lima network for an instance running the given driver.
+// networksFor returns the Lima networks for an instance running the given
+// driver; user-v2 rides along so guest networking is guaranteed either way.
 func networksFor(vmType limatype.VMType) []limatype.Network {
 	if vmType == limatype.VZ {
 		return []limatype.Network{{Lima: userV2NetworkName}}
 	}
 	// qemu instances use the shared managed network, which carries
 	// vm-to-vm and host-to-vm traffic on a kernel bridge.
-	return []limatype.Network{{Lima: limactl.SharedNetworkName}}
+	return []limatype.Network{{Lima: limactl.SharedNetworkName}, {Lima: userV2NetworkName}}
 }
 
 // marshalLimaTemplate converts a declarative Lima template to Lima

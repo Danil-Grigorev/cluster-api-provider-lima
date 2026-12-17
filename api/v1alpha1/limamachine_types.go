@@ -62,6 +62,19 @@ const (
 	// because the referenced LimaVMTemplate has not been cached on the
 	// host yet; instance creation waits for its Ready condition.
 	ReasonTemplateNotCached = "TemplateNotCached"
+
+	// NetworkReadyCondition reports whether the Lima instance is attached
+	// to the user-v2 network, where Lima guest DNS resolves and cluster
+	// members can reach each other.
+	NetworkReadyCondition = "NetworkReady"
+
+	// ReasonNetworkReady reports the NetworkReady condition as True: the
+	// instance holds a lease on the user-v2 network.
+	ReasonNetworkReady = "NetworkReady"
+
+	// ReasonWaitingNetwork reports the NetworkReady condition as False
+	// while the running instance has not leased a user-v2 address yet.
+	ReasonWaitingNetwork = "WaitingForNetwork"
 )
 
 // LimaMachineSpec defines the desired state of a LimaMachine.
