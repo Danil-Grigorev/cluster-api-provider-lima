@@ -204,8 +204,9 @@ runcmd:
 	// without waiting for the operation to settle.
 	It("marks ready while a start operation is still in flight once the instance reports running", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
-			Instance:  &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
-			Operation: &limactl.Operation{Action: "start", State: limactl.OperationRunning},
+			Instance:   &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
+			Operation:  &limactl.Operation{Action: "start", State: limactl.OperationRunning},
+			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
@@ -272,19 +273,24 @@ runcmd:
 		Expect(workloadNode.Spec.ProviderID).To(Equal(machine.Spec.ProviderID))
 	})
 
-	It("reports no addresses while the instance holds no network address yet", func(ctx context.Context) {
+	It("does not mark ready and requeues while the running instance holds no network address yet", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
 			Instance: &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
 		}
 
-		_, err := r.Reconcile(ctx, machine)
+		res, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
+		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse(),
+			"reason: %s", conditions.GetReason(machine, infrav1alpha1.ReadyCondition))
+		Expect(conditions.GetReason(machine, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonWaitingForAddresses))
 		Expect(machine.Status.Addresses).To(BeEmpty())
 	})
 
 	It("marks ready when no operation was ever issued and the instance is running", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
-			Instance: &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
+			Instance:   &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
+			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
 		}
 
 		_, err := r.Reconcile(ctx, machine)

@@ -17,6 +17,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	_ "embed"
@@ -480,7 +481,7 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 	}
 
 	for ipAddr, leaseAddr := range leases {
-		if leaseAddr == instMAC {
+		if macEqual(leaseAddr, instMAC) {
 			return ipAddr, true
 		}
 	}
@@ -505,7 +506,7 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 		}
 
 		fields := strings.Fields(line)
-		if len(fields) < 3 || !strings.EqualFold(fields[1], mac) {
+		if len(fields) < 3 || !macEqual(fields[1], mac) {
 			continue
 		}
 
@@ -513,6 +514,44 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// macEqual compares two MAC addresses, tolerating case and zero-padding
+// differences in their textual representation.
+func macEqual(a, b string) bool {
+	ha, err := parseMAC(a)
+	if err != nil {
+		return false
+	}
+
+	hb, err := parseMAC(b)
+
+	return err == nil && bytes.Equal(ha, hb)
+}
+
+// parseMAC parses a MAC address, zero-padding single-digit octets as
+// written by macOS dhcpd before handing the address to net.ParseMAC.
+func parseMAC(mac string) (net.HardwareAddr, error) {
+	hw, err := net.ParseMAC(mac)
+	if err == nil {
+		return hw, nil
+	}
+
+	parts := strings.Split(mac, ":")
+	if len(parts) != 6 {
+		return nil, err
+	}
+
+	padded := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if len(part) == 1 {
+			part = "0" + part
+		}
+
+		padded = append(padded, part)
+	}
+
+	return net.ParseMAC(strings.Join(padded, ":"))
 }
 
 // dhcpdLeasesFile is the system DHCP lease file in macOS.
@@ -533,7 +572,7 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 			continue
 		}
 
-		if rec.ip == "" || !strings.EqualFold(rec.mac, mac) {
+		if rec.ip == "" || !macEqual(rec.mac, mac) {
 			continue
 		}
 

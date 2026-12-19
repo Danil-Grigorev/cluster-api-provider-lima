@@ -27,6 +27,11 @@ type LimaVMTemplateSpec struct {
 	// converted to a Lima template on the host and used to create
 	// instances referencing this resource.
 	Template LimaTemplate `json:"template"`
+
+	// ParamMappings maps a param name to a path in the cluster's contract
+	// objects, e.g. "cluster.name" or "controlPlane.spec.version".
+	// +optional
+	ParamMappings map[string]string `json:"paramMappings,omitempty"`
 }
 
 // LimaTemplate mirrors github.com/lima-vm/lima/v2/pkg/limatype.LimaYAML:

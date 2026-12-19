@@ -99,7 +99,7 @@ func (r *LimaVMTemplateReconciler) Reconcile(ctx context.Context, limavmtemplate
 		return ctrl.Result{}, nil
 	}
 
-	templateYAML, err := marshalLimaTemplate(&limavmtemplate.Spec.Template)
+	templateYAML, err := marshalLimaTemplate(&limavmtemplate.Spec.Template, nil)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

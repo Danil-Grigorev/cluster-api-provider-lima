@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/driverutil"
@@ -33,9 +34,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
+	external "sigs.k8s.io/cluster-api/controllers/external"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -82,6 +85,8 @@ type LimaMachineReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachinetemplates,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limavmtemplates,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch
+// +kubebuilder:rbac:groups=controlplane.cluster.x-k8s.io,resources=*,verbs=get;list;watch
 
 // Reconcile provisions the Lima instance backing the machine and keeps
 // its Ready condition in sync.
@@ -188,7 +193,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	if st.Instance == nil {
-		return r.createInstance(ctx, machine, limamachine, st.HostVMType)
+		return r.createInstance(ctx, machine, cluster, limamachine, st.HostVMType)
 	}
 
 	if !limactl.IsRunning(st.Instance) {
@@ -198,7 +203,14 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 
 	providerID := fmt.Sprintf("lima://%s", name)
 	limamachine.Spec.ProviderID = providerID
-	limamachine.Status.Addresses = machineAddresses(st)
+
+	addresses := machineAddresses(st)
+	if len(addresses) == 0 {
+		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingForAddresses, fmt.Sprintf("Lima instance %q has no network address yet", name))
+		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+	}
+
+	limamachine.Status.Addresses = addresses
 	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
 
 	return r.reconcileControlPlaneNode(ctx, cluster, limamachine)
@@ -224,7 +236,7 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 }
 
 // createInstance provisions the Lima instance backing the machine.
-func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clusterv1.Machine, limamachine *infrav1alpha1.LimaMachine, hostVMType string) (ctrl.Result, error) {
+func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clusterv1.Machine, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine, hostVMType string) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	name := InstanceName(limamachine)
 
@@ -243,7 +255,7 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 		return ctrl.Result{}, err
 	}
 
-	vmType, templateYAML, err := r.resolveTemplate(ctx, limamachine)
+	vmType, templateYAML, err := r.resolveTemplate(ctx, limamachine, cluster)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -468,8 +480,7 @@ func (r *LimaMachineReconciler) getBootstrapData(ctx context.Context, key client
 }
 
 // resolveTemplate resolves the declarative Lima template referenced by
-// spec.templateRef, returning its vmType and rendered template.
-func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (vmType *string, templateYAML []byte, err error) {
+func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine, cluster *clusterv1.Cluster) (vmType *string, templateYAML []byte, err error) {
 	ref := limamachine.Spec.TemplateRef
 	if ref == nil {
 		return nil, nil, nil
@@ -482,7 +493,12 @@ func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine
 		return nil, nil, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", namespace, ref.Name, err)
 	}
 
-	templateYAML, err = marshalLimaTemplate(&vmTemplate.Spec.Template)
+	params, err := r.resolveTemplateParams(ctx, cluster, vmTemplate)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	templateYAML, err = marshalLimaTemplate(&vmTemplate.Spec.Template, params)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -490,6 +506,61 @@ func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine
 	vmType = vmTemplate.Spec.Template.VMType
 
 	return vmType, templateYAML, nil
+}
+
+// resolveTemplateParams resolves the VM template params from the param
+// mappings against the cluster and its control plane contract object.
+func (r *LimaMachineReconciler) resolveTemplateParams(ctx context.Context, cluster *clusterv1.Cluster, vmTemplate *infrav1alpha1.LimaVMTemplate) (map[string]string, error) {
+	params := map[string]string{}
+
+	for name, mapping := range vmTemplate.Spec.ParamMappings {
+		source, path, found := strings.Cut(mapping, ".")
+		if !found {
+			continue
+		}
+
+		var obj *unstructured.Unstructured
+
+		switch source {
+		case "cluster":
+			raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cluster)
+			if err != nil {
+				return nil, fmt.Errorf("param %q: %w", name, err)
+			}
+
+			obj = &unstructured.Unstructured{Object: raw}
+		case "controlPlane":
+			if !cluster.Spec.ControlPlaneRef.IsDefined() {
+				continue
+			}
+
+			cp, err := external.GetObjectFromContractVersionedRef(ctx, r.Client, cluster.Spec.ControlPlaneRef, cluster.Namespace)
+			if err != nil {
+				if apierrors.IsNotFound(err) {
+					continue
+				}
+
+				return nil, fmt.Errorf("param %q: %w", name, err)
+			}
+
+			obj = cp
+		}
+
+		if obj == nil {
+			continue
+		}
+
+		value, _, err := unstructured.NestedString(obj.Object, strings.Split(path, ".")...)
+		if err != nil {
+			return nil, fmt.Errorf("param %q: %w", name, err)
+		}
+
+		if value != "" {
+			params[name] = value
+		}
+	}
+
+	return params, nil
 }
 
 // networksFor returns the VM-to-VM Lima network for the given driver,
@@ -511,8 +582,10 @@ func networksFor(vmType *string, hostVMType string) ([]limatype.Network, error) 
 
 // marshalLimaTemplate converts a declarative Lima template to Lima
 // template bytes via Lima's own marshaller.
-func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate) ([]byte, error) {
+func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate, params map[string]string) ([]byte, error) {
 	y := &limatype.LimaYAML{}
+	y.Param = params
+
 	for _, b := range t.Base {
 		y.Base = append(y.Base, limatype.LocatorWithDigest{URL: b})
 	}
