@@ -48,6 +48,13 @@ spec:
           spec:
             description: LimaVMTemplateSpec defines the declarative Lima template.
             properties:
+              paramMappings:
+                additionalProperties:
+                  type: string
+                description: |-
+                  ParamMappings maps a param name to a path in the cluster's contract
+                  objects, e.g. "cluster.name" or "controlPlane.spec.version".
+                type: object
               template:
                 description: |-
                   Template is the declarative Lima instance template. It is

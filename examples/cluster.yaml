@@ -58,6 +58,9 @@ metadata:
   name: quick-start-vm
   namespace: default
 spec:
+  paramMappings:
+    # Resolved from the contract object pointed at by the cluster's controlPlaneRef.
+    kubernetesVersion: controlPlane.spec.version
   template:
     base:
     - template:fedora-45
@@ -74,7 +77,9 @@ spec:
       script: |
         #!/bin/bash
         set -eux -o pipefail
-        RELEASE=v1.37
+        RELEASE={{ .Param.kubernetesVersion }}
+        # pkgs.k8s.io repos are keyed by minor version only (v1.37), trim the patch part.
+        RELEASE=$(echo "$RELEASE" | cut -d. -f1,2)
         # Kernel prerequisites
         cat <<EOF | tee /etc/modules-load.d/containerd.conf
         overlay

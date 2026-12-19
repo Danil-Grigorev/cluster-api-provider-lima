@@ -280,7 +280,7 @@ func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 			NineP:      &infrav1alpha1.LimaNineP{Cache: new("none")},
 		}},
 		MountInotify: new(true),
-	})
+	}, nil)
 }
 
 // lbNetworks returns the Lima networks of the load balancer instance,
