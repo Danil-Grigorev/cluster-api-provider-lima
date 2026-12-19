@@ -62,6 +62,10 @@ const (
 	// because the referenced LimaVMTemplate has not been cached on the
 	// host yet; instance creation waits for its Ready condition.
 	ReasonTemplateNotCached = "TemplateNotCached"
+
+	// ReasonWaitingForAddresses reports the Ready condition as False
+	// because the running instance has not leased a network address yet.
+	ReasonWaitingForAddresses = "WaitingForAddresses"
 )
 
 // LimaMachineSpec defines the desired state of a LimaMachine.

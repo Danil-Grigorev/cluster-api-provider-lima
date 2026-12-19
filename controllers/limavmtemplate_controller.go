@@ -62,8 +62,12 @@ func (r *LimaVMTemplateReconciler) Reconcile(ctx context.Context, limavmtemplate
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	defer func() {
-		if patchErr := helper.Patch(ctx, limavmtemplate); patchErr != nil {
+		patchErr := helper.Patch(ctx, limavmtemplate, patch.WithOwnedConditions{
+			Conditions: []string{infrav1alpha1.ReadyCondition},
+		})
+		if patchErr != nil {
 			err = errors.Join(err, patchErr)
 		}
 	}()
@@ -77,6 +81,7 @@ func (r *LimaVMTemplateReconciler) Reconcile(ctx context.Context, limavmtemplate
 	}
 
 	name := cacheInstanceName(limavmtemplate)
+
 	st, err := r.Lima.GetStatus(ctx, name)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -94,14 +99,17 @@ func (r *LimaVMTemplateReconciler) Reconcile(ctx context.Context, limavmtemplate
 		return ctrl.Result{}, nil
 	}
 
-	templateYAML, err := marshalLimaTemplate(&limavmtemplate.Spec.Template)
+	templateYAML, err := marshalLimaTemplate(&limavmtemplate.Spec.Template, nil)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	if err := r.Lima.Prepare(ctx, name, limactl.StartRequest{TemplateYAML: string(templateYAML)}); err != nil && !errors.Is(err, limactl.ErrBusy) {
 		return ctrl.Result{}, err
 	}
+
 	setTemplateReadyCondition(limavmtemplate, infrav1alpha1.ReasonPreparing, fmt.Sprintf("preparing the base image cache for Lima instance %q", name))
+
 	return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 }
 
@@ -117,6 +125,7 @@ func setTemplateReadyCondition(limavmtemplate *infrav1alpha1.LimaVMTemplate, rea
 	if reason == infrav1alpha1.ReasonCached {
 		status = metav1.ConditionTrue
 	}
+
 	conditions.Set(limavmtemplate, metav1.Condition{
 		Type:    infrav1alpha1.ReadyCondition,
 		Status:  status,

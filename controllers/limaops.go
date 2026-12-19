@@ -44,6 +44,7 @@ func NewLimaClient(client limactl.Client) *LimaClient {
 func (l *LimaClient) reconcileDeleteInstance(ctx context.Context, name, finalizer string, obj client.Object) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	log.Info("Deleting Lima instance", "instance", name)
+
 	if err := l.Delete(ctx, name); err != nil {
 		switch {
 		case errors.Is(err, limactl.ErrBusy):
@@ -60,11 +61,14 @@ func (l *LimaClient) reconcileDeleteInstance(ctx context.Context, name, finalize
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	if st.Instance != nil {
 		log.Info("Lima instance deletion in progress, requeuing", "instance", name, "retryAfter", busyRetryDelay)
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
+
 	controllerutil.RemoveFinalizer(obj, finalizer)
+
 	return ctrl.Result{}, nil
 }
 
@@ -74,21 +78,26 @@ func (l *LimaClient) reconcileDeleteInstance(ctx context.Context, name, finalize
 // limactl.ErrBusy and surface failed operations as errors.
 func (l *LimaClient) Status(ctx context.Context, name string) (*limactl.InstanceStatus, error) {
 	log := log.FromContext(ctx)
+
 	st, err := l.client.GetStatus(ctx, name)
 	if err != nil {
 		log.Error(err, "Failed to get Lima status", "instance", name)
 		return st, err
 	}
+
 	switch {
 	case limactl.IsRunning(st.Instance):
+		return st, nil
+	case st.OperationInProgress():
+		log.Info("Lima operation in progress, requeuing", "instance", name, "action", st.Operation.Action, "retryAfter", busyRetryDelay)
+		return st, limactl.ErrBusy
+	case st.Instance == nil:
 		return st, nil
 	case st.OperationFailed():
 		msg := st.OperationErrorMessage()
 		log.Error(errors.New(msg), "Lima operation failed", "instance", name, "action", st.Operation.Action)
+
 		return st, fmt.Errorf("get status failed: %s", msg)
-	case st.OperationInProgress():
-		log.Info("Lima operation in progress, requeuing", "instance", name, "action", st.Operation.Action, "retryAfter", busyRetryDelay)
-		return st, limactl.ErrBusy
 	default:
 		return st, nil
 	}
@@ -98,10 +107,12 @@ func (l *LimaClient) Status(ctx context.Context, name string) (*limactl.Instance
 func (l *LimaClient) Start(ctx context.Context, name string, req limactl.StartRequest) error {
 	log := log.FromContext(ctx)
 	err := l.client.Start(ctx, name, req)
+
 	if err != nil && errors.Is(err, limactl.ErrBusy) {
 		log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
 		return limactl.ErrBusy
 	}
+
 	return err
 }
 
@@ -110,10 +121,12 @@ func (l *LimaClient) Start(ctx context.Context, name string, req limactl.StartRe
 func (l *LimaClient) Prepare(ctx context.Context, name string, req limactl.StartRequest) error {
 	log := log.FromContext(ctx)
 	err := l.client.Prepare(ctx, name, req)
+
 	if err != nil && errors.Is(err, limactl.ErrBusy) {
 		log.Info("Lima instance is busy, requeuing", "instance", name, "retryAfter", busyRetryDelay)
 		return limactl.ErrBusy
 	}
+
 	return err
 }
 

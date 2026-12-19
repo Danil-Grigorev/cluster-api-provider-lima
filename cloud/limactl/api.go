@@ -113,6 +113,9 @@ type InstanceStatus struct {
 	// NetworkIPs maps the name of each Lima network the instance is
 	// attached to the IP leased to it on that network.
 	NetworkIPs map[string]string `json:"networkIPs,omitempty"`
+
+	// HostVMType is the VM type Lima picks by default on the host.
+	HostVMType string `json:"hostVMType"`
 }
 
 // OperationFailed reports whether the last operation settled with an error.

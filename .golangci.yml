@@ -14,10 +14,10 @@ linters:
     - nilerr
     - nilnil
     - noctx
-    - revive
     - unconvert
     - unparam
     - usestdlibvars
+    - wsl_v5
   settings:
     # gocritic runs with its default checks (style and diagnostic).
     gocritic:
@@ -32,16 +32,10 @@ linters:
       min-complexity: 30
     gocognit:
       min-complexity: 40
-    revive:
-      rules:
-        # Ginkgo/Gomega suites read best with dot imports; that is a
-        # deliberate style choice here.
-        - name: dot-imports
-          disabled: true
-        # Only the API packages carry package docs; main and the
-        # controllers package are documented at the type level.
-        - name: package-comments
-          disabled: true
+    wsl_v5:
+      allow-first-in-block: true
+      allow-whole-block: false
+      branch-max-lines: 2
 
     staticcheck:
       checks:
@@ -56,7 +50,6 @@ linters:
       # controller-gen output is not ours to style.
       - path: zz_generated\.deepcopy\.go
         linters:
-          - revive
           - errcheck
 
 formatters:

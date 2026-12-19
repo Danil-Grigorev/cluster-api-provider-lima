@@ -48,6 +48,7 @@ func ValidateBootstrapFormat(data string) error {
 	if strings.Contains(data, ignitionMarker) {
 		return fmt.Errorf("ignition bootstrap format is not supported; use format: cloud-config")
 	}
+
 	return nil
 }
 

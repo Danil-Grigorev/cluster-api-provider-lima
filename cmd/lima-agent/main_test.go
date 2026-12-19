@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/store"
@@ -56,6 +58,7 @@ func hostArch() string {
 	case "arm64":
 		return "aarch64"
 	}
+
 	return runtime.GOARCH
 }
 
@@ -70,6 +73,7 @@ func newTestLimaHome() {
 	if err := os.MkdirAll(filepath.Join(limaHome, "good"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+
 	if err := os.WriteFile(filepath.Join(limaHome, "good", "lima.yaml"), []byte(validLimaYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -77,13 +81,14 @@ func newTestLimaHome() {
 	if err := os.MkdirAll(filepath.Join(limaHome, "broken"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+
 	if err := os.WriteFile(filepath.Join(limaHome, "broken", "lima.yaml"), []byte("arch: [\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func newAgent() *agent {
-	return &agent{ops: map[string]*limactl.Operation{}}
+	return &agent{opTimeout: 30 * time.Second, ops: map[string]*trackedOp{}}
 }
 
 var _ = Describe("lima-agent", func() {
@@ -91,6 +96,7 @@ var _ = Describe("lima-agent", func() {
 
 	BeforeEach(func() {
 		newTestLimaHome()
+
 		a = newAgent()
 	})
 
@@ -107,6 +113,7 @@ var _ = Describe("lima-agent", func() {
 		It("returns the record of an existing instance", func() {
 			resp, err := http.Get(srv.URL + "/v1/instances/good")
 			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/good must be reachable: %v", err)
+
 			defer func() { _ = resp.Body.Close() }()
 
 			var st limactl.InstanceStatus
@@ -118,6 +125,7 @@ var _ = Describe("lima-agent", func() {
 		It("returns exists=false for a missing instance", func() {
 			resp, err := http.Get(srv.URL + "/v1/instances/missing")
 			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/missing must be reachable: %v", err)
+
 			defer func() { _ = resp.Body.Close() }()
 
 			var st limactl.InstanceStatus
@@ -128,6 +136,7 @@ var _ = Describe("lima-agent", func() {
 		It("returns a broken instance with its errors", func() {
 			resp, err := http.Get(srv.URL + "/v1/instances/broken")
 			Expect(err).NotTo(HaveOccurred(), "GET /v1/instances/broken must be reachable: %v", err)
+
 			defer func() { _ = resp.Body.Close() }()
 
 			var st limactl.InstanceStatus
@@ -139,6 +148,61 @@ var _ = Describe("lima-agent", func() {
 		It("resolves LIMA_HOME through the store the same way", func() {
 			Expect(store.Directory()).NotTo(BeEmpty(), "store.Directory must resolve the LIMA_HOME set by the test")
 		})
+	})
+})
+
+var _ = Describe("operation launch", func() {
+	It("rejects a second operation while one runs", func() {
+		a := newAgent()
+		release := make(chan struct{})
+
+		DeferCleanup(func() { close(release) })
+		a.launch(httptest.NewRecorder(), "good", opStart, func(ctx context.Context) error {
+			<-release
+			return nil
+		})
+
+		rec := httptest.NewRecorder()
+		a.launch(rec, "good", opStart, func(ctx context.Context) error { return nil })
+		Expect(rec.Code).To(Equal(http.StatusConflict), "a concurrent operation must be rejected with 409")
+	})
+
+	It("preempts a running operation when asked", func() {
+		a := newAgent()
+		cancelled := make(chan struct{})
+
+		a.launch(httptest.NewRecorder(), "good", opStart, func(ctx context.Context) error {
+			<-ctx.Done()
+			close(cancelled)
+
+			return ctx.Err()
+		})
+
+		rec := httptest.NewRecorder()
+		deleted := make(chan struct{})
+
+		a.launch(rec, "good", opDelete, func(ctx context.Context) error {
+			close(deleted)
+			return nil
+		})
+		Expect(rec.Code).To(Equal(http.StatusAccepted), "the preempting delete must be accepted")
+
+		Eventually(func() bool {
+			select {
+			case <-cancelled:
+				return true
+			default:
+				return false
+			}
+		}).Should(BeTrue(), "the in-flight operation must be cancelled")
+		Eventually(func() bool {
+			select {
+			case <-deleted:
+				return true
+			default:
+				return false
+			}
+		}).Should(BeTrue(), "the delete must proceed once the cancelled operation settles")
 	})
 })
 
