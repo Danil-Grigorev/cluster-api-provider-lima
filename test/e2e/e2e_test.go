@@ -173,6 +173,9 @@ var _ = Describe("examples/cluster.yaml", func() {
 		scaleControlPlaneAndWait(ctx, 3)
 		scaleControlPlaneAndWait(ctx, 1)
 
+		helpers.RunArchiveCollection(ctx)
+		helpers.RunChildArchiveCollection(ctx, namespace, clusterName)
+
 		By("deleting the cluster and confirming the host is clean")
 		deleteAndWaitForCluster(ctx)
 		waitForHostClean(ctx)
