@@ -76,3 +76,4 @@ docker run --rm -i -p 9095:9095 \
   -v "${KUBECONFIG:-$HOME/.kube/config}:/home/nonroot/.kube/config:rw" \
   ghcr.io/crust-gather/crust-gather serve -r ghcr.io/danil-grigorev/lima-gather:<tag> &
 ```
+Lima automatically detects listening ports inside a VM and forwards them to localhost on the host
