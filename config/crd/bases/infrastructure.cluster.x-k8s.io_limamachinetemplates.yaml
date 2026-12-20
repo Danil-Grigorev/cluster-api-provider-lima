@@ -155,7 +155,39 @@ spec:
             required:
             - template
             type: object
+          status:
+            description: LimaMachineTemplateStatus defines the observed state of LimaMachineTemplate.
+            properties:
+              capacity:
+                additionalProperties:
+                  anyOf:
+                  - type: integer
+                  - type: string
+                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                  x-kubernetes-int-or-string: true
+                description: |-
+                  Capacity is the resource capacity of machines created from this
+                  template. It is used for autoscaling from zero operations.
+                type: object
+              nodeInfo:
+                description: NodeInfo describes the node architecture and operating
+                  system.
+                minProperties: 1
+                properties:
+                  architecture:
+                    description: Architecture is the CPU architecture of the node.
+                    enum:
+                    - amd64
+                    - arm64
+                    type: string
+                  operatingSystem:
+                    description: OperatingSystem is the operating system of the node,
+                      e.g. "linux".
+                    type: string
+                type: object
+            type: object
         type: object
     served: true
     storage: true
-    subresources: {}
+    subresources:
+      status: {}

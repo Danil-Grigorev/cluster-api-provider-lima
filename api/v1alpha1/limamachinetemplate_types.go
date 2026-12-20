@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -37,8 +38,21 @@ type LimaMachineTemplateResource struct {
 	Spec LimaMachineSpec `json:"spec"`
 }
 
+// LimaMachineTemplateStatus defines the observed state of LimaMachineTemplate.
+type LimaMachineTemplateStatus struct {
+	// Capacity is the resource capacity of machines created from this
+	// template. It is used for autoscaling from zero operations.
+	// +optional
+	Capacity corev1.ResourceList `json:"capacity,omitempty"`
+
+	// NodeInfo describes the node architecture and operating system.
+	// +optional
+	NodeInfo NodeInfo `json:"nodeInfo,omitempty,omitzero"`
+}
+
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=limamachinetemplates,scope=Namespaced,shortName=lmt
+// +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=`.metadata.creationTimestamp`
 
 // LimaMachineTemplate is the Schema for the limamachinetemplates API.
@@ -46,7 +60,8 @@ type LimaMachineTemplate struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec LimaMachineTemplateSpec `json:"spec,omitempty"`
+	Spec   LimaMachineTemplateSpec   `json:"spec,omitempty"`
+	Status LimaMachineTemplateStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true

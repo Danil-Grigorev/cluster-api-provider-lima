@@ -83,6 +83,7 @@ rules:
   resources:
   - limaclusters/status
   - limamachines/status
+  - limamachinetemplates/status
   - limavmtemplates/status
   verbs:
   - get
