@@ -7,8 +7,13 @@ spec:
   controlPlane:
     templateRef:
       apiVersion: controlplane.cluster.x-k8s.io/v1beta2
-      kind: KubeadmControlPlane
+      kind: KubeadmControlPlaneTemplate
       name: quick-start-control-plane
+    machineInfrastructure:
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: LimaMachineTemplate
+        name: quick-start-control-plane
   infrastructure:
     templateRef:
       apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
@@ -180,27 +185,21 @@ spec:
         See "/var/log/cloud-init-output.log" in the guest
 ---
 apiVersion: controlplane.cluster.x-k8s.io/v1beta2
-kind: KubeadmControlPlane
+kind: KubeadmControlPlaneTemplate
 metadata:
   name: quick-start-control-plane
   namespace: default
 spec:
-  replicas: 1
-  version: v1.37.4
-  machineTemplate:
+  template:
     spec:
-      infrastructureRef:
-        apiGroup: infrastructure.cluster.x-k8s.io
-        kind: LimaMachineTemplate
-        name: quick-start-control-plane
-  kubeadmConfigSpec:
-    initConfiguration:
-      nodeRegistration:
-        kubeletExtraArgs:
-        - name: node-labels
-          value: ingress-ready=true
-    preKubeadmCommands:
-    - echo "Hello, from Lima!"
+      kubeadmConfigSpec:
+        initConfiguration:
+          nodeRegistration:
+            kubeletExtraArgs:
+            - name: node-labels
+              value: ingress-ready=true
+        preKubeadmCommands:
+        - echo "Hello, from Lima!"
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaMachineTemplate
