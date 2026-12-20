@@ -59,7 +59,7 @@ type LimaTemplate struct {
 	// CPUs is the number of CPU cores.
 	// +optional
 	// +kubebuilder:validation:Minimum:=1
-	CPUs *int32 `json:"cpus,omitempty"`
+	CPUs int64 `json:"cpus,omitempty,omitzero"`
 
 	// Memory is the amount of memory, e.g. "16GiB".
 	// +optional

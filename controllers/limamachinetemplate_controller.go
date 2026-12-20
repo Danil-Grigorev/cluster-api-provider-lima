@@ -17,11 +17,11 @@ limitations under the License.
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"runtime"
 
-	"github.com/pbnjay/memory"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/cluster-api/util/patch"
@@ -34,7 +34,8 @@ import (
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 )
 
-// nodeOperatingSystem is the operating system reported on LimaMachineTemplate status.
+// nodeOperatingSystem is the operating system of Lima guests, which is
+// always linux regardless of the host OS.
 const nodeOperatingSystem = "linux"
 
 // LimaMachineTemplateReconciler derives the capacity and node info of
@@ -43,6 +44,9 @@ const nodeOperatingSystem = "linux"
 type LimaMachineTemplateReconciler struct {
 	// client.Client reads and writes Kubernetes objects for the reconciler.
 	client.Client
+	// Lima reports the host-side Lima defaults used when a template
+	// leaves a resource or the architecture unset.
+	Lima *LimaClient
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachinetemplates,verbs=get;list;watch
@@ -62,31 +66,42 @@ func (r *LimaMachineTemplateReconciler) Reconcile(ctx context.Context, limamachi
 		}
 	}()
 
-	vmTemplate := r.vmTemplateFor(ctx, limamachinetemplate)
-	limamachinetemplate.Status.Capacity = templateCapacity(limamachinetemplate, vmTemplate)
-	limamachinetemplate.Status.NodeInfo = templateNodeInfo(vmTemplate)
+	vmTemplate, err := r.vmTemplateFor(ctx, limamachinetemplate)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	defaults, err := r.Lima.HostDefaults(ctx)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	limamachinetemplate.Status.Capacity = templateCapacity(limamachinetemplate, vmTemplate, defaults)
+	limamachinetemplate.Status.NodeInfo = templateNodeInfo(vmTemplate, defaults)
 
 	return ctrl.Result{}, nil
 }
 
 // templateCapacity computes the resource capacity of machines created from
 // the template: machine resources, then the VM template, then Lima defaults.
-func templateCapacity(limamachinetemplate *infrav1alpha1.LimaMachineTemplate, vmTemplate *infrav1alpha1.LimaVMTemplate) corev1.ResourceList {
+func templateCapacity(limamachinetemplate *infrav1alpha1.LimaMachineTemplate, vmTemplate *infrav1alpha1.LimaVMTemplate, defaults *limactl.HostDefaults) corev1.ResourceList {
 	resources := limamachinetemplate.Spec.Template.Spec.Resources
 
-	cpus := int64(resources.CPUs)
-	if cpus <= 0 {
-		cpus = vmTemplateCPUs(vmTemplate)
-	}
+	cpus := cmp.Or(
+		resources.CPUs,
+		vmTemplate.Spec.Template.CPUs,
+		defaults.CPUs,
+	)
 
 	capacity := corev1.ResourceList{
 		corev1.ResourceCPU: *resource.NewQuantity(cpus, resource.DecimalSI),
 	}
 
-	mem := resources.Memory
-	if mem == nil {
-		mem = vmTemplateMemory(vmTemplate)
-	}
+	mem := cmp.Or(
+		resources.Memory,
+		vmTemplate.Spec.Template.Memory,
+		resource.NewQuantity(defaults.MemoryBytes, resource.BinarySI),
+	)
 
 	capacity[corev1.ResourceMemory] = *mem
 
@@ -96,10 +111,9 @@ func templateCapacity(limamachinetemplate *infrav1alpha1.LimaMachineTemplate, vm
 // templateNodeInfo resolves the node info of machines created from the
 // template: the architecture comes from the referenced LimaVMTemplate,
 // defaulting to the host architecture like Lima does.
-func templateNodeInfo(vmTemplate *infrav1alpha1.LimaVMTemplate) infrav1alpha1.NodeInfo {
-	arch := hostArch()
-
-	if vmTemplate != nil && vmTemplate.Spec.Template.Arch != nil {
+func templateNodeInfo(vmTemplate *infrav1alpha1.LimaVMTemplate, defaults *limactl.HostDefaults) infrav1alpha1.NodeInfo {
+	arch := infrav1alpha1.Architecture(defaults.Arch)
+	if vmTemplate.Spec.Template.Arch != nil {
 		if *vmTemplate.Spec.Template.Arch == "aarch64" {
 			arch = infrav1alpha1.ArchitectureArm64
 		} else {
@@ -113,69 +127,23 @@ func templateNodeInfo(vmTemplate *infrav1alpha1.LimaVMTemplate) infrav1alpha1.No
 	}
 }
 
-// vmTemplateFor returns the LimaVMTemplate referenced by the template, or
-// nil when there is no reference or the reference cannot be resolved.
-func (r *LimaMachineTemplateReconciler) vmTemplateFor(ctx context.Context, limamachinetemplate *infrav1alpha1.LimaMachineTemplate) *infrav1alpha1.LimaVMTemplate {
+// vmTemplateFor returns the LimaVMTemplate referenced by the template. It
+// returns an empty template when there is no reference, and an error when the
+// reference cannot be resolved.
+func (r *LimaMachineTemplateReconciler) vmTemplateFor(ctx context.Context, limamachinetemplate *infrav1alpha1.LimaMachineTemplate) (*infrav1alpha1.LimaVMTemplate, error) {
 	ref := limamachinetemplate.Spec.Template.Spec.TemplateRef
 	if ref == nil {
-		return nil
+		return &infrav1alpha1.LimaVMTemplate{}, nil
 	}
 
 	vmTemplate := &infrav1alpha1.LimaVMTemplate{}
 	key := client.ObjectKey{Namespace: limamachinetemplate.Namespace, Name: ref.Name}
 
 	if err := r.Get(ctx, key, vmTemplate); err != nil {
-		return nil
+		return nil, err
 	}
 
-	return vmTemplate
-}
-
-// vmTemplateCPUs returns the CPU count from the VM template, or the Lima
-// built-in default when unset.
-func vmTemplateCPUs(vmTemplate *infrav1alpha1.LimaVMTemplate) int64 {
-	if vmTemplate != nil && vmTemplate.Spec.Template.CPUs != nil {
-		return int64(*vmTemplate.Spec.Template.CPUs)
-	}
-
-	return defaultCPUs()
-}
-
-// vmTemplateMemory returns the memory from the VM template, or the Lima
-// built-in default when unset.
-func vmTemplateMemory(vmTemplate *infrav1alpha1.LimaVMTemplate) *resource.Quantity {
-	if vmTemplate != nil && vmTemplate.Spec.Template.Memory != nil {
-		return vmTemplate.Spec.Template.Memory
-	}
-
-	const limit = 4 * 1024 * 1024 * 1024
-
-	half := int64(memory.TotalMemory()) / 2
-	if half > limit {
-		half = limit
-	}
-
-	return resource.NewQuantity(half, resource.BinarySI)
-}
-
-// defaultCPUs mirrors Lima's built-in CPU default: min(host CPUs, 4).
-func defaultCPUs() int64 {
-	const limit = 4
-	if host := int64(runtime.NumCPU()); host < limit {
-		return host
-	}
-
-	return limit
-}
-
-// hostArch maps the host architecture to a provider architecture, mirroring
-// Lima's ResolveArch for unset values.
-func hostArch() infrav1alpha1.Architecture {
-	if runtime.GOARCH == "arm64" {
-		return infrav1alpha1.ArchitectureArm64
-	}
-
-	return infrav1alpha1.ArchitectureAmd64
+	return vmTemplate, nil
 }
 
 // SetupWithManager watches LimaMachineTemplate objects.

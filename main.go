@@ -169,6 +169,7 @@ func main() {
 
 	if err = (&controllers.LimaMachineTemplateReconciler{
 		Client: mgr.GetClient(),
+		Lima:   controllers.NewLimaClient(limaClient),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaMachineTemplate")
 		os.Exit(1)

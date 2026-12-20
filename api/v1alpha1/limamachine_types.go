@@ -99,9 +99,8 @@ type LimaMachineSpec struct {
 type LimaMachineResources struct {
 	// CPUs is the number of CPU cores assigned to the instance.
 	// +optional
-	// +kubebuilder:default:=2
 	// +kubebuilder:validation:Minimum:=1
-	CPUs int32 `json:"cpus,omitempty"`
+	CPUs int64 `json:"cpus,omitempty,omitzero"`
 
 	// Memory is the amount of memory assigned to the instance, e.g. "4Gi".
 	// +optional

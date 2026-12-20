@@ -58,6 +58,8 @@ type fakeLimaClient struct {
 	deleteCalled  bool
 	deleteErr     error
 	lbConfig      string
+	hostDefaults  *limactl.HostDefaults
+	hostErr       error
 }
 
 func (f *fakeLimaClient) GetStatus(context.Context, string) (*limactl.InstanceStatus, error) {
@@ -95,6 +97,18 @@ func (f *fakeLimaClient) Delete(context.Context, string) error {
 func (f *fakeLimaClient) WriteLBConfig(_ context.Context, _, config string) error {
 	f.lbConfig = config
 	return nil
+}
+
+func (f *fakeLimaClient) HostDefaults(context.Context) (*limactl.HostDefaults, error) {
+	if f.hostErr != nil {
+		return nil, f.hostErr
+	}
+
+	if f.hostDefaults != nil {
+		return f.hostDefaults, nil
+	}
+
+	return &limactl.HostDefaults{CPUs: 4, MemoryBytes: 4 * 1024 * 1024 * 1024, Arch: "arm64", OS: "darwin"}, nil
 }
 
 var _ = Describe("LimaMachineReconciler", func() {

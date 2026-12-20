@@ -662,11 +662,6 @@ func (in *LimaTemplate) DeepCopyInto(out *LimaTemplate) {
 		*out = new(string)
 		**out = **in
 	}
-	if in.CPUs != nil {
-		in, out := &in.CPUs, &out.CPUs
-		*out = new(int32)
-		**out = **in
-	}
 	if in.Memory != nil {
 		in, out := &in.Memory, &out.Memory
 		x := (*in).DeepCopy()

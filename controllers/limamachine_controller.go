@@ -598,8 +598,8 @@ func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate, params map[string]string
 		y.Arch = new(*t.Arch)
 	}
 
-	if t.CPUs != nil {
-		y.CPUs = new(int(*t.CPUs))
+	if t.CPUs != 0 {
+		y.CPUs = new(int(t.CPUs))
 	}
 
 	if t.Memory != nil {

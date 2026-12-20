@@ -90,7 +90,7 @@ spec:
                     type: object
                   cpus:
                     description: CPUs is the number of CPU cores.
-                    format: int32
+                    format: int64
                     minimum: 1
                     type: integer
                   disk:

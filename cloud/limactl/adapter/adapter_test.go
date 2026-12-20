@@ -132,6 +132,12 @@ func (f *fakeAgent) handler() http.Handler {
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = w.Write([]byte(`{"action":"delete","state":"Running"}`))
 	})
+	mux.HandleFunc("GET /v1/host", func(w http.ResponseWriter, _ *http.Request) {
+		b, _ := json.Marshal(limactl.HostDefaults{CPUs: 4, MemoryBytes: 4 * 1024 * 1024 * 1024, Arch: "arm64", OS: "darwin"})
+
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(b)
+	})
 
 	return mux
 }
@@ -193,5 +199,11 @@ var _ = Describe("Adapter", func() {
 		st, err := a.GetStatus(ctx, "vm2")
 		Expect(err).NotTo(HaveOccurred(), "GetStatus of a missing instance must succeed: %v", err)
 		Expect(st.Instance).To(BeNil(), "a missing instance must report no instance")
+	})
+
+	It("fetches the host defaults", func() {
+		d, err := a.HostDefaults(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d).To(Equal(&limactl.HostDefaults{CPUs: 4, MemoryBytes: 4 * 1024 * 1024 * 1024, Arch: "arm64", OS: "darwin"}))
 	})
 })

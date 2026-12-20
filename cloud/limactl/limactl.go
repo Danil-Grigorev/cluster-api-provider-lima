@@ -73,4 +73,6 @@ type Client interface {
 	Delete(ctx context.Context, name string) error
 	// WriteLBConfig updates the load balancer config for the LB VM instance.
 	WriteLBConfig(ctx context.Context, name, config string) error
+	// HostDefaults returns the Lima built-in defaults derived from the host.
+	HostDefaults(ctx context.Context) (*HostDefaults, error)
 }

@@ -56,7 +56,7 @@ type StartRequest struct {
 	// for the instance's template. Mutually exclusive with Template.
 	TemplateYAML string `json:"templateYaml,omitempty"`
 	// CPUs is the number of guest CPUs; zero means "use the template default".
-	CPUs int32 `json:"cpus,omitempty"`
+	CPUs int64 `json:"cpus,omitempty,omitzero"`
 	// Memory is the guest memory in GiB; zero means "use the template default".
 	Memory float32 `json:"memory,omitempty"`
 	// Disk is the guest disk size in GiB; zero means "use the template default".
@@ -116,6 +116,21 @@ type InstanceStatus struct {
 
 	// HostVMType is the VM type Lima picks by default on the host.
 	HostVMType string `json:"hostVMType"`
+}
+
+// HostDefaults is the response of GET /v1/host: the Lima built-in
+// defaults derived from the host, used when a template leaves a
+// resource or the architecture unset.
+type HostDefaults struct {
+	// CPUs is Lima's default CPU count: min(host CPUs, 4).
+	CPUs int64 `json:"cpus"`
+	// MemoryBytes is Lima's default memory in bytes: min(half the host
+	// memory, 4GiB).
+	MemoryBytes int64 `json:"memoryBytes"`
+	// Arch is the host architecture, e.g. "arm64" or "amd64".
+	Arch string `json:"arch"`
+	// OS is the host operating system, e.g. "darwin" or "linux".
+	OS string `json:"os"`
 }
 
 // OperationFailed reports whether the last operation settled with an error.

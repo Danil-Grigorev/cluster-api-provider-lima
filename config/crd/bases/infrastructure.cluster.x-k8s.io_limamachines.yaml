@@ -74,9 +74,8 @@ spec:
                   instance.
                 properties:
                   cpus:
-                    default: 2
                     description: CPUs is the number of CPU cores assigned to the instance.
-                    format: int32
+                    format: int64
                     minimum: 1
                     type: integer
                   disk:
