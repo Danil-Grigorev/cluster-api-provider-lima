@@ -60,6 +60,7 @@ func init() {
 
 	req, err := labels.NewRequirement(clusterv1.ClusterNameLabel, selection.Exists, nil)
 	utilruntime.Must(err)
+
 	secretCacheSelector = labels.NewSelector().Add(*req)
 }
 
@@ -68,9 +69,13 @@ func init() {
 
 func main() {
 	var metricsAddr string
+
 	var enableLeaderElection bool
+
 	var probeAddr string
+
 	var watchFilterValue string
+
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.StringVar(&watchFilterValue, "watch-filter", "",
@@ -78,6 +83,7 @@ func main() {
 	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
+
 	opts := zap.Options{
 		Development: true,
 	}
@@ -92,6 +98,7 @@ func main() {
 			"the manager requires LIMA_AGENT_ENDPOINT to be set")
 		os.Exit(1)
 	}
+
 	limaClient := adapter.New(limaAgentEndpoint)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -117,6 +124,7 @@ func main() {
 	}
 
 	ctx := ctrl.SetupSignalHandler()
+
 	secretClient, err := client.New(mgr.GetConfig(), client.Options{
 		HTTPClient: mgr.GetHTTPClient(),
 		Cache:      &client.CacheOptions{Reader: mgr.GetCache()},
@@ -149,6 +157,7 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaVMTemplate")
 		os.Exit(1)
 	}
+
 	if err = (&controllers.LimaClusterReconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
@@ -157,6 +166,7 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaCluster")
 		os.Exit(1)
 	}
+
 	if err = (&controllers.LimaMachineReconciler{
 		Client:       mgr.GetClient(),
 		Scheme:       mgr.GetScheme(),
@@ -166,6 +176,7 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaMachine")
 		os.Exit(1)
 	}
+
 	if err = (&controllers.WorkloadKubeconfigReconciler{
 		Client:   mgr.GetClient(),
 		ProxyURL: limaAgentEndpoint,
@@ -179,12 +190,14 @@ func main() {
 		setupLog.Error(err, "unable to set up health check")
 		os.Exit(1)
 	}
+
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
 		os.Exit(1)
 	}
 
 	setupLog.Info("starting manager", "lima-agent-endpoint", limaAgentEndpoint)
+
 	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)

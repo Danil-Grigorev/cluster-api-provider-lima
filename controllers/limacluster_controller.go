@@ -17,6 +17,7 @@ limitations under the License.
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -77,11 +78,16 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	defer func() {
 		if err != nil {
 			setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonOperationFailed, err.Error())
 		}
-		if patchErr := helper.Patch(ctx, limacluster); patchErr != nil {
+
+		patchErr := helper.Patch(ctx, limacluster, patch.WithOwnedConditions{
+			Conditions: []string{infrav1alpha1.ReadyCondition},
+		})
+		if patchErr != nil {
 			err = errors.Join(err, patchErr)
 		}
 	}()
@@ -93,7 +99,9 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 			controllerutil.RemoveFinalizer(limacluster, ClusterFinalizer)
 			return ctrl.Result{}, nil
 		}
+
 		log.Info("Waiting for the cluster label to be set on LimaCluster")
+
 		return ctrl.Result{}, nil
 	} else if err != nil {
 		return ctrl.Result{}, err
@@ -139,14 +147,15 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 
 	// Create the load balancer instance if it does not exist yet.
 	if st.Instance == nil {
-		return r.createInstance(ctx, limacluster)
+		return r.createInstance(ctx, limacluster, st.HostVMType)
 	}
+
 	if !limactl.IsRunning(st.Instance) {
 		setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", lbName, st.Instance.Status))
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
-	networks, err := lbNetworks(limacluster.Spec.VMType)
+	networks, err := lbNetworks(limacluster.Spec.VMType, st.HostVMType)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -155,6 +164,7 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 	if lbFrontendIP(st, networks) == "" {
 		log.Info("Load balancer has no host-access address yet, requeuing", "instance", lbName, "network", hostAccessNetwork(networks), "retryAfter", busyRetryDelay)
 		setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("the load balancer instance %q holds no address on the host-access network yet", lbName))
+
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
@@ -165,11 +175,12 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 
 	// The cluster is ready once the load balancer serves the endpoint.
 	setClusterReadyCondition(limacluster, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "The load balancer instance is running")
+
 	return ctrl.Result{}, nil
 }
 
 // createInstance provisions the load balancer instance backing the cluster.
-func (r *LimaClusterReconciler) createInstance(ctx context.Context, limacluster *infrav1alpha1.LimaCluster) (ctrl.Result, error) {
+func (r *LimaClusterReconciler) createInstance(ctx context.Context, limacluster *infrav1alpha1.LimaCluster, hostVMType string) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	lbName := LBInstanceName(limacluster)
 
@@ -180,10 +191,12 @@ func (r *LimaClusterReconciler) createInstance(ctx context.Context, limacluster 
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	networks, err := lbNetworks(limacluster.Spec.VMType)
+
+	networks, err := lbNetworks(limacluster.Spec.VMType, hostVMType)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
 	if err := r.Lima.Start(ctx, lbName, limactl.StartRequest{
 		TemplateYAML: string(templateYAML),
 		Flavor:       limactl.FlavorLB,
@@ -215,11 +228,13 @@ func (r *LimaClusterReconciler) lbConfig(ctx context.Context, cluster *clusterv1
 	}
 
 	backends := []lbBackend{}
+
 	for _, limamachine := range machines.Items {
 		for _, addr := range limamachine.Status.Addresses {
 			if addr.Type != clusterv1.MachineInternalIP {
 				continue
 			}
+
 			backends = append(backends, lbBackend{
 				Name:    limamachine.Name,
 				Address: addr.Address,
@@ -249,6 +264,7 @@ func renderHaproxyConfig(backends []lbBackend) (string, error) {
 			Weight:  1,
 		}
 	}
+
 	return loadbalancer.Config(data, loadbalancer.DefaultTemplate)
 }
 
@@ -264,21 +280,23 @@ func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 			NineP:      &infrav1alpha1.LimaNineP{Cache: new("none")},
 		}},
 		MountInotify: new(true),
-	})
+	}, nil)
 }
 
-// lbNetworks returns the Lima networks of the load balancer instance.
-func lbNetworks(vmType *string) ([]limatype.Network, error) {
-	y := &limatype.LimaYAML{
-		VMType: vmType,
-	}
-	networks, err := resolveNetworks(y)
+// lbNetworks returns the Lima networks of the load balancer instance,
+// resolving an unset vmType to hostVMType.
+func lbNetworks(vmType *string, hostVMType string) ([]limatype.Network, error) {
+	effective := cmp.Or(vmType, new(hostVMType))
+
+	networks, err := networksFor(vmType, hostVMType)
 	if err != nil {
 		return nil, err
 	}
-	if *y.VMType == limatype.VZ {
+
+	if *effective == limatype.VZ {
 		networks = append(networks, limatype.Network{VZNAT: new(true)})
 	}
+
 	return networks, nil
 }
 
@@ -290,6 +308,7 @@ func hostAccessNetwork(networks []limatype.Network) string {
 			return limactl.VZNATNetworkName
 		}
 	}
+
 	return limactl.SharedNetworkName
 }
 
@@ -311,6 +330,7 @@ func lbEndpointHost(lbName string, st *limactl.InstanceStatus, networks []limaty
 	if hostAccessNetwork(networks) == limactl.SharedNetworkName {
 		return lbFrontendIP(st, networks)
 	}
+
 	return lbHostname(lbName)
 }
 
@@ -319,6 +339,7 @@ func publishControlPlaneEndpoint(limacluster *infrav1alpha1.LimaCluster, host st
 	if limacluster.Spec.ControlPlaneEndpoint.Host == "" {
 		limacluster.Spec.ControlPlaneEndpoint.Host = host
 	}
+
 	if limacluster.Spec.ControlPlaneEndpoint.Port == 0 {
 		limacluster.Spec.ControlPlaneEndpoint.Port = lbPort
 	}
@@ -332,6 +353,7 @@ func setClusterReadyCondition(limacluster *infrav1alpha1.LimaCluster, status met
 		Reason:  reason,
 		Message: message,
 	})
+
 	if status == metav1.ConditionTrue {
 		limacluster.Status.Initialization.Provisioned = new(true)
 	}
@@ -356,14 +378,17 @@ func (r *LimaClusterReconciler) limaClustersForMachine(ctx context.Context, obj 
 	if !ok {
 		return nil
 	}
+
 	machine, err := util.GetOwnerMachine(ctx, r.Client, limamachine.ObjectMeta)
 	if err != nil || machine == nil {
 		return nil
 	}
+
 	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, machine.ObjectMeta)
 	if err != nil || cluster == nil || !cluster.Spec.InfrastructureRef.IsDefined() {
 		return nil
 	}
+
 	return []reconcile.Request{{
 		Namespace: cluster.Namespace, Name: cluster.Spec.InfrastructureRef.Name,
 	}}

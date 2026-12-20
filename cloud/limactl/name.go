@@ -28,8 +28,11 @@ const MaxInstanceNameLen = 63
 // SanitizeInstanceName derives a Lima instance name from a namespace and object name, matching lima-agent's constraint ^[a-z0-9][a-z0-9-]{0,62}$; over-long names are truncated and suffixed with a hash to stay unique.
 func SanitizeInstanceName(namespace, name string) string {
 	raw := strings.ToLower(namespace + "-" + name)
+
 	var builder strings.Builder
+
 	builder.Grow(len(raw))
+
 	for _, r := range raw {
 		switch {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
@@ -38,13 +41,16 @@ func SanitizeInstanceName(namespace, name string) string {
 			builder.WriteRune('-')
 		}
 	}
+
 	s := builder.String()
 	if s == "" || s[0] == '-' {
 		s = "l" + s
 	}
+
 	if len(s) > MaxInstanceNameLen {
 		sum := sha256.Sum256([]byte(raw))
 		s = s[:MaxInstanceNameLen-9] + "-" + hex.EncodeToString(sum[:])[:8]
 	}
+
 	return s
 }

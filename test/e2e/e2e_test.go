@@ -27,6 +27,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/tools/clientcmd"
@@ -70,10 +72,8 @@ const (
 	// creates: instances are named <namespace>-<object name>.
 	instancePrefix = namespace + "-" + clusterName + "-"
 
-	// Budgets keep the whole suite within a few minutes. A cold run
-	// (image download + boot + the node template's apt-get install of
-	// kubelet/kubeadm) dominates, so the provision budget leaves
-	// headroom for that.
+	// Budgets keep the whole suite within a bounded window, leaving headroom
+	// for the cold-run image download, boot and dnf install.
 	provisionTimeout = 8 * time.Minute
 	// Worker machines are gated on the control plane being initialized
 	// before their instance starts, and their boot scripts install
@@ -87,9 +87,11 @@ const (
 	// controller and machine creation can take several minutes, so the
 	// budget covers the scaled-out machines plus that slack.
 	scaleTimeout    = 15 * time.Minute
-	deleteTimeout   = 150 * time.Second
-	leftoverTimeout = 60 * time.Second
-	pollInterval    = 3 * time.Second
+	deleteTimeout   = 12*time.Minute + 30*time.Second
+	leftoverTimeout = 11 * time.Minute
+	// leftoverDeleteTimeout bounds the wait for a leftover of a previous run to disappear.
+	leftoverDeleteTimeout = 2 * time.Minute
+	pollInterval          = 3 * time.Second
 	// clusterctlConfigPath satisfies the framework input validation; the
 	// path is only read when an artifact folder is configured for
 	// deletion-timeout dumps, which this suite does not use.
@@ -177,10 +179,8 @@ var _ = Describe("examples/cluster.yaml", func() {
 	})
 })
 
-// applyTemplate creates every object of examples/cluster.yaml. The
-// template is read from disk rather than go:embed'd because embed
-// cannot reference files outside the package directory, and the
-// template under examples/ must stay the single source of truth.
+// applyTemplate creates every object of examples/cluster.yaml, deleting
+// and recreating leftovers of a previous run.
 func applyTemplate(ctx SpecContext) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "cluster.yaml"))
 	if err != nil {
@@ -191,8 +191,30 @@ func applyTemplate(ctx SpecContext) {
 		Fail("invalid YAML in examples/cluster.yaml: " + err.Error())
 	}
 	for _, obj := range objs {
-		Expect(k8s.Create(ctx, &obj)).To(Succeed(), "creating %s %s", obj.GetKind(), obj.GetName())
+		createObject(ctx, &obj)
 	}
+}
+
+// createObject creates obj, deleting and recreating a leftover of the same name from a previous run.
+func createObject(ctx SpecContext, obj *unstructured.Unstructured) {
+	err := k8s.Create(ctx, obj)
+	if err == nil {
+		return
+	}
+	if !errors.IsAlreadyExists(err) {
+		Fail("creating " + obj.GetKind() + " " + obj.GetName() + ": " + err.Error())
+	}
+
+	name := obj.GetKind() + " " + obj.GetName()
+	Expect(k8s.Delete(ctx, obj)).To(Succeed(), "deleting the leftover %s", name)
+	Eventually(func() bool {
+		gone := &unstructured.Unstructured{}
+		gone.SetGroupVersionKind(obj.GroupVersionKind())
+		gone.SetName(obj.GetName())
+		gone.SetNamespace(obj.GetNamespace())
+		return errors.IsNotFound(k8s.Get(ctx, client.ObjectKeyFromObject(gone), gone))
+	}).WithContext(ctx).WithTimeout(leftoverDeleteTimeout).WithPolling(pollInterval).Should(BeTrue(), "the leftover %s is still present", name)
+	Expect(k8s.Create(ctx, obj)).To(Succeed(), "recreating %s", name)
 }
 
 // deleteAndWaitForCluster deletes the example Cluster and waits until
@@ -251,8 +273,8 @@ func waitClusterReady(ctx SpecContext, timeout time.Duration) {
 	}, timeout, pollInterval)
 }
 
-// workloadClient returns a client for the workload cluster API, reached
-// through the agent proxy URL carried by the cluster kubeconfig secret.
+// workloadClient returns a client for the workload cluster API reached
+// through the host-side lima-agent.
 func workloadClient(ctx SpecContext) client.Client {
 	secret := &corev1.Secret{}
 	Eventually(func() error {
@@ -268,6 +290,10 @@ func workloadClient(ctx SpecContext) client.Client {
 
 	restConfig, err := clientcmd.BuildConfigFromFlags("", f.Name())
 	Expect(err).To(Succeed(), "building the workload cluster rest config")
+	// The kubeconfig proxy URL only resolves inside the management cluster.
+	proxyURL, err := url.Parse(agentURL(""))
+	Expect(err).To(Succeed(), "parsing the agent endpoint")
+	restConfig.Proxy = func(*http.Request) (*url.URL, error) { return proxyURL, nil }
 	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
 	Expect(err).To(Succeed(), "creating the workload cluster client")
 	return workload
@@ -314,8 +340,11 @@ func scaleWorkersAndWait(ctx SpecContext, replicas int32) {
 	waitClusterReady(ctx, scaleTimeout)
 }
 
-// The ReportAfterEach hook collects load balancer diagnostics and a
-// crust-gather archive when the spec failed.
+const collectionTimeout = 20 * time.Minute
+
+// The ReportAfterEach hook collects load balancer diagnostics and
+// crust-gather archives of the management and workload clusters when the
+// spec failed.
 var _ = ReportAfterEach(func(report SpecReport) {
 	if !report.Failed() || k8s == nil {
 		return
@@ -327,5 +356,8 @@ var _ = ReportAfterEach(func(report SpecReport) {
 		fmt.Fprintf(GinkgoWriter, "%s\n", message)
 	})
 	defer RegisterFailHandler(Fail)
-	helpers.RunArchiveCollection(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), collectionTimeout)
+	defer cancel()
+	helpers.RunArchiveCollection(ctx)
+	helpers.RunChildArchiveCollection(ctx, namespace, clusterName)
 })

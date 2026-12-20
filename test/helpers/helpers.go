@@ -16,15 +16,16 @@ import (
 
 	"github.com/caarlos0/env/v11"
 	. "github.com/onsi/gomega"
-
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
+	capiutilsecret "sigs.k8s.io/cluster-api/util/secret"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
@@ -41,6 +42,10 @@ const (
 
 	// collectorNamespace is the namespace the crust-gather release is installed into.
 	collectorNamespace = "default"
+
+	// childReleaseName is the crust-gather release name of the workload
+	// cluster collection.
+	childReleaseName = "crust-gather-child"
 )
 
 var archiveReferenceSanitizer = strings.NewReplacer("&&", "-", "||", "-")
@@ -56,53 +61,16 @@ type archiveConfig struct {
 	GitHubToken string `env:"GITHUB_TOKEN"`
 }
 
-// RunArchiveCollection collects the cluster state archive with crust-gather
-// and pushes it to the OCI reference built from the environment variables.
-func RunArchiveCollection(ctx context.Context, prefix ...string) {
-	log.Print("Collecting debug archive")
-
+// archivePlan parses the collection configuration and builds the archive
+// reference; it reports false when collection is disabled.
+func archivePlan(prefix []string) (archiveConfig, string, bool) {
 	cfg, err := env.ParseAs[archiveConfig]()
 	Expect(err).NotTo(HaveOccurred(), "failed to parse collection configuration")
 
 	if cfg.RunName == "" {
 		log.Print("RUN_NAME environment variable must be set to collect archive")
-		return
+		return cfg, "", false
 	}
-
-	kubeconfigPath := cmp.Or(cfg.Kubeconfig, clientcmd.RecommendedHomeFile)
-	helmEnv := helmcli.New()
-	helmEnv.SetNamespace(collectorNamespace)
-	helmFlags, ok := helmEnv.RESTClientGetter().(*genericclioptions.ConfigFlags)
-	Expect(ok).To(BeTrue(), "failed to construct Helm REST client")
-	helmEnv.KubeConfig = kubeconfigPath
-
-	helmConfigFlags := &genericclioptions.ConfigFlags{
-		Namespace:    ptr.To(collectorNamespace),
-		KubeConfig:   ptr.To(kubeconfigPath),
-		WrapConfigFn: helmFlags.WrapConfigFn,
-	}
-	actionConfig := &action.Configuration{}
-	Expect(actionConfig.Init(helmConfigFlags, collectorNamespace, "secret", func(string, ...interface{}) {})).
-		To(Succeed(), "failed to initialize Helm action configuration")
-
-	registryClient, err := helmregistry.NewClient()
-	Expect(err).NotTo(HaveOccurred(), "failed to create Helm registry client")
-	actionConfig.RegistryClient = registryClient
-
-	// A release left over from a previous failed run blocks a new install.
-	uninstall := action.NewUninstall(actionConfig)
-	_, _ = uninstall.Run("crust-gather")
-
-	install := action.NewInstall(actionConfig)
-	install.Timeout = 15 * time.Minute
-	install.ReleaseName = "crust-gather"
-	install.Namespace = collectorNamespace
-	install.SetRegistryClient(registryClient)
-
-	chartPath, err := install.LocateChart(crustGatherChartName, helmEnv)
-	Expect(err).NotTo(HaveOccurred(), "failed to locate crust gather chart")
-	chart, err := loader.Load(chartPath)
-	Expect(err).NotTo(HaveOccurred(), "failed to load crust gather chart")
 
 	testPackage := archiveReferenceSanitizer.Replace(cmp.Or(cfg.TestPackage, cfg.TestRunner))
 	runName := archiveReferenceSanitizer.Replace(cfg.RunName)
@@ -118,26 +86,195 @@ func RunArchiveCollection(ctx context.Context, prefix ...string) {
 		reference += "-" + prefix
 	}
 
-	log.Printf("collecting cluster archive: reference=%s", reference)
+	return cfg, reference, true
+}
 
-	logMonitor, stopLogMonitor := startCrustGatherLogMonitor(ctx, kubeconfigPath)
-	defer stopLogMonitor()
+// ociAuthValues builds the chart values carrying the optional OCI push
+// credentials; without them the chart only gathers.
+func ociAuthValues(cfg archiveConfig) map[string]interface{} {
+	values := map[string]interface{}{}
 
-	values := map[string]interface{}{"reference": reference}
-	// Push credentials are optional; without them the chart only gathers.
 	if cfg.GitHubActor != "" {
 		values["username"] = cfg.GitHubActor
 	}
+
 	if cfg.GitHubToken != "" {
 		values["password"] = cfg.GitHubToken
 	}
 
-	if _, err = install.RunWithContext(ctx, chart, values); err != nil {
-		log.Printf("failed to run collection: %v", err)
+	return values
+}
+
+// RunArchiveCollection collects the cluster state archive with crust-gather
+// and pushes it to the OCI reference built from the environment variables.
+func RunArchiveCollection(ctx context.Context, prefix ...string) {
+	log.Print("Collecting debug archive")
+
+	cfg, reference, ok := archivePlan(prefix)
+	if !ok {
+		return
+	}
+
+	kubeconfigPath := cmp.Or(cfg.Kubeconfig, clientcmd.RecommendedHomeFile)
+
+	logMonitor, stopLogMonitor := startCrustGatherLogMonitor(ctx, kubeconfigPath)
+	defer stopLogMonitor()
+
+	log.Printf("collecting cluster archive: reference=%s", reference)
+
+	values := ociAuthValues(cfg)
+	values["reference"] = reference
+
+	if err := installCrustGatherChart(ctx, kubeconfigPath, "crust-gather", values); err != nil {
 		Expect(err).NotTo(HaveOccurred(), "failed to run crust gather for reference %s\n%s\n", reference, logMonitor.Snapshot())
 	}
 
 	log.Printf("archive collected successfully: reference=%s", reference)
+}
+
+// RunChildArchiveCollection collects the workload cluster state by
+// installing crust-gather into the child cluster itself, through the
+// kubeconfig stored in its CAPI kubeconfig secret. It is a no-op when the
+// secret is absent.
+func RunChildArchiveCollection(ctx context.Context, clusterNamespace, clusterName string) {
+	log.Print("Collecting workload debug archive")
+
+	cfg, reference, ok := archivePlan(nil)
+	if !ok {
+		return
+	}
+
+	kubeconfigPath := cmp.Or(cfg.Kubeconfig, clientcmd.RecommendedHomeFile)
+
+	crClient, _, err := newClusterClient(kubeconfigPath)
+	Expect(err).NotTo(HaveOccurred(), "failed to create client for the workload kubeconfig secret")
+
+	clusterKey := client.ObjectKey{Namespace: clusterNamespace, Name: clusterName}
+
+	secret, err := capiutilsecret.Get(ctx, crClient, clusterKey, capiutilsecret.Kubeconfig)
+	if apierrors.IsNotFound(err) {
+		log.Print("workload kubeconfig secret not found; skipping the workload archive collection")
+		return
+	}
+
+	Expect(err).NotTo(HaveOccurred(), "failed to get the workload kubeconfig secret")
+
+	childKubeconfig, ok := secret.Data[capiutilsecret.KubeconfigDataName]
+	Expect(ok).To(BeTrue(), "workload kubeconfig secret carries no %q data key", capiutilsecret.KubeconfigDataName)
+
+	childKubeconfigPath, err := writeTempKubeconfig(childKubeconfig)
+	Expect(err).NotTo(HaveOccurred(), "failed to write the workload kubeconfig")
+
+	defer func() { _ = os.Remove(childKubeconfigPath) }()
+
+	childReference := reference + "-child"
+	log.Printf("collecting workload cluster archive: reference=%s", childReference)
+
+	values := ociAuthValues(cfg)
+	values["reference"] = childReference
+
+	if err := installCrustGatherChart(ctx, childKubeconfigPath, childReleaseName, values); err != nil {
+		Expect(err).NotTo(HaveOccurred(), "failed to run crust gather for workload reference %s", childReference)
+	}
+
+	log.Printf("workload cluster archive collected successfully: reference=%s", childReference)
+}
+
+// writeTempKubeconfig writes the kubeconfig bytes into a temporary file and
+// returns its path.
+func writeTempKubeconfig(kubeconfig []byte) (string, error) {
+	f, err := os.CreateTemp("", "lima-workload-kubeconfig-*")
+	if err != nil {
+		return "", err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	if _, err := f.Write(kubeconfig); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+
+	return f.Name(), nil
+}
+
+// installCrustGatherChart installs the crust-gather chart into the cluster
+// of the kubeconfig as a one-shot job, after removing any release left over
+// from a previous run.
+func installCrustGatherChart(ctx context.Context, kubeconfigPath, releaseName string, values map[string]interface{}) error {
+	helmEnv := helmcli.New()
+	helmEnv.SetNamespace(collectorNamespace)
+
+	helmFlags, ok := helmEnv.RESTClientGetter().(*genericclioptions.ConfigFlags)
+	if !ok {
+		return fmt.Errorf("failed to construct Helm REST client")
+	}
+
+	helmEnv.KubeConfig = kubeconfigPath
+
+	helmConfigFlags := &genericclioptions.ConfigFlags{
+		Namespace:    ptr.To(collectorNamespace),
+		KubeConfig:   ptr.To(kubeconfigPath),
+		WrapConfigFn: helmFlags.WrapConfigFn,
+	}
+
+	actionConfig := &action.Configuration{}
+	if err := actionConfig.Init(helmConfigFlags, collectorNamespace, "secret", func(string, ...interface{}) {}); err != nil {
+		return fmt.Errorf("failed to initialize Helm action configuration: %w", err)
+	}
+
+	registryClient, err := helmregistry.NewClient()
+	if err != nil {
+		return fmt.Errorf("failed to create Helm registry client: %w", err)
+	}
+
+	actionConfig.RegistryClient = registryClient
+
+	uninstall := action.NewUninstall(actionConfig)
+	_, _ = uninstall.Run(releaseName)
+
+	install := action.NewInstall(actionConfig)
+	install.Timeout = 15 * time.Minute
+	install.ReleaseName = releaseName
+	install.Namespace = collectorNamespace
+	install.SetRegistryClient(registryClient)
+
+	chartPath, err := install.LocateChart(crustGatherChartName, helmEnv)
+	if err != nil {
+		return fmt.Errorf("failed to locate crust gather chart: %w", err)
+	}
+
+	chart, err := loader.Load(chartPath)
+	if err != nil {
+		return fmt.Errorf("failed to load crust gather chart: %w", err)
+	}
+
+	if _, err := install.RunWithContext(ctx, chart, values); err != nil {
+		return fmt.Errorf("failed to run collection: %w", err)
+	}
+
+	return nil
+}
+
+// newClusterClient builds the controller-runtime client and the clientset
+// for the kubeconfig.
+func newClusterClient(kubeconfigPath string) (client.Client, kubernetes.Interface, error) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return nil, nil, fmt.Errorf("failed to register Kubernetes scheme: %w", err)
+	}
+
+	config, err := clientcmd.BuildConfigFromFlags("", kubeconfigPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to build kube config: %w", err)
+	}
+
+	crClient, err := client.New(config, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create controller-runtime client: %w", err)
+	}
+
+	return crClient, kubernetes.NewForConfigOrDie(config), nil
 }
 
 type collectorLogMonitor struct {
@@ -154,19 +291,13 @@ type collectorLogSnapshot struct {
 // startCrustGatherLogMonitor tails the crust-gather job pod logs in the
 // background so a failed collection can be reported with them.
 func startCrustGatherLogMonitor(ctx context.Context, kubeconfigPath string) (*collectorLogMonitor, context.CancelFunc) {
-	scheme := runtime.NewScheme()
-	Expect(clientgoscheme.AddToScheme(scheme)).To(Succeed(), "failed to register Kubernetes scheme for crust-gather logs")
-
-	config, err := clientcmd.BuildConfigFromFlags("", kubeconfigPath)
-	Expect(err).NotTo(HaveOccurred(), "failed to build kube config for crust-gather pod logs")
-
-	crClient, err := client.New(config, client.Options{Scheme: scheme})
+	crClient, clientset, err := newClusterClient(kubeconfigPath)
 	Expect(err).NotTo(HaveOccurred(), "failed to create controller-runtime client for crust-gather logs")
 
 	ctx, cancel := context.WithCancel(ctx)
 	logMonitor := &collectorLogMonitor{
 		crClient:  crClient,
-		clientset: kubernetes.NewForConfigOrDie(config),
+		clientset: clientset,
 	}
 	logMonitor.snapshot.Store(collectorLogSnapshot{})
 
@@ -195,10 +326,13 @@ func (m *collectorLogMonitor) collect(ctx context.Context) {
 	if err != nil {
 		snapshot := m.currentSnapshot()
 		snapshot.err = err
+
 		if logs != "" {
 			snapshot.logs = logs
 		}
+
 		m.snapshot.Store(snapshot)
+
 		return
 	}
 
@@ -231,6 +365,7 @@ func (m *collectorLogMonitor) Snapshot() string {
 
 func (m *collectorLogMonitor) fetchLatestLogs(ctx context.Context) (string, error) {
 	pods := &corev1.PodList{}
+
 	err := m.crClient.List(ctx, pods, client.MatchingLabels{"job-name": "crust-gather"})
 	if err != nil {
 		return "", fmt.Errorf("failed to list crust-gather job pods: %w", err)
@@ -287,6 +422,7 @@ func getPodLogs(ctx context.Context, clientset kubernetes.Interface, namespace, 
 	if err != nil {
 		return nil, err
 	}
+
 	defer func() { _ = stream.Close() }()
 
 	return io.ReadAll(stream)
@@ -321,10 +457,12 @@ echo "=== listening ==="; ss -ltnp || true`
 func RunDiagnostics(lbName string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+
 	if err := os.MkdirAll(diagnosticsDir, 0o755); err != nil {
 		log.Printf("diagnostics: cannot create the logs directory: %v", err)
 		return
 	}
+
 	writeDiagnostic("lb-configs.txt", hostLBConfigs())
 	writeDiagnostic("host-network.txt", runCommands(ctx,
 		[]string{"ip", "-br", "addr"},
@@ -339,18 +477,22 @@ func RunDiagnostics(lbName string) {
 // hostLBConfigs reads the host-side HAProxy config of every instance.
 func hostLBConfigs() []byte {
 	data := []byte{}
+
 	matches, err := filepath.Glob(filepath.Join(limactl.LBConfigDir, "*", "haproxy.cfg"))
 	if err != nil {
 		log.Printf("diagnostics: cannot glob the load balancer configs: %v", err)
 	}
+
 	for _, path := range matches {
 		cfg, err := os.ReadFile(path)
 		if err != nil {
 			data = append(data, fmt.Sprintf("=== %s ===\nerror: %v\n", path, err)...)
 			continue
 		}
+
 		data = append(data, fmt.Sprintf("=== %s ===\n%s\n", filepath.Base(filepath.Dir(path)), cfg)...)
 	}
+
 	return data
 }
 
@@ -358,16 +500,21 @@ func hostLBConfigs() []byte {
 // 60s budget.
 func runCommands(ctx context.Context, commands ...[]string) []byte {
 	data := []byte{}
+
 	for _, args := range commands {
 		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		out, err := exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
+
 		cancel()
+
 		if err != nil {
 			data = append(data, fmt.Appendf(nil, "$ %s\nerror: %v\n%s\n", strings.Join(args, " "), err, out)...)
 			continue
 		}
+
 		data = append(data, fmt.Appendf(nil, "$ %s\n%s\n", strings.Join(args, " "), out)...)
 	}
+
 	return data
 }
 
@@ -378,5 +525,6 @@ func writeDiagnostic(name string, data []byte) {
 		log.Printf("diagnostics: cannot write %s: %v", path, err)
 		return
 	}
-	log.Printf("diagnostics: wrote %s (%d bytes)", path, len(data))
+
+	log.Printf("diagnostics: wrote %s (%d bytes)", name, len(data))
 }

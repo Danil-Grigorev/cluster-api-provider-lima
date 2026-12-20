@@ -9,7 +9,7 @@ spec:
   clusterNetwork:
     pods:
       cidrBlocks:
-      - 192.168.0.0/16
+      - 10.244.0.0/16
     services:
       cidrBlocks:
       - 10.128.0.0/12
@@ -58,9 +58,12 @@ metadata:
   name: quick-start-vm
   namespace: default
 spec:
+  paramMappings:
+    # Resolved from the contract object pointed at by the cluster's controlPlaneRef.
+    kubernetesVersion: controlPlane.spec.version
   template:
     base:
-    - template:_images/ubuntu-lts
+    - template:fedora-45
     # Derived from lima's templates/k8s.yaml with the standalone
     # cluster setup (kubeadm init/join, flannel, kubeconfig export)
     # removed; the CAPI KubeadmConfig bootstrap provisions own
@@ -74,7 +77,9 @@ spec:
       script: |
         #!/bin/bash
         set -eux -o pipefail
-        RELEASE=v1.37
+        RELEASE={{ .Param.kubernetesVersion }}
+        # pkgs.k8s.io repos are keyed by minor version only (v1.37), trim the patch part.
+        RELEASE=$(echo "$RELEASE" | cut -d. -f1,2)
         # Kernel prerequisites
         cat <<EOF | tee /etc/modules-load.d/containerd.conf
         overlay
@@ -88,16 +93,19 @@ spec:
         net.bridge.bridge-nf-call-ip6tables = 1
         EOF
         sysctl --system
-        # kubeadm + kubelet from the pkgs.k8s.io apt repo
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get update
-        apt-get install -y --no-upgrade ca-certificates curl gnupg
-        echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/${RELEASE}/deb/ /" \
-          | tee /etc/apt/sources.list.d/kubernetes.list
-        curl -fsSL "https://pkgs.k8s.io/core:/stable:/${RELEASE}/deb/Release.key" \
-          | gpg --yes --batch --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
-        apt-get update
-        apt-get install -y kubelet kubeadm && apt-mark hold kubelet kubeadm
+        # Disable swap: kubelet refuses to start with swap on and Fedora enables zram swap by default.
+        swapoff -a
+        : >/etc/systemd/zram-generator.conf
+        # kubeadm + kubelet from the pkgs.k8s.io rpm repo
+        cat <<EOF | tee /etc/yum.repos.d/kubernetes.repo
+        [kubernetes]
+        name=Kubernetes
+        baseurl=https://pkgs.k8s.io/core:/stable:/${RELEASE}/rpm/
+        enabled=1
+        gpgcheck=1
+        gpgkey=https://pkgs.k8s.io/core:/stable:/${RELEASE}/rpm/repodata/repomd.xml.key
+        EOF
+        dnf install -y kubelet kubeadm
         # Enabled but not started: without /var/lib/kubelet/config.yaml
         # it would crash-loop until the CAPI bootstrap provisions run
         # (upstream uses `enable --now`; harmless there, noise here).
@@ -322,7 +330,7 @@ data:
             # Pod CIDR matching the Cluster's clusterNetwork.pods.cidrBlocks.
             # REF: https://github.com/kubernetes-sigs/kind/blob/3dbeb894e3092a336ab4278d3823e73a1d66aff7/images/kindnetd/cmd/kindnetd/main.go#L149-L175
             - name: POD_SUBNET
-              value: '192.168.0.0/16'
+              value: '10.244.0.0/16'
             volumeMounts:
             - name: cni-cfg
               mountPath: /etc/cni/net.d
