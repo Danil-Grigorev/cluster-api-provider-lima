@@ -19,7 +19,9 @@ package controllers
 import (
 	"context"
 	"errors"
+	"runtime"
 
+	"github.com/pbnjay/memory"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/cluster-api/util/patch"
@@ -60,36 +62,48 @@ func (r *LimaMachineTemplateReconciler) Reconcile(ctx context.Context, limamachi
 		}
 	}()
 
-	limamachinetemplate.Status.Capacity = templateCapacity(limamachinetemplate)
-	limamachinetemplate.Status.NodeInfo = r.templateNodeInfo(ctx, limamachinetemplate)
+	vmTemplate := r.vmTemplateFor(ctx, limamachinetemplate)
+	limamachinetemplate.Status.Capacity = templateCapacity(limamachinetemplate, vmTemplate)
+	limamachinetemplate.Status.NodeInfo = templateNodeInfo(vmTemplate)
 
 	return ctrl.Result{}, nil
 }
 
 // templateCapacity computes the resource capacity of machines created from
-// the template.
-func templateCapacity(limamachinetemplate *infrav1alpha1.LimaMachineTemplate) corev1.ResourceList {
+// the template: machine resources, then the VM template, then Lima defaults.
+func templateCapacity(limamachinetemplate *infrav1alpha1.LimaMachineTemplate, vmTemplate *infrav1alpha1.LimaVMTemplate) corev1.ResourceList {
 	resources := limamachinetemplate.Spec.Template.Spec.Resources
-	capacity := corev1.ResourceList{
-		corev1.ResourceCPU: *resource.NewQuantity(int64(resources.CPUs), resource.DecimalSI),
+
+	cpus := int64(resources.CPUs)
+	if cpus <= 0 {
+		cpus = vmTemplateCPUs(vmTemplate)
 	}
 
-	if resources.Memory != nil {
-		capacity[corev1.ResourceMemory] = *resources.Memory
+	capacity := corev1.ResourceList{
+		corev1.ResourceCPU: *resource.NewQuantity(cpus, resource.DecimalSI),
 	}
+
+	mem := resources.Memory
+	if mem == nil {
+		mem = vmTemplateMemory(vmTemplate)
+	}
+
+	capacity[corev1.ResourceMemory] = *mem
 
 	return capacity
 }
 
 // templateNodeInfo resolves the node info of machines created from the
 // template: the architecture comes from the referenced LimaVMTemplate,
-// defaulting to amd64.
-func (r *LimaMachineTemplateReconciler) templateNodeInfo(ctx context.Context, limamachinetemplate *infrav1alpha1.LimaMachineTemplate) infrav1alpha1.NodeInfo {
-	arch := infrav1alpha1.ArchitectureAmd64
+// defaulting to the host architecture like Lima does.
+func templateNodeInfo(vmTemplate *infrav1alpha1.LimaVMTemplate) infrav1alpha1.NodeInfo {
+	arch := hostArch()
 
-	if vmTemplate := r.vmTemplateFor(ctx, limamachinetemplate); vmTemplate != nil && vmTemplate.Spec.Template.Arch != nil {
+	if vmTemplate != nil && vmTemplate.Spec.Template.Arch != nil {
 		if *vmTemplate.Spec.Template.Arch == "aarch64" {
 			arch = infrav1alpha1.ArchitectureArm64
+		} else {
+			arch = infrav1alpha1.ArchitectureAmd64
 		}
 	}
 
@@ -115,6 +129,53 @@ func (r *LimaMachineTemplateReconciler) vmTemplateFor(ctx context.Context, limam
 	}
 
 	return vmTemplate
+}
+
+// vmTemplateCPUs returns the CPU count from the VM template, or the Lima
+// built-in default when unset.
+func vmTemplateCPUs(vmTemplate *infrav1alpha1.LimaVMTemplate) int64 {
+	if vmTemplate != nil && vmTemplate.Spec.Template.CPUs != nil {
+		return int64(*vmTemplate.Spec.Template.CPUs)
+	}
+
+	return defaultCPUs()
+}
+
+// vmTemplateMemory returns the memory from the VM template, or the Lima
+// built-in default when unset.
+func vmTemplateMemory(vmTemplate *infrav1alpha1.LimaVMTemplate) *resource.Quantity {
+	if vmTemplate != nil && vmTemplate.Spec.Template.Memory != nil {
+		return vmTemplate.Spec.Template.Memory
+	}
+
+	const limit = 4 * 1024 * 1024 * 1024
+
+	half := int64(memory.TotalMemory()) / 2
+	if half > limit {
+		half = limit
+	}
+
+	return resource.NewQuantity(half, resource.BinarySI)
+}
+
+// defaultCPUs mirrors Lima's built-in CPU default: min(host CPUs, 4).
+func defaultCPUs() int64 {
+	const limit = 4
+	if host := int64(runtime.NumCPU()); host < limit {
+		return host
+	}
+
+	return limit
+}
+
+// hostArch maps the host architecture to a provider architecture, mirroring
+// Lima's ResolveArch for unset values.
+func hostArch() infrav1alpha1.Architecture {
+	if runtime.GOARCH == "arm64" {
+		return infrav1alpha1.ArchitectureArm64
+	}
+
+	return infrav1alpha1.ArchitectureAmd64
 }
 
 // SetupWithManager watches LimaMachineTemplate objects.

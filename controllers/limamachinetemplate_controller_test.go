@@ -98,7 +98,7 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(tmpl), fetched)).To(Succeed())
 		Expect(fetched.Status.Capacity.Cpu().Value()).To(BeNumerically("==", 1))
 		Expect(fetched.Status.Capacity.Memory().Equal(resource.MustParse("1Gi"))).To(BeTrue())
-		Expect(fetched.Status.NodeInfo.Architecture).To(Equal(infrav1alpha1.ArchitectureAmd64))
+		Expect(fetched.Status.NodeInfo.Architecture).To(Equal(hostArch()))
 		Expect(fetched.Status.NodeInfo.OperatingSystem).To(Equal("linux"))
 	})
 
@@ -134,7 +134,7 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 		Expect(fetched.Status.NodeInfo.Architecture).To(Equal(infrav1alpha1.ArchitectureAmd64))
 	})
 
-	It("defaults the architecture to amd64 when the VM template is missing", func(ctx context.Context) {
+	It("defaults the architecture to the host architecture when the VM template is missing", func(ctx context.Context) {
 		tmpl := machineTemplate(infrav1alpha1.LimaMachineResources{
 			CPUs:   2,
 			Memory: ptr.To(resource.MustParse("4Gi")),
@@ -146,7 +146,7 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 
 		fetched := &infrav1alpha1.LimaMachineTemplate{}
 		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(tmpl), fetched)).To(Succeed())
-		Expect(fetched.Status.NodeInfo.Architecture).To(Equal(infrav1alpha1.ArchitectureAmd64))
+		Expect(fetched.Status.NodeInfo.Architecture).To(Equal(hostArch()))
 	})
 
 	It("leaves the status untouched when it already matches the spec", func(ctx context.Context) {
@@ -159,7 +159,7 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 			corev1.ResourceMemory: resource.MustParse("1Gi"),
 		}
 		tmpl.Status.NodeInfo = infrav1alpha1.NodeInfo{
-			Architecture:    infrav1alpha1.ArchitectureAmd64,
+			Architecture:    hostArch(),
 			OperatingSystem: "linux",
 		}
 		Expect(k8s.Create(ctx, tmpl)).To(Succeed())
@@ -171,5 +171,23 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 		fetched := &infrav1alpha1.LimaMachineTemplate{}
 		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(tmpl), fetched)).To(Succeed())
 		Expect(fetched.ResourceVersion).To(Equal(resourceVersion))
+	})
+
+	It("falls back to the VM template resources when the machine resources are unset", func(ctx context.Context) {
+		vmTmpl := vmTemplate(nil)
+		vmTmpl.Spec.Template.CPUs = ptr.To(int32(8))
+		vmTmpl.Spec.Template.Memory = ptr.To(resource.MustParse("8Gi"))
+		Expect(k8s.Create(ctx, vmTmpl)).To(Succeed())
+
+		tmpl := machineTemplate(infrav1alpha1.LimaMachineResources{}, &corev1.ObjectReference{Name: "test-vm"})
+		Expect(k8s.Create(ctx, tmpl)).To(Succeed())
+
+		_, err := r.Reconcile(ctx, tmpl)
+		Expect(err).NotTo(HaveOccurred())
+
+		fetched := &infrav1alpha1.LimaMachineTemplate{}
+		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(tmpl), fetched)).To(Succeed())
+		Expect(fetched.Status.Capacity.Cpu().Value()).To(BeNumerically("==", 8))
+		Expect(fetched.Status.Capacity.Memory().Equal(resource.MustParse("8Gi"))).To(BeTrue())
 	})
 })
