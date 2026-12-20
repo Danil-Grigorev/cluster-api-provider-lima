@@ -18,11 +18,15 @@ package controllers
 
 import (
 	"context"
+	"errors"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
@@ -45,21 +49,19 @@ type LimaMachineTemplateReconciler struct {
 // Reconcile keeps the capacity and node info status of the template in sync
 // with its spec.
 func (r *LimaMachineTemplateReconciler) Reconcile(ctx context.Context, limamachinetemplate *infrav1alpha1.LimaMachineTemplate) (ctrl.Result, error) {
-	capacity := templateCapacity(limamachinetemplate)
-	nodeInfo := r.templateNodeInfo(ctx, limamachinetemplate)
-
-	if capacitiesEqual(limamachinetemplate.Status.Capacity, capacity) &&
-		limamachinetemplate.Status.NodeInfo == nodeInfo {
-		return ctrl.Result{}, nil
-	}
-
-	patch := client.MergeFrom(limamachinetemplate.DeepCopy())
-	limamachinetemplate.Status.Capacity = capacity
-	limamachinetemplate.Status.NodeInfo = nodeInfo
-
-	if err := r.Status().Patch(ctx, limamachinetemplate, patch); err != nil {
+	helper, err := patch.NewHelper(limamachinetemplate, r.Client)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
+
+	defer func() {
+		if patchErr := helper.Patch(ctx, limamachinetemplate); patchErr != nil {
+			err = errors.Join(err, patchErr)
+		}
+	}()
+
+	limamachinetemplate.Status.Capacity = templateCapacity(limamachinetemplate)
+	limamachinetemplate.Status.NodeInfo = r.templateNodeInfo(ctx, limamachinetemplate)
 
 	return ctrl.Result{}, nil
 }
@@ -115,26 +117,9 @@ func (r *LimaMachineTemplateReconciler) vmTemplateFor(ctx context.Context, limam
 	return vmTemplate
 }
 
-// capacitiesEqual reports whether two resource capacity lists hold equal
-// quantities.
-func capacitiesEqual(a, b corev1.ResourceList) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for name, quantity := range a {
-		other, ok := b[name]
-		if !ok || !quantity.Equal(other) {
-			return false
-		}
-	}
-
-	return true
-}
-
 // SetupWithManager watches LimaMachineTemplate objects.
 func (r *LimaMachineTemplateReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&infrav1alpha1.LimaMachineTemplate{}).
+		For(&infrav1alpha1.LimaMachineTemplate{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Complete(reconcile.AsReconciler(r.Client, r))
 }
