@@ -1,4 +1,39 @@
 apiVersion: cluster.x-k8s.io/v1beta2
+kind: ClusterClass
+metadata:
+  name: quick-start
+  namespace: default
+spec:
+  controlPlane:
+    templateRef:
+      apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+      kind: KubeadmControlPlaneTemplate
+      name: quick-start-control-plane
+    machineInfrastructure:
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: LimaMachineTemplate
+        name: quick-start-control-plane
+  infrastructure:
+    templateRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+      kind: LimaClusterTemplate
+      name: quick-start
+  workers:
+    machineDeployments:
+    - class: worker
+      bootstrap:
+        templateRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+          kind: KubeadmConfigTemplate
+          name: quick-start-worker
+      infrastructure:
+        templateRef:
+          apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+          kind: LimaMachineTemplate
+          name: quick-start-worker
+---
+apiVersion: cluster.x-k8s.io/v1beta2
 kind: Cluster
 metadata:
   name: quick-start
@@ -13,44 +48,27 @@ spec:
     services:
       cidrBlocks:
       - 10.128.0.0/12
-  controlPlaneRef:
-    apiGroup: controlplane.cluster.x-k8s.io
-    kind: KubeadmControlPlane
-    name: quick-start-control-plane
-  infrastructureRef:
-    apiGroup: infrastructure.cluster.x-k8s.io
-    kind: LimaCluster
-    name: quick-start
+  topology:
+    classRef:
+      name: quick-start
+    version: v1.37.4
+    controlPlane:
+      replicas: 1
+    workers:
+      machineDeployments:
+      - class: worker
+        name: md-0
+        replicas: 1
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
-kind: LimaCluster
+kind: LimaClusterTemplate
 metadata:
   name: quick-start
   namespace: default
-spec: {}
----
-apiVersion: controlplane.cluster.x-k8s.io/v1beta2
-kind: KubeadmControlPlane
-metadata:
-  name: quick-start-control-plane
-  namespace: default
 spec:
-  replicas: 1
-  version: v1.37.4
-  machineTemplate:
+  template:
     spec:
-      infrastructureRef:
-        apiGroup: infrastructure.cluster.x-k8s.io
-        kind: LimaMachineTemplate
-        name: quick-start-control-plane
-  kubeadmConfigSpec:
-    initConfiguration:
-      nodeRegistration:
-        kubeletExtraArgs:
-        - name: node-labels
-          value: ingress-ready=true
-    preKubeadmCommands:
-    - echo "Hello, from Lima!"
+      vmType: qemu
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaVMTemplate
@@ -62,6 +80,7 @@ spec:
     # Resolved from the contract object pointed at by the cluster's controlPlaneRef.
     kubernetesVersion: controlPlane.spec.version
   template:
+    vmType: qemu
     base:
     - template:fedora-45
     # Derived from lima's templates/k8s.yaml with the standalone
@@ -144,6 +163,43 @@ spec:
         fi
       hint: |
         See "/var/log/cloud-init-output.log" in the guest
+    - description: "containerd to be running"
+      script: |
+        #!/bin/bash
+        set -eux -o pipefail
+        if ! timeout 60s bash -c "until systemctl is-active --quiet containerd; do sleep 3; done"; then
+          echo >&2 "containerd is not running yet"
+          exit 1
+        fi
+      hint: |
+        See "/var/log/cloud-init-output.log" in the guest
+    - description: "kubelet to be enabled"
+      script: |
+        #!/bin/bash
+        set -eux -o pipefail
+        if ! timeout 30s bash -c "until systemctl is-enabled --quiet kubelet; do sleep 3; done"; then
+          echo >&2 "kubelet is not enabled yet"
+          exit 1
+        fi
+      hint: |
+        See "/var/log/cloud-init-output.log" in the guest
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlaneTemplate
+metadata:
+  name: quick-start-control-plane
+  namespace: default
+spec:
+  template:
+    spec:
+      kubeadmConfigSpec:
+        initConfiguration:
+          nodeRegistration:
+            kubeletExtraArgs:
+            - name: node-labels
+              value: ingress-ready=true
+        preKubeadmCommands:
+        - echo "Hello, from Lima!"
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaMachineTemplate
@@ -161,30 +217,6 @@ spec:
         cpus: 2
         memory: 2Gi
         disk: 20Gi
----
-apiVersion: cluster.x-k8s.io/v1beta2
-kind: MachineDeployment
-metadata:
-  name: quick-start-md-0
-  namespace: default
-spec:
-  clusterName: quick-start
-  replicas: 1
-  selector:
-    matchLabels: {}
-  template:
-    spec:
-      clusterName: quick-start
-      version: v1.37.4
-      infrastructureRef:
-        apiGroup: infrastructure.cluster.x-k8s.io
-        kind: LimaMachineTemplate
-        name: quick-start-worker
-      bootstrap:
-        configRef:
-          apiGroup: bootstrap.cluster.x-k8s.io
-          kind: KubeadmConfigTemplate
-          name: quick-start-worker
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaMachineTemplate
@@ -253,21 +285,21 @@ data:
         resourceNames:
         - kindnet
       - apiGroups:
-          - ""
+        - ""
         resources:
-          - nodes
-          - pods
-          - namespaces
+        - nodes
+        - pods
+        - namespaces
         verbs:
-          - list
-          - watch
+        - list
+        - watch
       - apiGroups:
-         - "networking.k8s.io"
+        - "networking.k8s.io"
         resources:
-          - networkpolicies
+        - networkpolicies
         verbs:
-          - list
-          - watch
+        - list
+        - watch
     ---
     kind: ClusterRoleBinding
     apiVersion: rbac.authorization.k8s.io/v1
@@ -301,6 +333,7 @@ data:
       selector:
         matchLabels:
           app: kindnet
+          tier: node
       template:
         metadata:
           labels:
@@ -336,10 +369,6 @@ data:
               mountPath: /etc/cni/net.d
             - name: xtables-lock
               mountPath: /run/xtables.lock
-              readOnly: false
-            - name: lib-modules
-              mountPath: /lib/modules
-              readOnly: true
             resources:
               requests:
                 cpu: "100m"

@@ -144,3 +144,8 @@ func (l *LimaClient) GetStatus(ctx context.Context, name string) (*limactl.Insta
 func (l *LimaClient) WriteLBConfig(ctx context.Context, name, config string) error {
 	return l.client.WriteLBConfig(ctx, name, config)
 }
+
+// HostDefaults returns the Lima built-in defaults derived from the host.
+func (l *LimaClient) HostDefaults(ctx context.Context) (*limactl.HostDefaults, error) {
+	return l.client.HostDefaults(ctx)
+}

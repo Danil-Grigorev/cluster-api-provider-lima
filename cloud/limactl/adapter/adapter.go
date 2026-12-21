@@ -102,6 +102,16 @@ func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.Instance
 	return &st, nil
 }
 
+// HostDefaults returns the Lima built-in defaults derived from the host.
+func (a *Adapter) HostDefaults(ctx context.Context) (*limactl.HostDefaults, error) {
+	var d limactl.HostDefaults
+	if err := a.do(ctx, http.MethodGet, "/v1/host", nil, &d, http.StatusOK); err != nil {
+		return nil, err
+	}
+
+	return &d, nil
+}
+
 // do performs a request against the agent; a 409 response maps to
 // limactl.ErrBusy and a 404 response maps to limactl.ErrNotFound.
 func (a *Adapter) do(ctx context.Context, method, path string, in, out any, want int) error {

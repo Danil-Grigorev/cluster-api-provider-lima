@@ -8,6 +8,7 @@
 //	POST   /v1/instances/{name}/start         -> create+start (body limactl.StartRequest)
 //	POST   /v1/instances/{name}/prepare       -> create+download cache+delete, no boot (body limactl.StartRequest)
 //	DELETE /v1/instances/{name}                -> delete
+//	GET    /v1/host                            -> Lima built-in defaults derived from the host
 //
 // The listener doubles as an HTTP CONNECT proxy: CONNECT requests are
 // tunneled to the network addresses of known Lima instances, so clients
@@ -33,6 +34,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +52,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/store"
 	"github.com/lima-vm/lima/v2/pkg/usrlocal"
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
+	"github.com/pbnjay/memory"
 
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
@@ -204,6 +207,7 @@ func main() {
 	mux.HandleFunc("POST /v1/instances/{name}/prepare", a.prepare)
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
 	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
+	mux.HandleFunc("GET /v1/host", a.host)
 
 	// CONNECT proxies API server requests via ha-proxy endpoint of the LB VM
 	tunnel := a.newTunnelProxy()
@@ -235,6 +239,22 @@ func main() {
 
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
+	}
+}
+
+// host returns the Lima built-in defaults derived from this host.
+func (a *agent) host(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, hostDefaults())
+}
+
+// hostDefaults mirrors Lima's built-in defaults (pkg/limayaml): CPU count
+// capped at 4, memory capped at half the host memory and 4GiB.
+func hostDefaults() limactl.HostDefaults {
+	return limactl.HostDefaults{
+		CPUs:        min(int64(runtime.NumCPU()), 4),
+		MemoryBytes: min(int64(memory.TotalMemory())/2, 4*1024*1024*1024),
+		Arch:        runtime.GOARCH,
+		OS:          runtime.GOOS,
 	}
 }
 
