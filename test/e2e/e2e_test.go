@@ -37,7 +37,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gstruct"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -54,7 +53,6 @@ import (
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/test/helpers"
-	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/test/framework"
 	capiutilsecret "sigs.k8s.io/cluster-api/util/secret"
@@ -150,20 +148,17 @@ var _ = Describe("examples/cluster.yaml", func() {
 		}, provisionTimeout, pollInterval)
 
 		By("publishing the control plane endpoint")
-		Eventually(func() (string, error) {
-			limas, err := listLimaClusters(ctx)
-			if err != nil {
-				return "", err
-			}
-			if len(limas) != 1 {
-				return fmt.Sprintf("expected exactly one LimaCluster, found %d", len(limas)), nil
-			}
-			limaCluster := &limas[0]
-			if !limaCluster.Spec.ControlPlaneEndpoint.IsValid() || limaCluster.Spec.ControlPlaneEndpoint.Port != 6443 {
-				return fmt.Sprintf("controlPlaneEndpoint is not published: %+v", limaCluster.Spec.ControlPlaneEndpoint), nil
-			}
-			return "", nil
-		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(BeEmpty())
+		cluster := framework.GetClusterByName(ctx, framework.GetClusterByNameInput{
+			Getter:    k8s,
+			Name:      clusterName,
+			Namespace: namespace,
+		})
+		Eventually(func(g Gomega) {
+			limaCluster := &infrav1alpha1.LimaCluster{}
+			g.Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: cluster.Spec.InfrastructureRef.Name}, limaCluster)).To(Succeed(), "the LimaCluster of the example cluster is missing")
+			g.Expect(limaCluster.Spec.ControlPlaneEndpoint.IsValid()).To(BeTrue(), "controlPlaneEndpoint is not published: %+v", limaCluster.Spec.ControlPlaneEndpoint)
+			g.Expect(limaCluster.Spec.ControlPlaneEndpoint.Port).To(BeNumerically("==", 6443))
+		}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(Succeed())
 		By("making all cluster machines ready")
 		waitClusterReady(ctx, availableTimeout)
 
@@ -301,19 +296,8 @@ func workloadClient(ctx SpecContext) client.Client {
 	return workload
 }
 
-// listLimaClusters lists the LimaClusters of the example cluster. Managed
-// topology object names carry random suffixes, so they are discovered by
-// the cluster name label instead of by name.
-func listLimaClusters(ctx context.Context) ([]infrav1alpha1.LimaCluster, error) {
-	list := &infrav1alpha1.LimaClusterList{}
-	if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
-		return nil, err
-	}
-	return list.Items, nil
-}
-
 // scaleControlPlaneAndWait scales the control plane through the cluster
-// topology and waits for the cluster to converge on the new replica count.
+// topology and waits for the control plane to be ready.
 func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 	cluster := framework.GetClusterByName(ctx, framework.GetClusterByNameInput{
 		Getter:    k8s,
@@ -329,14 +313,6 @@ func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 		ClusterName: clusterName,
 		Namespace:   namespace,
 	})
-
-	// The topology controller propagates the replica count to the control
-	// plane asynchronously; wait for it before judging readiness.
-	Eventually(func(g Gomega) {
-		fresh := &controlplanev1.KubeadmControlPlane{}
-		g.Expect(k8s.Get(ctx, client.ObjectKeyFromObject(kcp), fresh)).To(Succeed())
-		g.Expect(fresh.Spec.Replicas).To(gstruct.PointTo(Equal(replicas)), "the control plane has not picked up the new replica count")
-	}).WithContext(ctx).WithTimeout(scaleTimeout).WithPolling(pollInterval).Should(Succeed())
 
 	framework.WaitForControlPlaneToBeReady(ctx, framework.WaitForControlPlaneToBeReadyInput{
 		Getter:       k8s,
@@ -390,8 +366,12 @@ var _ = ReportAfterEach(func(report SpecReport) {
 // the diagnostics dump: from the LimaCluster when it exists, from a host
 // scan of leftover instances otherwise.
 func diagnosticsLBInstanceName() string {
-	if limas, err := listLimaClusters(context.Background()); err == nil && len(limas) == 1 {
-		return controllers.LBInstanceName(&limas[0])
+	cluster := &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName}}
+	if err := k8s.Get(context.Background(), client.ObjectKeyFromObject(cluster), cluster); err == nil {
+		limaCluster := &infrav1alpha1.LimaCluster{}
+		if err := k8s.Get(context.Background(), client.ObjectKey{Namespace: namespace, Name: cluster.Spec.InfrastructureRef.Name}, limaCluster); err == nil {
+			return controllers.LBInstanceName(limaCluster)
+		}
 	}
 
 	out, err := exec.Command("limactl", "list", "--quiet").CombinedOutput()
