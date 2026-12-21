@@ -90,6 +90,9 @@ jobs:
           sudo install -o root -m 0440 /tmp/lima-sudoers /etc/sudoers.d/lima
           rm /tmp/lima-sudoers
 
+      - name: Disable io_uring (QEMU user-v2 workaround)
+        run: sudo sysctl -w kernel.io_uring_disabled=2
+
       - name: Cache Lima instance state
         uses: actions/cache@v4
         with:
