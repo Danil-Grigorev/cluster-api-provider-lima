@@ -312,41 +312,22 @@ func listLimaClusters(ctx context.Context) ([]infrav1alpha1.LimaCluster, error) 
 	return list.Items, nil
 }
 
-// waitSingle waits for exactly one object returned by listItems and
-// returns it.
-func waitSingle[T any](ctx SpecContext, what string, listItems func(context.Context) ([]T, error)) *T {
-	var result *T
-	Eventually(func(g Gomega) {
-		items, err := listItems(ctx)
-		g.Expect(err).NotTo(HaveOccurred(), "listing the %s of the example cluster", what)
-		g.Expect(items).To(HaveLen(1), "expected exactly one %s of the example cluster, found %d", what, len(items))
-		result = &items[0]
-	}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(Succeed(), "waiting for the %s of the example cluster", what)
-	return result
-}
-
-// getCluster returns the example cluster.
-func getCluster(ctx context.Context) *clusterv1.Cluster {
-	cluster := &clusterv1.Cluster{}
-	Expect(k8s.Get(ctx, client.ObjectKey{Name: clusterName, Namespace: namespace}, cluster)).To(Succeed())
-	return cluster
-}
-
 // scaleControlPlaneAndWait scales the control plane through the cluster
-// topology — the topology controller owns the replicas of the managed
-// objects — and waits for the cluster to converge on the new replica count.
+// topology and waits for the cluster to converge on the new replica count.
 func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
-	cluster := getCluster(ctx)
+	cluster := framework.GetClusterByName(ctx, framework.GetClusterByNameInput{
+		Getter:    k8s,
+		Name:      clusterName,
+		Namespace: namespace,
+	})
 	clusterBase := cluster.DeepCopy()
 	cluster.Spec.Topology.ControlPlane.Replicas = ptr.To(replicas)
 	Expect(k8s.Patch(ctx, cluster, client.MergeFrom(clusterBase))).To(Succeed(), "scaling the control plane")
 
-	kcp := waitSingle(ctx, "KubeadmControlPlane", func(ctx context.Context) ([]controlplanev1.KubeadmControlPlane, error) {
-		list := &controlplanev1.KubeadmControlPlaneList{}
-		if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
-			return nil, err
-		}
-		return list.Items, nil
+	kcp := framework.GetKubeadmControlPlaneByCluster(ctx, framework.GetKubeadmControlPlaneByClusterInput{
+		Lister:      k8s,
+		ClusterName: clusterName,
+		Namespace:   namespace,
 	})
 
 	// The topology controller propagates the replica count to the control
@@ -369,31 +350,18 @@ func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 // cluster topology and waits for the cluster to converge on the new
 // replica count.
 func scaleWorkersAndWait(ctx SpecContext, replicas int32) {
-	cluster := getCluster(ctx)
-	clusterBase := cluster.DeepCopy()
-	cluster.Spec.Topology.Workers.MachineDeployments[0].Replicas = ptr.To(replicas)
-	Expect(k8s.Patch(ctx, cluster, client.MergeFrom(clusterBase))).To(Succeed(), "scaling the workers")
-
-	md := waitSingle(ctx, "MachineDeployment", func(ctx context.Context) ([]clusterv1.MachineDeployment, error) {
-		list := &clusterv1.MachineDeploymentList{}
-		if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{clusterv1.ClusterNameLabel: clusterName}); err != nil {
-			return nil, err
-		}
-		return list.Items, nil
+	cluster := framework.GetClusterByName(ctx, framework.GetClusterByNameInput{
+		Getter:    k8s,
+		Name:      clusterName,
+		Namespace: namespace,
 	})
-	// The topology controller propagates the replica count to the machine
-	// deployment asynchronously; wait for it before judging convergence.
-	Eventually(func(g Gomega) {
-		fresh := &clusterv1.MachineDeployment{}
-		g.Expect(k8s.Get(ctx, client.ObjectKeyFromObject(md), fresh)).To(Succeed())
-		g.Expect(fresh.Spec.Replicas).To(gstruct.PointTo(Equal(replicas)), "the machine deployment has not picked up the new replica count")
-	}).WithContext(ctx).WithTimeout(scaleTimeout).WithPolling(pollInterval).Should(Succeed())
 
-	framework.WaitForMachineDeploymentNodesToExist(ctx, framework.WaitForMachineDeploymentNodesToExistInput{
-		Lister:            k8s,
-		Cluster:           cluster,
-		MachineDeployment: md,
-	}, scaleTimeout, pollInterval)
+	framework.ScaleAndWaitMachineDeploymentTopology(ctx, framework.ScaleAndWaitMachineDeploymentTopologyInput{
+		ClusterProxy:              clusterProxy,
+		Cluster:                   cluster,
+		Replicas:                  replicas,
+		WaitForMachineDeployments: []any{scaleTimeout, pollInterval},
+	})
 
 	waitClusterReady(ctx, scaleTimeout)
 }
