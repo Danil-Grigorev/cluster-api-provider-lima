@@ -297,7 +297,7 @@ func workloadClient(ctx SpecContext) client.Client {
 }
 
 // scaleControlPlaneAndWait scales the control plane through the cluster
-// topology and waits for the control plane to be ready.
+// topology and waits for the control plane machines to exist and be ready.
 func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 	cluster := framework.GetClusterByName(ctx, framework.GetClusterByNameInput{
 		Getter:    k8s,
@@ -312,6 +312,14 @@ func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 		Lister:      k8s,
 		ClusterName: clusterName,
 		Namespace:   namespace,
+	})
+
+	framework.ScaleAndWaitControlPlane(ctx, framework.ScaleAndWaitControlPlaneInput{
+		ClusterProxy:        clusterProxy,
+		Cluster:             cluster,
+		ControlPlane:        kcp,
+		Replicas:            replicas,
+		WaitForControlPlane: []any{scaleTimeout, pollInterval},
 	})
 
 	framework.WaitForControlPlaneToBeReady(ctx, framework.WaitForControlPlaneToBeReadyInput{
