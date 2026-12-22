@@ -234,9 +234,7 @@ func deleteAndWaitForCluster(ctx SpecContext) {
 // is left on the host.
 func waitForHostClean(ctx SpecContext) {
 	Eventually(func() (string, error) {
-		listCtx, listCancel := context.WithTimeout(ctx, 30*time.Second)
-		defer listCancel()
-		out, err := exec.CommandContext(listCtx, "limactl", "list", "--quiet").CombinedOutput()
+		out, err := exec.Command("limactl", "list", "--quiet").CombinedOutput()
 		if err != nil {
 			return "", err
 		}
@@ -354,15 +352,14 @@ func scaleWorkersAndWait(ctx SpecContext, replicas int32) {
 
 const collectionTimeout = 20 * time.Minute
 
-// The ReportAfterEach hook collects load balancer and node guest
-// diagnostics and crust-gather archives of the management and workload
-// clusters when the spec failed.
+// The ReportAfterEach hook collects load balancer diagnostics and
+// crust-gather archives of the management and workload clusters when the
+// spec failed.
 var _ = ReportAfterEach(func(report SpecReport) {
 	if !report.Failed() || k8s == nil {
 		return
 	}
 	helpers.RunDiagnostics(diagnosticsLBInstanceName())
-	helpers.RunNodeDiagnostics(instancePrefix)
 	RegisterFailHandler(func(message string, _ ...int) {
 		fmt.Fprintf(GinkgoWriter, "%s\n", message)
 	})
@@ -385,9 +382,7 @@ func diagnosticsLBInstanceName() string {
 		}
 	}
 
-	listCtx, listCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer listCancel()
-	out, err := exec.CommandContext(listCtx, "limactl", "list", "--quiet").CombinedOutput()
+	out, err := exec.Command("limactl", "list", "--quiet").CombinedOutput()
 	if err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if strings.HasPrefix(line, instancePrefix) && strings.HasSuffix(line, "-lb") {

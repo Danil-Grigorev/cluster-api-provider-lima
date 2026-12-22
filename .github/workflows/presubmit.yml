@@ -99,9 +99,6 @@ jobs:
           path: ~/.cache/lima
           key: lima-${{ steps.lima.outputs.version }}
 
-      - name: Docker login
-        run: echo "${{ secrets.REGISTRY_TOKEN }}" | docker login -u "${{ secrets.REGISTRY_USERNAME }}" --password-stdin
-
       - name: Deploy (kind cluster, image, lima-agent, controller)
         run: make deploy
 
@@ -130,13 +127,11 @@ jobs:
             for f in "$dir"*.log; do
               cp "$f" "logs/lima-${name}-$(basename "$f")" 2>/dev/null || true
             done
-            timeout -k 10 60 limactl shell "$name" -- sudo sh -c 'echo "=== cloud-init ==="; cat /var/log/cloud-init-output.log; journalctl -u cloud-final -u cloud-init --no-pager; if [ -d /etc/capl ]; then echo "=== haproxy ==="; cat /etc/capl/haproxy.cfg; systemctl status haproxy haproxy-reload.timer --no-pager; journalctl -u haproxy -u haproxy-reload.service --no-pager | tail -n 50; fi' < /dev/null > "logs/lima-${name}-guest.log" 2>/dev/null || true
+            timeout 60 limactl shell "$name" -- sudo sh -c 'echo "=== cloud-init ==="; cat /var/log/cloud-init-output.log; journalctl -u cloud-final -u cloud-init --no-pager; if [ -d /etc/capl ]; then echo "=== haproxy ==="; cat /etc/capl/haproxy.cfg; systemctl status haproxy haproxy-reload.timer --no-pager; journalctl -u haproxy -u haproxy-reload.service --no-pager | tail -n 50; fi' > "logs/lima-${name}-guest.log" 2>/dev/null || true
           done
           ls -la logs/
       - name: Upload logs
-        # always(), not failure(): a diagnostic step that hangs until the job
-        # timeout must not swallow the artifact.
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-logs
