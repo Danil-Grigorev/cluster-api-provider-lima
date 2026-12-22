@@ -18,6 +18,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	_ "embed"
@@ -45,7 +46,6 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
-	"github.com/lima-vm/lima/v2/pkg/limatype/filenames"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
 	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
@@ -61,13 +61,6 @@ import (
 //
 //go:embed scripts/lb-provision.sh
 var lbProvisionScript string
-
-// userV2DNSPinScript pins the guest resolver to the user-v2 network
-// gateway so that the .internal names resolve no matter which network's
-// DHCP lease the resolver orders first.
-//
-//go:embed scripts/user-v2-dns.sh
-var userV2DNSPinScript string
 
 // operation identifies a background operation of an instance.
 type operation string
@@ -354,100 +347,6 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// instanceConfig resolves the request's template and overrides into the
-// instance's config, falling back to the config currently on disk.
-func instanceConfig(ctx context.Context, name string, inst *limatype.Instance, req limactl.StartRequest) ([]byte, error) {
-	var config []byte
-
-	switch {
-	case req.TemplateYAML != "":
-		tmpl := &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
-		if err := tmpl.Embed(ctx, true, true); err != nil {
-			return nil, err
-		}
-
-		config = tmpl.Bytes
-	case req.Template != "" || inst == nil:
-		tmpl, err := limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
-		if err != nil {
-			return nil, err
-		}
-
-		if err := tmpl.Embed(ctx, true, true); err != nil {
-			return nil, err
-		}
-
-		config = tmpl.Bytes
-	default:
-		var err error
-
-		config, err = os.ReadFile(filepath.Join(inst.Dir, filenames.LimaYAML))
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	exprs, err := configOverrides(req)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(exprs) == 0 {
-		return config, nil
-	}
-
-	out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
-	if err != nil {
-		return nil, err
-	}
-
-	return out, nil
-}
-
-// configOverrides builds the yq expressions applying the request's resource,
-// provision and network overrides to a Lima config.
-func configOverrides(req limactl.StartRequest) ([]string, error) {
-	exprs := []string{}
-	if req.CPUs > 0 {
-		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
-	}
-
-	if req.Memory > 0 {
-		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
-	}
-
-	if req.Disk > 0 {
-		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
-	}
-
-	provision := req.Provision
-	if req.Flavor == limactl.FlavorLB {
-		provision = append(provision, limactl.Provision{Mode: "system", Script: lbProvisionScript})
-	}
-
-	provision = append(provision, limactl.Provision{Mode: "system", Script: userV2DNSPinScript})
-
-	if len(provision) > 0 {
-		entries, err := json.Marshal(provision)
-		if err != nil {
-			return nil, err
-		}
-
-		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
-	}
-
-	if len(req.Networks) > 0 {
-		networks, err := json.Marshal(req.Networks)
-		if err != nil {
-			return nil, err
-		}
-
-		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
-	}
-
-	return exprs, nil
-}
-
 // lbConfig writes the load balancer config into the host-side mount
 // directory of the instance.
 func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
@@ -480,9 +379,70 @@ func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
 
 // createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
-	config, err := instanceConfig(ctx, name, nil, req)
-	if err != nil {
+	var tmpl *limatmpl.Template
+
+	switch {
+	case req.TemplateYAML != "":
+		tmpl = &limatmpl.Template{Name: name, Locator: "-", Bytes: []byte(req.TemplateYAML)}
+	default:
+		var err error
+
+		tmpl, err = limatmpl.Read(ctx, name, "template:"+cmp.Or(req.Template, "default"))
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if err := tmpl.Embed(ctx, true, true); err != nil {
 		return nil, err
+	}
+
+	if req.Flavor == limactl.FlavorLB {
+		req.Provision = append(req.Provision, limactl.Provision{
+			Mode:   "system",
+			Script: lbProvisionScript,
+		})
+	}
+
+	exprs := []string{}
+	if req.CPUs > 0 {
+		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
+	}
+
+	if req.Memory > 0 {
+		exprs = append(exprs, fmt.Sprintf(".memory = %q", fmt.Sprintf("%gGiB", req.Memory)))
+	}
+
+	if req.Disk > 0 {
+		exprs = append(exprs, fmt.Sprintf(".disk = %q", fmt.Sprintf("%gGiB", req.Disk)))
+	}
+
+	if len(req.Provision) > 0 {
+		entries, err := json.Marshal(req.Provision)
+		if err != nil {
+			return nil, err
+		}
+
+		exprs = append(exprs, fmt.Sprintf(".provision = ((.provision // []) + %s)", entries))
+	}
+
+	if len(req.Networks) > 0 {
+		networks, err := json.Marshal(req.Networks)
+		if err != nil {
+			return nil, err
+		}
+
+		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
+	}
+
+	config := tmpl.Bytes
+	if len(exprs) > 0 {
+		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
+		if err != nil {
+			return nil, err
+		}
+
+		config = out
 	}
 
 	return instance.Create(ctx, name, config, false)
@@ -545,7 +505,7 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 	}
 
 	for ipAddr, leaseAddr := range leases {
-		if leaseAddr == instMAC {
+		if macEqual(leaseAddr, instMAC) {
 			return ipAddr, true
 		}
 	}
@@ -570,7 +530,7 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 		}
 
 		fields := strings.Fields(line)
-		if len(fields) < 3 || !strings.EqualFold(fields[1], mac) {
+		if len(fields) < 3 || !macEqual(fields[1], mac) {
 			continue
 		}
 
@@ -578,6 +538,44 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// macEqual compares two MAC addresses, tolerating case and zero-padding
+// differences in their textual representation.
+func macEqual(a, b string) bool {
+	ha, err := parseMAC(a)
+	if err != nil {
+		return false
+	}
+
+	hb, err := parseMAC(b)
+
+	return err == nil && bytes.Equal(ha, hb)
+}
+
+// parseMAC parses a MAC address, zero-padding single-digit octets as
+// written by macOS dhcpd before handing the address to net.ParseMAC.
+func parseMAC(mac string) (net.HardwareAddr, error) {
+	hw, err := net.ParseMAC(mac)
+	if err == nil {
+		return hw, nil
+	}
+
+	parts := strings.Split(mac, ":")
+	if len(parts) != 6 {
+		return nil, err
+	}
+
+	padded := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if len(part) == 1 {
+			part = "0" + part
+		}
+
+		padded = append(padded, part)
+	}
+
+	return net.ParseMAC(strings.Join(padded, ":"))
 }
 
 // dhcpdLeasesFile is the system DHCP lease file in macOS.
@@ -598,7 +596,7 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 			continue
 		}
 
-		if rec.ip == "" || !strings.EqualFold(rec.mac, mac) {
+		if rec.ip == "" || !macEqual(rec.mac, mac) {
 			continue
 		}
 

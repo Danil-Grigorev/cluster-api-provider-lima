@@ -64,7 +64,7 @@ var _ = Describe("createInstance provisions", func() {
 			Provision []limactl.Provision `json:"provision"`
 		}
 		Expect(yaml.Unmarshal(data, &tmpl)).To(Succeed())
-		Expect(tmpl.Provision).To(HaveLen(2))
+		Expect(tmpl.Provision).To(HaveLen(1))
 		Expect(tmpl.Provision[0].Content).To(Equal(content))
 	})
 	It("bakes the load balancer provisioning script for the LB flavor", func(ctx context.Context) {
@@ -91,34 +91,8 @@ var _ = Describe("createInstance provisions", func() {
 			Provision []limactl.Provision `json:"provision"`
 		}
 		Expect(yaml.Unmarshal(data, &tmpl)).To(Succeed())
-		Expect(tmpl.Provision).To(HaveLen(2))
+		Expect(tmpl.Provision).To(HaveLen(1))
 		Expect(tmpl.Provision[0].Mode).To(Equal("system"))
 		Expect(tmpl.Provision[0].Script).To(Equal(lbProvisionScript))
-	})
-
-	It("bakes the user-v2 DNS pin script when the user-v2 network is attached", func(ctx context.Context) {
-		limaHome, err := os.MkdirTemp("/tmp", "lima-dnspin")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = os.RemoveAll(limaHome) })
-		GinkgoT().Setenv("LIMA_HOME", limaHome)
-
-		tmplDir := filepath.Join(limaHome, "_templates")
-		Expect(os.MkdirAll(tmplDir, 0o755)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(tmplDir, "default.yaml"), []byte(validLimaYAML), 0o644)).To(Succeed())
-
-		a := newAgent()
-		_, err = a.createInstance(ctx, "dnspin", limactl.StartRequest{
-			Networks: []limatype.Network{{Lima: "shared"}, {Lima: "user-v2"}},
-		})
-		Expect(err).NotTo(HaveOccurred())
-
-		data, err := os.ReadFile(filepath.Join(store.Directory(), "dnspin", "lima.yaml"))
-		Expect(err).NotTo(HaveOccurred())
-
-		var tmpl struct {
-			Provision []limactl.Provision `json:"provision"`
-		}
-		Expect(yaml.Unmarshal(data, &tmpl)).To(Succeed())
-		Expect(tmpl.Provision).To(ContainElement(HaveField("Script", Equal(userV2DNSPinScript))))
 	})
 })
