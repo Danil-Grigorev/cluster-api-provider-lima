@@ -526,6 +526,7 @@ func runCommand(ctx context.Context, args []string) []byte {
 
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.WaitDelay = diagnosticPipeCloseDelay
+
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Appendf(nil, "$ %s\nerror: %v\n%s\n", strings.Join(args, " "), err, out)
