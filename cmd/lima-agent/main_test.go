@@ -233,12 +233,6 @@ var _ = Describe("pickNetworkIP", func() {
 		Expect(ip).To(Equal("192.168.105.2"))
 	})
 
-	It("prefers the shared address over vzNAT when both are present", func() {
-		ip, ok := pickNetworkIP(map[string]string{limactl.SharedNetworkName: "192.168.105.2", limactl.VZNATNetworkName: "192.168.104.2", "user-v2": "192.168.104.3"})
-		Expect(ok).To(BeTrue())
-		Expect(ip).To(Equal("192.168.105.2"))
-	})
-
 	It("falls back to a named network when vzNAT is absent", func() {
 		ip, ok := pickNetworkIP(map[string]string{"shared": "192.168.105.2"})
 		Expect(ok).To(BeTrue())

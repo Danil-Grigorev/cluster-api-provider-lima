@@ -159,10 +159,6 @@ func findInstance(ctx context.Context, name string) (*limatype.Instance, error) 
 
 // pickNetworkIP chooses a host-routable address for the instance.
 func pickNetworkIP(ips map[string]string) (string, bool) {
-	if ip, ok := ips[limactl.SharedNetworkName]; ok {
-		return ip, true
-	}
-
 	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
 		return ip, true
 	}
