@@ -59,9 +59,7 @@ import (
 // MachineFinalizer keeps the LimaMachine until its Lima instance is gone.
 const MachineFinalizer = "limamachine.infrastructure.cluster.x-k8s.io"
 
-// userV2NetworkName is the rootless Lima managed network the macOS and vz
-// machines are attached to.
-const userV2NetworkName = "user-v2"
+const userV2NetworkName = limactl.UserV2NetworkName
 
 // busyRetryDelay is how often to requeue while a Lima operation is in flight.
 const busyRetryDelay = 5 * time.Second
