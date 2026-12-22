@@ -45,7 +45,7 @@ func (o *Operation) Failed() bool {
 	return o != nil && o.State == OperationFailed
 }
 
-// StartRequest is the body of POST /v1/instances/{name}/start and PUT /v1/instances/{name}.
+// StartRequest is the body of POST /v1/instances/{name}/start.
 type StartRequest struct {
 	// Template is the Lima template locator to start from: a built-in
 	// template name, a URL, or a file path. Mutually exclusive with

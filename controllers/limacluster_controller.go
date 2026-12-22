@@ -280,9 +280,8 @@ func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 	}, nil)
 }
 
-// lbNetworks returns the load balancer's networks: user-v2 for VM-to-VM
-// traffic, the shared network on non-vz hosts for host access, and vzNAT
-// on vz hosts.
+// lbNetworks returns the Lima networks of the load balancer instance,
+// resolving an unset vmType to hostVMType.
 func lbNetworks(vmType *string, hostVMType string) []limatype.Network {
 	effective := cmp.Or(vmType, new(hostVMType))
 

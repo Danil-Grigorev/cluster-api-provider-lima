@@ -39,9 +39,7 @@ const VZNATNetworkName = "vzNAT"
 // helper set up on the host.
 const SharedNetworkName = "shared"
 
-// UserV2NetworkName is Lima's built-in rootless managed network. It carries
-// the vm-to-vm traffic and answers the guest DNS for the .internal names,
-// and it needs no host-side setup.
+// UserV2NetworkName is Lima's built-in rootless managed network.
 const UserV2NetworkName = "user-v2"
 
 // LBConfigDir is the host-side directory holding the named instance's load

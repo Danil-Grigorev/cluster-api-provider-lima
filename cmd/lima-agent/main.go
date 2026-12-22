@@ -157,8 +157,7 @@ func findInstance(ctx context.Context, name string) (*limatype.Instance, error) 
 	return nil, fmt.Errorf("no instance named %q", name)
 }
 
-// pickNetworkIP chooses a host-routable address for the instance,
-// preferring the shared managed network, then the vzNAT address.
+// pickNetworkIP chooses a host-routable address for the instance.
 func pickNetworkIP(ips map[string]string) (string, bool) {
 	if ip, ok := ips[limactl.SharedNetworkName]; ok {
 		return ip, true

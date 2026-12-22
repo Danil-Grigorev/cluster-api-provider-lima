@@ -207,21 +207,15 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	limamachine.Status.Addresses = addresses
-
-	res, err = r.reconcileControlPlaneNode(ctx, cluster, limamachine)
-	if err != nil || !res.IsZero() {
-		return res, err
-	}
-
 	setReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "Lima instance is running")
 
-	return ctrl.Result{}, nil
+	return r.reconcileControlPlaneNode(ctx, cluster, limamachine)
 }
 
 // reconcileControlPlaneNode stamps the workload cluster Node with the machine's providerID.
 func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
 	if !conditions.IsTrue(cluster, clusterv1.ClusterControlPlaneInitializedCondition) {
-		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+		return ctrl.Result{}, nil
 	}
 
 	remoteClient, err := r.ClusterCache.GetClient(ctx, client.ObjectKeyFromObject(cluster))
@@ -278,8 +272,8 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 }
 
 // machineAddresses builds the Machine contract addresses from the
-// instance status: one InternalIP and internal DNS name, short-circuited
-// until the instance holds a lease on the user-v2 network.
+// instance status: one InternalIP and internal DNS name
+// once an address is known.
 func machineAddresses(st *limactl.InstanceStatus) []clusterv1.MachineAddress {
 	if st.Instance == nil {
 		return nil
