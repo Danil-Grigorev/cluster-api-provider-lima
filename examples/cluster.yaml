@@ -148,8 +148,18 @@ spec:
                   runtime_type = "io.containerd.runc.v2"
                   [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
                     SystemdCgroup = true
+          [plugins."io.containerd.grpc.v1.cri".registry]
+            config_path = "/etc/containerd/certs.d"
           [plugins."io.containerd.cri.v1.runtime".cni]
             bin_dirs = ["/usr/local/libexec/cni","/opt/cni/bin"]
+        EOF
+        # docker.io images are pulled through a mirror: Docker Hub pulls
+        # race with node joins and fail transiently.
+        mkdir -p /etc/containerd/certs.d/docker.io
+        cat <<EOF >/etc/containerd/certs.d/docker.io/hosts.toml
+        server = "https://registry-1.docker.io"
+        [host."https://mirror.gcr.io"]
+          capabilities = ["pull", "resolve"]
         EOF
         systemctl restart containerd
     probes:
