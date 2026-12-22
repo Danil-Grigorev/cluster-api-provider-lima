@@ -234,7 +234,9 @@ func deleteAndWaitForCluster(ctx SpecContext) {
 // is left on the host.
 func waitForHostClean(ctx SpecContext) {
 	Eventually(func() (string, error) {
-		out, err := exec.Command("limactl", "list", "--quiet").CombinedOutput()
+		listCtx, listCancel := context.WithTimeout(ctx, 30*time.Second)
+		defer listCancel()
+		out, err := exec.CommandContext(listCtx, "limactl", "list", "--quiet").CombinedOutput()
 		if err != nil {
 			return "", err
 		}
@@ -382,7 +384,9 @@ func diagnosticsLBInstanceName() string {
 		}
 	}
 
-	out, err := exec.Command("limactl", "list", "--quiet").CombinedOutput()
+	listCtx, listCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer listCancel()
+	out, err := exec.CommandContext(listCtx, "limactl", "list", "--quiet").CombinedOutput()
 	if err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if strings.HasPrefix(line, instancePrefix) && strings.HasSuffix(line, "-lb") {

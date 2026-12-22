@@ -502,20 +502,37 @@ func runCommands(ctx context.Context, commands ...[]string) []byte {
 	data := []byte{}
 
 	for _, args := range commands {
-		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		out, err := exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
-
-		cancel()
-
-		if err != nil {
-			data = append(data, fmt.Appendf(nil, "$ %s\nerror: %v\n%s\n", strings.Join(args, " "), err, out)...)
-			continue
-		}
-
-		data = append(data, fmt.Appendf(nil, "$ %s\n%s\n", strings.Join(args, " "), out)...)
+		data = append(data, runCommand(ctx, args)...)
 	}
 
 	return data
+}
+
+const (
+	// diagnosticCommandTimeout bounds a single diagnostic command.
+	diagnosticCommandTimeout = 60 * time.Second
+
+	// diagnosticPipeCloseDelay bounds how long cmd.Wait lingers on output pipes
+	// still held by orphaned grandchildren after the process is killed.
+	diagnosticPipeCloseDelay = 10 * time.Second
+)
+
+// runCommand runs one diagnostic command under a hard timeout: the process is
+// killed when its context expires, and its output pipes are force-closed after
+// a grace delay, so a hung child such as limactl shell cannot block the caller.
+func runCommand(ctx context.Context, args []string) []byte {
+	ctx, cancel := context.WithTimeout(ctx, diagnosticCommandTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.WaitDelay = diagnosticPipeCloseDelay
+	out, err := cmd.CombinedOutput()
+
+	if err != nil {
+		return fmt.Appendf(nil, "$ %s\nerror: %v\n%s\n", strings.Join(args, " "), err, out)
+	}
+
+	return fmt.Appendf(nil, "$ %s\n%s\n", strings.Join(args, " "), out)
 }
 
 // writeDiagnostic writes a diagnostic file and reports it.
