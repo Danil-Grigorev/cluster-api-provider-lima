@@ -101,5 +101,4 @@ clusters:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(Equal(proxyURL))
 	})
-
 })
