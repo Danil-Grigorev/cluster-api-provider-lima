@@ -212,15 +212,35 @@ runcmd:
 		}
 	})
 
+	// setControlPlaneInitialized simulates the workload cluster control plane
+	// being initialized so the Node stamping path runs.
+	setControlPlaneInitialized := func(ctx context.Context) {
+		conditions.Set(cluster, metav1.Condition{
+			Type:               clusterv1.ClusterControlPlaneInitializedCondition,
+			Status:             metav1.ConditionTrue,
+			Reason:             clusterv1.ClusterControlPlaneInitializedReason,
+			Message:            "Test setup: control plane initialized",
+			LastTransitionTime: metav1.Now(),
+		})
+		Expect(r.Client.Update(ctx, cluster)).To(Succeed())
+	}
+
 	// The instance reports "Running" as soon as the VM process has
 	// started, while the agent's start operation may still be in
 	// flight. A running instance is authoritative, so Ready is claimed
 	// without waiting for the operation to settle.
 	It("marks ready while a start operation is still in flight once the instance reports running", func(ctx context.Context) {
+		setControlPlaneInitialized(ctx)
+
 		lima.status = &limactl.InstanceStatus{
-			Instance:   &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
+			Instance: &limatype.Instance{
+				Name:     instanceName,
+				Hostname: "lima-" + instanceName,
+				Status:   limatype.StatusRunning,
+				Config:   &limatype.LimaYAML{Networks: []limatype.Network{{Lima: limactl.UserV2NetworkName}}},
+			},
+			NetworkIPs: map[string]string{limactl.UserV2NetworkName: "192.168.105.2"},
 			Operation:  &limactl.Operation{Action: "start", State: limactl.OperationRunning},
-			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
@@ -250,21 +270,19 @@ runcmd:
 	It("marks ready once the start operation succeeded and the instance is running", func(ctx context.Context) {
 		// The reconciler stamps the workload Node only after the control plane is
 		// initialized; simulate the condition so the stamping path runs.
-		conditions.Set(cluster, metav1.Condition{
-			Type:               clusterv1.ClusterControlPlaneInitializedCondition,
-			Status:             metav1.ConditionTrue,
-			Reason:             clusterv1.ClusterControlPlaneInitializedReason,
-			Message:            "Test setup: control plane initialized",
-			LastTransitionTime: metav1.Now(),
-		})
-		Expect(r.Client.Update(ctx, cluster)).To(Succeed())
+		setControlPlaneInitialized(ctx)
 
 		lima.status = &limactl.InstanceStatus{
-			Instance: &limatype.Instance{Name: instanceName, Hostname: "lima-" + instanceName, Status: limatype.StatusRunning},
+			Instance: &limatype.Instance{
+				Name:     instanceName,
+				Hostname: "lima-" + instanceName,
+				Status:   limatype.StatusRunning,
+				Config:   &limatype.LimaYAML{Networks: []limatype.Network{{Lima: limactl.UserV2NetworkName}}},
+			},
 			Operation: &limactl.Operation{
 				Action: "start", State: limactl.OperationSucceeded,
 			},
-			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
+			NetworkIPs: map[string]string{limactl.UserV2NetworkName: "192.168.105.2"},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
@@ -287,7 +305,7 @@ runcmd:
 		Expect(workloadNode.Spec.ProviderID).To(Equal(machine.Spec.ProviderID))
 	})
 
-	It("does not mark ready and requeues while the running instance holds no network address yet", func(ctx context.Context) {
+	It("reports no addresses while the instance holds no network address yet", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
 			Instance: &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
 		}
@@ -302,9 +320,15 @@ runcmd:
 	})
 
 	It("marks ready when no operation was ever issued and the instance is running", func(ctx context.Context) {
+		setControlPlaneInitialized(ctx)
+
 		lima.status = &limactl.InstanceStatus{
-			Instance:   &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
-			NetworkIPs: map[string]string{"shared": "192.168.105.2"},
+			Instance: &limatype.Instance{
+				Name:   instanceName,
+				Status: limatype.StatusRunning,
+				Config: &limatype.LimaYAML{Networks: []limatype.Network{{Lima: limactl.UserV2NetworkName}}},
+			},
+			NetworkIPs: map[string]string{limactl.UserV2NetworkName: "192.168.105.2"},
 		}
 
 		_, err := r.Reconcile(ctx, machine)
@@ -331,6 +355,7 @@ runcmd:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(lima.startCalled).To(BeTrue())
+		Expect(lima.startReq.Networks).To(Equal([]limatype.Network{{Lima: limactl.UserV2NetworkName}}))
 		// The bootstrap cloud-config is handed off verbatim via the seedfrom provisions.
 		Expect(lima.startReq.Provision).To(HaveLen(3))
 		Expect(lima.startReq.Provision[0].Mode).To(Equal("data"))
@@ -423,36 +448,5 @@ runcmd:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lima.deleteCalled).To(BeTrue())
 		Expect(controllerutil.ContainsFinalizer(machine, MachineFinalizer)).To(BeFalse())
-	})
-})
-
-var _ = Describe("networksFor", func() {
-	It("attaches user-v2 for vz machines", func() {
-		networks, err := networksFor(ptr.To(limatype.VZ), limatype.QEMU)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(networks).To(Equal([]limatype.Network{
-			{Lima: userV2NetworkName},
-		}))
-	})
-
-	It("attaches the shared managed network for machines that do not run vz", func() {
-		networks, err := networksFor(ptr.To(limatype.QEMU), limatype.QEMU)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(networks).To(Equal([]limatype.Network{
-			{Lima: limactl.SharedNetworkName},
-		}))
-	})
-
-	It("resolves an unset vmType against the host", func() {
-		networks, err := networksFor(nil, "vz")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(networks).To(Equal([]limatype.Network{
-			{Lima: userV2NetworkName},
-		}))
-	})
-
-	It("rejects a driver that Lima does not know", func() {
-		_, err := networksFor(ptr.To("nonexistent"), "")
-		Expect(err).To(HaveOccurred())
 	})
 })

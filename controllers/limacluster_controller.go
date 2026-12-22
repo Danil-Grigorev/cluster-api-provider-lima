@@ -155,22 +155,22 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
-	networks, err := lbNetworks(limacluster.Spec.VMType, st.HostVMType)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
+	// Wait for the load balancer to hold an address on each of its networks.
+	networks := lbNetworks(limacluster.Spec.VMType, st.HostVMType)
+	for _, nw := range networks {
+		name := cmp.Or(nw.Lima, limactl.VZNATNetworkName)
+		if st.NetworkIPs[name] != "" {
+			continue
+		}
 
-	// Wait for the load balancer to hold an address on the host-access network.
-	if lbFrontendIP(st, networks) == "" {
-		log.Info("Load balancer has no host-access address yet, requeuing", "instance", lbName, "network", hostAccessNetwork(networks), "retryAfter", busyRetryDelay)
-		setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("the load balancer instance %q holds no address on the host-access network yet", lbName))
+		log.Info("Load balancer has no address on one of its networks yet, requeuing", "instance", lbName, "network", name)
+		setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("the load balancer instance %q holds no address on the %q network yet", lbName, name))
 
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
 	// Publish the endpoint on the LimaCluster.
-	endpointHost := lbEndpointHost(lbName, st, networks)
-	publishControlPlaneEndpoint(limacluster, endpointHost)
+	publishControlPlaneEndpoint(limacluster, lbHostname(lbName))
 	log.Info("Published the control plane endpoint", "host", limacluster.Spec.ControlPlaneEndpoint.Host, "port", limacluster.Spec.ControlPlaneEndpoint.Port)
 
 	// The cluster is ready once the load balancer serves the endpoint.
@@ -192,10 +192,7 @@ func (r *LimaClusterReconciler) createInstance(ctx context.Context, limacluster 
 		return ctrl.Result{}, err
 	}
 
-	networks, err := lbNetworks(limacluster.Spec.VMType, hostVMType)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
+	networks := lbNetworks(limacluster.Spec.VMType, hostVMType)
 
 	if err := r.Lima.Start(ctx, lbName, limactl.StartRequest{
 		TemplateYAML: string(templateYAML),
@@ -285,53 +282,26 @@ func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 
 // lbNetworks returns the Lima networks of the load balancer instance,
 // resolving an unset vmType to hostVMType.
-func lbNetworks(vmType *string, hostVMType string) ([]limatype.Network, error) {
+func lbNetworks(vmType *string, hostVMType string) []limatype.Network {
 	effective := cmp.Or(vmType, new(hostVMType))
 
-	networks, err := networksFor(vmType, hostVMType)
-	if err != nil {
-		return nil, err
+	networks := []limatype.Network{}
+	if *effective != limatype.VZ {
+		networks = append(networks, limatype.Network{Lima: limactl.SharedNetworkName})
 	}
+
+	networks = append(networks, limatype.Network{Lima: limactl.UserV2NetworkName})
 
 	if *effective == limatype.VZ {
 		networks = append(networks, limatype.Network{VZNAT: new(true)})
 	}
 
-	return networks, nil
-}
-
-// hostAccessNetwork returns the name of the network reachable from the host:
-// vzNAT when present, the shared managed network otherwise.
-func hostAccessNetwork(networks []limatype.Network) string {
-	for _, network := range networks {
-		if network.VZNAT != nil {
-			return limactl.VZNATNetworkName
-		}
-	}
-
-	return limactl.SharedNetworkName
-}
-
-// lbFrontendIP returns the load balancer's address on the network reachable
-// from the host, empty until assigned.
-func lbFrontendIP(st *limactl.InstanceStatus, networks []limatype.Network) string {
-	return st.NetworkIPs[hostAccessNetwork(networks)]
+	return networks
 }
 
 // lbHostname returns the load balancer's guest DNS name.
 func lbHostname(lbName string) string {
 	return hostname.FromInstName(lbName) + ".internal"
-}
-
-// lbEndpointHost returns the control-plane endpoint host: the frontend IP on
-// the shared network, where guest DNS does not resolve, and the guest DNS
-// name otherwise.
-func lbEndpointHost(lbName string, st *limactl.InstanceStatus, networks []limatype.Network) string {
-	if hostAccessNetwork(networks) == limactl.SharedNetworkName {
-		return lbFrontendIP(st, networks)
-	}
-
-	return lbHostname(lbName)
 }
 
 // publishControlPlaneEndpoint publishes the endpoint on the LimaCluster, keeping user-set values.

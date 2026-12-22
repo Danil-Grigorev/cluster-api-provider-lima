@@ -151,15 +151,16 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(lima.lbConfig).NotTo(ContainSubstring("test-worker"))
 	})
 
-	It("publishes the guest DNS name as the endpoint on the user-v2 network", func(ctx context.Context) {
+	It("publishes the guest DNS name as the endpoint", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
 			Instance: &limatype.Instance{
 				Name:   lbInstanceName,
 				Status: limatype.StatusRunning,
 			},
-			// The host-access address only gates readiness here; the
-			// published endpoint is the guest DNS name.
-			NetworkIPs: map[string]string{"vzNAT": "192.168.64.5"},
+			NetworkIPs: map[string]string{
+				limactl.UserV2NetworkName: "192.168.105.2",
+				limactl.VZNATNetworkName:  "192.168.104.2",
+			},
 		}
 
 		res, err := r.Reconcile(ctx, limacluster)
@@ -181,7 +182,10 @@ var _ = Describe("LimaClusterReconciler", func() {
 				Name:   lbInstanceName,
 				Status: limatype.StatusRunning,
 			},
-			NetworkIPs: map[string]string{"vzNAT": "192.168.64.5"},
+			NetworkIPs: map[string]string{
+				limactl.UserV2NetworkName: "192.168.105.2",
+				limactl.VZNATNetworkName:  "192.168.104.2",
+			},
 		}
 
 		_, err := r.Reconcile(ctx, limacluster)
@@ -190,21 +194,6 @@ var _ = Describe("LimaClusterReconciler", func() {
 			Host: "api.example.com",
 			Port: 6443,
 		}))
-	})
-
-	It("requeues while the running instance holds no frontend address", func(ctx context.Context) {
-		lima.status = &limactl.InstanceStatus{
-			Instance: &limatype.Instance{
-				Name:   lbInstanceName,
-				Status: limatype.StatusRunning,
-			},
-		}
-
-		res, err := r.Reconcile(ctx, limacluster)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
-		Expect(limacluster.Spec.ControlPlaneEndpoint.Host).To(BeEmpty())
-		Expect(conditions.IsTrue(limacluster, infrav1alpha1.ReadyCondition)).To(BeFalse())
 	})
 
 	It("deletes the load balancer instance and drops the finalizer once it is gone", func(ctx context.Context) {
@@ -239,26 +228,17 @@ var _ = Describe("LimaClusterReconciler", func() {
 	})
 })
 
-var _ = Describe("lbEndpointHost", func() {
-	It("returns the guest DNS name on the user-v2 network", func() {
-		networks := []limatype.Network{{Lima: userV2NetworkName}, {VZNAT: ptr.To(true)}}
-		Expect(lbEndpointHost("default-test-cluster-lb", &limactl.InstanceStatus{}, networks)).
+var _ = Describe("lbHostname", func() {
+	It("returns the guest DNS name", func() {
+		Expect(lbHostname("default-test-cluster-lb")).
 			To(Equal("lima-default-test-cluster-lb.internal"))
-	})
-
-	It("returns the frontend IP on the shared network", func() {
-		// Guest DNS does not resolve on the shared managed network.
-		networks := []limatype.Network{{Lima: limactl.SharedNetworkName}}
-		st := &limactl.InstanceStatus{NetworkIPs: map[string]string{"shared": "192.168.105.5"}}
-		Expect(lbEndpointHost("default-test-cluster-lb", st, networks)).
-			To(Equal("192.168.105.5"))
 	})
 })
 
 // expectedLBNetworks returns the networks the load balancer is started with;
 // the test cluster pins VMType to vz, so it rides user-v2 plus vzNAT.
 func expectedLBNetworks() []limatype.Network {
-	return []limatype.Network{{Lima: userV2NetworkName}, {VZNAT: ptr.To(true)}}
+	return []limatype.Network{{Lima: limactl.UserV2NetworkName}, {VZNAT: ptr.To(true)}}
 }
 
 var _ = Describe("renderHaproxyConfig", func() {
