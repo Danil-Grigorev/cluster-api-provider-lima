@@ -58,8 +58,6 @@ import (
 // MachineFinalizer keeps the LimaMachine until its Lima instance is gone.
 const MachineFinalizer = "limamachine.infrastructure.cluster.x-k8s.io"
 
-const userV2NetworkName = limactl.UserV2NetworkName
-
 // busyRetryDelay is how often to requeue while a Lima operation is in flight.
 const busyRetryDelay = 5 * time.Second
 
@@ -195,7 +193,6 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 
 	if !limactl.IsRunning(st.Instance) {
 		setReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", name, st.Instance.Status))
-		setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonNotRunning, fmt.Sprintf("Lima instance %q is not running (status: %s)", name, st.Instance.Status))
 
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
@@ -210,11 +207,6 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	limamachine.Status.Addresses = addresses
-
-	res = r.reconcileNetwork(limamachine, name, st)
-	if !res.IsZero() {
-		return res, nil
-	}
 
 	res, err = r.reconcileControlPlaneNode(ctx, cluster, limamachine)
 	if err != nil || !res.IsZero() {
@@ -243,31 +235,6 @@ func (r *LimaMachineReconciler) reconcileControlPlaneNode(ctx context.Context, c
 	}
 
 	return r.reconcileNode(ctx, remoteClient, limamachine)
-}
-
-// reconcileNetwork reports the NetworkReady condition; user-v2 is attached
-// at creation, so this only waits for the guest lease to appear.
-func (r *LimaMachineReconciler) reconcileNetwork(limamachine *infrav1alpha1.LimaMachine, name string, st *limactl.InstanceStatus) ctrl.Result {
-	if isUserV2Attached(st) {
-		setNetworkReadyCondition(limamachine, metav1.ConditionTrue, infrav1alpha1.ReasonNetworkReady, "Lima instance is attached to the user-v2 network")
-		return ctrl.Result{}
-	}
-
-	setNetworkReadyCondition(limamachine, metav1.ConditionFalse, infrav1alpha1.ReasonWaitingNetwork, fmt.Sprintf("Lima instance %q is not attached to the user-v2 network yet", name))
-
-	return ctrl.Result{RequeueAfter: busyRetryDelay}
-}
-
-// isUserV2Attached reports whether the instance currently holds a lease on
-// the user-v2 network; the lease is the runtime proof that it rides it.
-func isUserV2Attached(st *limactl.InstanceStatus) bool {
-	if st == nil {
-		return false
-	}
-
-	_, ok := st.NetworkIPs[userV2NetworkName]
-
-	return ok
 }
 
 // createInstance provisions the Lima instance backing the machine.
@@ -301,7 +268,7 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 		CPUs:         limamachine.Spec.Resources.CPUs,
 		Memory:       quantityToGiB(limamachine.Spec.Resources.Memory),
 		Disk:         quantityToGiB(limamachine.Spec.Resources.Disk),
-		Networks:     []limatype.Network{{Lima: userV2NetworkName}},
+		Networks:     []limatype.Network{{Lima: limactl.UserV2NetworkName}},
 		Provision:    limactl.BuildSeedfromProvisions(bootstrapData),
 	}); err != nil && !errors.Is(err, limactl.ErrBusy) {
 		return ctrl.Result{}, err
@@ -311,10 +278,15 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 }
 
 // machineAddresses builds the Machine contract addresses from the
-// instance status: one InternalIP and internal DNS name
-// once an address is known.
+// instance status: one InternalIP and internal DNS name, short-circuited
+// until the instance holds a lease on the user-v2 network.
 func machineAddresses(st *limactl.InstanceStatus) []clusterv1.MachineAddress {
 	if st.Instance == nil {
+		return nil
+	}
+
+	_, ok := st.NetworkIPs[limactl.UserV2NetworkName]
+	if !ok {
 		return nil
 	}
 
@@ -391,16 +363,6 @@ func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.Con
 	if status == metav1.ConditionTrue {
 		limamachine.Status.Initialization.Provisioned = new(true)
 	}
-}
-
-// setNetworkReadyCondition sets the NetworkReady condition.
-func setNetworkReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.ConditionStatus, reason, message string) {
-	conditions.Set(limamachine, metav1.Condition{
-		Type:    infrav1alpha1.NetworkReadyCondition,
-		Status:  status,
-		Reason:  reason,
-		Message: message,
-	})
 }
 
 // templateRefIndexField indexes LimaMachines under the effective

@@ -66,19 +66,6 @@ const (
 	// ReasonWaitingForAddresses reports the Ready condition as False
 	// because the running instance has not leased a network address yet.
 	ReasonWaitingForAddresses = "WaitingForAddresses"
-
-	// NetworkReadyCondition reports whether the Lima instance is attached
-	// to the user-v2 network, where Lima guest DNS resolves and cluster
-	// members can reach each other.
-	NetworkReadyCondition = "NetworkReady"
-
-	// ReasonNetworkReady reports the NetworkReady condition as True: the
-	// instance holds a lease on the user-v2 network.
-	ReasonNetworkReady = "NetworkReady"
-
-	// ReasonWaitingNetwork reports the NetworkReady condition as False
-	// while the running instance has not leased a user-v2 address yet.
-	ReasonWaitingNetwork = "WaitingForNetwork"
 )
 
 // LimaMachineSpec defines the desired state of a LimaMachine.

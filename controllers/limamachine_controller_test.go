@@ -237,9 +237,9 @@ runcmd:
 				Name:     instanceName,
 				Hostname: "lima-" + instanceName,
 				Status:   limatype.StatusRunning,
-				Config:   &limatype.LimaYAML{Networks: []limatype.Network{{Lima: userV2NetworkName}}},
+				Config:   &limatype.LimaYAML{Networks: []limatype.Network{{Lima: limactl.UserV2NetworkName}}},
 			},
-			NetworkIPs: map[string]string{userV2NetworkName: "192.168.105.2"},
+			NetworkIPs: map[string]string{limactl.UserV2NetworkName: "192.168.105.2"},
 			Operation:  &limactl.Operation{Action: "start", State: limactl.OperationRunning},
 		}
 
@@ -277,12 +277,12 @@ runcmd:
 				Name:     instanceName,
 				Hostname: "lima-" + instanceName,
 				Status:   limatype.StatusRunning,
-				Config:   &limatype.LimaYAML{Networks: []limatype.Network{{Lima: userV2NetworkName}}},
+				Config:   &limatype.LimaYAML{Networks: []limatype.Network{{Lima: limactl.UserV2NetworkName}}},
 			},
 			Operation: &limactl.Operation{
 				Action: "start", State: limactl.OperationSucceeded,
 			},
-			NetworkIPs: map[string]string{userV2NetworkName: "192.168.105.2"},
+			NetworkIPs: map[string]string{limactl.UserV2NetworkName: "192.168.105.2"},
 		}
 
 		res, err := r.Reconcile(ctx, machine)
@@ -326,15 +326,14 @@ runcmd:
 			Instance: &limatype.Instance{
 				Name:   instanceName,
 				Status: limatype.StatusRunning,
-				Config: &limatype.LimaYAML{Networks: []limatype.Network{{Lima: userV2NetworkName}}},
+				Config: &limatype.LimaYAML{Networks: []limatype.Network{{Lima: limactl.UserV2NetworkName}}},
 			},
-			NetworkIPs: map[string]string{userV2NetworkName: "192.168.105.2"},
+			NetworkIPs: map[string]string{limactl.UserV2NetworkName: "192.168.105.2"},
 		}
 
 		_, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeTrue())
-		Expect(conditions.IsTrue(machine, infrav1alpha1.NetworkReadyCondition)).To(BeTrue())
 	})
 
 	It("does not mark ready when the instance exists but is not running", func(ctx context.Context) {
@@ -356,7 +355,7 @@ runcmd:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(lima.startCalled).To(BeTrue())
-		Expect(lima.startReq.Networks).To(Equal([]limatype.Network{{Lima: userV2NetworkName}}))
+		Expect(lima.startReq.Networks).To(Equal([]limatype.Network{{Lima: limactl.UserV2NetworkName}}))
 		// The bootstrap cloud-config is handed off verbatim via the seedfrom provisions.
 		Expect(lima.startReq.Provision).To(HaveLen(3))
 		Expect(lima.startReq.Provision[0].Mode).To(Equal("data"))

@@ -230,7 +230,7 @@ var _ = Describe("lbHostname", func() {
 // expectedLBNetworks returns the networks the load balancer is started with;
 // the test cluster pins VMType to vz, so it rides user-v2 plus vzNAT.
 func expectedLBNetworks() []limatype.Network {
-	return []limatype.Network{{Lima: userV2NetworkName}, {VZNAT: ptr.To(true)}}
+	return []limatype.Network{{Lima: limactl.UserV2NetworkName}, {VZNAT: ptr.To(true)}}
 }
 
 var _ = Describe("renderHaproxyConfig", func() {

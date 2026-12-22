@@ -285,7 +285,7 @@ func lbNetworks(vmType *string, hostVMType string) ([]limatype.Network, error) {
 		networks = append(networks, limatype.Network{Lima: limactl.SharedNetworkName})
 	}
 
-	networks = append(networks, limatype.Network{Lima: userV2NetworkName})
+	networks = append(networks, limatype.Network{Lima: limactl.UserV2NetworkName})
 
 	if *effective == limatype.VZ {
 		networks = append(networks, limatype.Network{VZNAT: new(true)})
