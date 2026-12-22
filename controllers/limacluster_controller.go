@@ -24,7 +24,6 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 
@@ -156,6 +155,20 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
+	// Wait for the load balancer to hold an address on each of its networks.
+	networks := lbNetworks(limacluster.Spec.VMType, st.HostVMType)
+	for _, nw := range networks {
+		name := cmp.Or(nw.Lima, limactl.VZNATNetworkName)
+		if st.NetworkIPs[name] != "" {
+			continue
+		}
+
+		log.Info("Load balancer has no address on one of its networks yet, requeuing", "instance", lbName, "network", name)
+		setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("the load balancer instance %q holds no address on the %q network yet", lbName, name))
+
+		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+	}
+
 	// Publish the endpoint on the LimaCluster.
 	publishControlPlaneEndpoint(limacluster, lbHostname(lbName))
 	log.Info("Published the control plane endpoint", "host", limacluster.Spec.ControlPlaneEndpoint.Host, "port", limacluster.Spec.ControlPlaneEndpoint.Port)
@@ -179,10 +192,7 @@ func (r *LimaClusterReconciler) createInstance(ctx context.Context, limacluster 
 		return ctrl.Result{}, err
 	}
 
-	networks, err := lbNetworks(limacluster.Spec.VMType, hostVMType)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
+	networks := lbNetworks(limacluster.Spec.VMType, hostVMType)
 
 	if err := r.Lima.Start(ctx, lbName, limactl.StartRequest{
 		TemplateYAML: string(templateYAML),
@@ -273,12 +283,8 @@ func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 // lbNetworks returns the load balancer's networks: user-v2 for VM-to-VM
 // traffic, the shared network on non-vz hosts for host access, and vzNAT
 // on vz hosts.
-func lbNetworks(vmType *string, hostVMType string) ([]limatype.Network, error) {
+func lbNetworks(vmType *string, hostVMType string) []limatype.Network {
 	effective := cmp.Or(vmType, new(hostVMType))
-
-	if err := driverutil.ResolveVMType(&limatype.LimaYAML{VMType: new(*effective)}); err != nil {
-		return nil, err
-	}
 
 	networks := []limatype.Network{}
 	if *effective != limatype.VZ {
@@ -291,7 +297,7 @@ func lbNetworks(vmType *string, hostVMType string) ([]limatype.Network, error) {
 		networks = append(networks, limatype.Network{VZNAT: new(true)})
 	}
 
-	return networks, nil
+	return networks
 }
 
 // lbHostname returns the load balancer's guest DNS name.

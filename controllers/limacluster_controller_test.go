@@ -157,6 +157,10 @@ var _ = Describe("LimaClusterReconciler", func() {
 				Name:   lbInstanceName,
 				Status: limatype.StatusRunning,
 			},
+			NetworkIPs: map[string]string{
+				limactl.UserV2NetworkName: "192.168.105.2",
+				limactl.VZNATNetworkName:  "192.168.104.2",
+			},
 		}
 
 		res, err := r.Reconcile(ctx, limacluster)
@@ -177,6 +181,10 @@ var _ = Describe("LimaClusterReconciler", func() {
 			Instance: &limatype.Instance{
 				Name:   lbInstanceName,
 				Status: limatype.StatusRunning,
+			},
+			NetworkIPs: map[string]string{
+				limactl.UserV2NetworkName: "192.168.105.2",
+				limactl.VZNATNetworkName:  "192.168.104.2",
 			},
 		}
 
