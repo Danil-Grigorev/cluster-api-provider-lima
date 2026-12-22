@@ -510,11 +510,13 @@ func nodeInstances(prefix string) []string {
 	}
 
 	instances := []string{}
+
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		if line != "" && strings.HasPrefix(line, prefix) && !strings.HasSuffix(line, "-lb") {
 			instances = append(instances, line)
 		}
 	}
+
 	return instances
 }
 
