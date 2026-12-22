@@ -474,6 +474,50 @@ func RunDiagnostics(lbName string) {
 	))
 }
 
+// nodeGuestSnapshotScript dumps the workload-side runtime state of a node
+// guest: the effective containerd config, the registry mirror configs, and
+// the containerd and kubelet journals.
+const nodeGuestSnapshotScript = `echo "=== containerd version ==="; containerd --version || true
+echo "=== containerd config ==="; containerd config dump || true
+echo "=== certs.d ==="; find /etc/containerd/certs.d -type f -exec sh -c 'echo "--- {} ---"; cat "{}"' \; || true
+echo "=== cni conf ==="; ls -la /etc/cni/net.d || true
+echo "=== journals ==="; journalctl -u containerd -u kubelet --no-pager | tail -n 100 || true
+echo "=== containers ==="; crictl ps -a || true`
+
+// RunNodeDiagnostics writes the workload-side state of every node guest of
+// the cluster into the logs directory; it never fails the suite.
+func RunNodeDiagnostics(prefix string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	for _, instance := range nodeInstances(prefix) {
+		writeDiagnostic(fmt.Sprintf("lima-%s-node-state.log", instance), runCommands(ctx,
+			[]string{"limactl", "shell", instance, "--", "sudo", "sh", "-c", nodeGuestSnapshotScript},
+		))
+	}
+}
+
+// nodeInstances lists the Lima instances whose names start with prefix,
+// excluding the load balancer instances.
+func nodeInstances(prefix string) []string {
+	listCtx, listCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer listCancel()
+
+	out, err := exec.CommandContext(listCtx, "limactl", "list", "--quiet").CombinedOutput()
+	if err != nil {
+		log.Printf("diagnostics: cannot list Lima instances: %v", err)
+		return nil
+	}
+
+	instances := []string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line != "" && strings.HasPrefix(line, prefix) && !strings.HasSuffix(line, "-lb") {
+			instances = append(instances, line)
+		}
+	}
+	return instances
+}
+
 // hostLBConfigs reads the host-side HAProxy config of every instance.
 func hostLBConfigs() []byte {
 	data := []byte{}

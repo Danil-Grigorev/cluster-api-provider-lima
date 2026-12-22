@@ -354,14 +354,15 @@ func scaleWorkersAndWait(ctx SpecContext, replicas int32) {
 
 const collectionTimeout = 20 * time.Minute
 
-// The ReportAfterEach hook collects load balancer diagnostics and
-// crust-gather archives of the management and workload clusters when the
-// spec failed.
+// The ReportAfterEach hook collects load balancer and node guest
+// diagnostics and crust-gather archives of the management and workload
+// clusters when the spec failed.
 var _ = ReportAfterEach(func(report SpecReport) {
 	if !report.Failed() || k8s == nil {
 		return
 	}
 	helpers.RunDiagnostics(diagnosticsLBInstanceName())
+	helpers.RunNodeDiagnostics(instancePrefix)
 	RegisterFailHandler(func(message string, _ ...int) {
 		fmt.Fprintf(GinkgoWriter, "%s\n", message)
 	})
