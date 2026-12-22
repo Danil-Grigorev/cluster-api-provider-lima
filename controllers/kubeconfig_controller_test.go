@@ -41,14 +41,6 @@ var _ = Describe("WorkloadKubeconfigReconciler", func() {
 		name      = "test-cluster"
 		namespace = "default"
 		proxyURL  = "http://host.docker.internal:9785"
-		// ipKubeconfig is a kubeconfig whose server is pinned to a VM IP.
-		ipKubeconfig = `apiVersion: v1
-kind: Config
-clusters:
-- name: test-cluster
-  cluster:
-    server: https://192.168.105.26:6443
-`
 	)
 
 	const kubeconfig = `apiVersion: v1
@@ -110,81 +102,4 @@ clusters:
 		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(Equal(proxyURL))
 	})
 
-	// controlPlaneMachine builds a control-plane LimaMachine of the cluster
-	// carrying the given internal address.
-	controlPlaneMachine := func(machineName, ip string) *infrav1alpha1.LimaMachine {
-		return &infrav1alpha1.LimaMachine{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      machineName,
-				Namespace: namespace,
-				Labels: map[string]string{
-					clusterv1.ClusterNameLabel:         name,
-					clusterv1.MachineControlPlaneLabel: "",
-				},
-			},
-			Status: infrav1alpha1.LimaMachineStatus{
-				Addresses: []clusterv1.MachineAddress{{
-					Type:    clusterv1.MachineInternalIP,
-					Address: ip,
-				}},
-			},
-		}
-	}
-
-	It("repoints the server at the control-plane machine's current IP", func(ctx context.Context) {
-		s := secret(map[string][]byte{capiutilsecret.KubeconfigDataName: []byte(ipKubeconfig)})
-		Expect(k8s.Create(ctx, s)).To(Succeed())
-		Expect(k8s.Create(ctx, controlPlaneMachine(name+"-cp-0", "192.168.104.55"))).To(Succeed())
-
-		res, err := r.Reconcile(ctx, s)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res).To(Equal(ctrl.Result{}))
-
-		fetched := &corev1.Secret{}
-		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(s), fetched)).To(Succeed())
-		loaded, err := clientcmd.Load(fetched.Data[capiutilsecret.KubeconfigDataName])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(loaded.Clusters["test-cluster"].Server).To(Equal("https://192.168.104.55:6443"))
-		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(Equal(proxyURL))
-
-		// A second pass is a no-op: the server already holds the current IP.
-		_, err = r.Reconcile(ctx, fetched)
-		Expect(err).NotTo(HaveOccurred())
-
-		again := &corev1.Secret{}
-		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(s), again)).To(Succeed())
-		Expect(again.Data[capiutilsecret.KubeconfigDataName]).To(Equal(fetched.Data[capiutilsecret.KubeconfigDataName]))
-	})
-
-	It("leaves the server alone when the cluster has several control-plane machines", func(ctx context.Context) {
-		s := secret(map[string][]byte{capiutilsecret.KubeconfigDataName: []byte(ipKubeconfig)})
-		Expect(k8s.Create(ctx, s)).To(Succeed())
-		Expect(k8s.Create(ctx, controlPlaneMachine(name+"-cp-0", "192.168.104.55"))).To(Succeed())
-		Expect(k8s.Create(ctx, controlPlaneMachine(name+"-cp-1", "192.168.104.56"))).To(Succeed())
-
-		_, err := r.Reconcile(ctx, s)
-		Expect(err).NotTo(HaveOccurred())
-
-		fetched := &corev1.Secret{}
-		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(s), fetched)).To(Succeed())
-		loaded, err := clientcmd.Load(fetched.Data[capiutilsecret.KubeconfigDataName])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(loaded.Clusters["test-cluster"].Server).To(Equal("https://192.168.105.26:6443"))
-		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(Equal(proxyURL))
-	})
-
-	It("leaves a DNS-pinned server alone", func(ctx context.Context) {
-		s := secret(map[string][]byte{capiutilsecret.KubeconfigDataName: []byte(kubeconfig)})
-		Expect(k8s.Create(ctx, s)).To(Succeed())
-		Expect(k8s.Create(ctx, controlPlaneMachine(name+"-cp-0", "192.168.104.55"))).To(Succeed())
-
-		_, err := r.Reconcile(ctx, s)
-		Expect(err).NotTo(HaveOccurred())
-
-		fetched := &corev1.Secret{}
-		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(s), fetched)).To(Succeed())
-		loaded, err := clientcmd.Load(fetched.Data[capiutilsecret.KubeconfigDataName])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(loaded.Clusters["test-cluster"].Server).To(Equal("https://lima-test.internal:6443"))
-	})
 })

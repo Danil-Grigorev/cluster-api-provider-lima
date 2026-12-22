@@ -34,9 +34,9 @@ var ErrNotFound = errors.New("lima instance not found")
 // VZNATNetworkName is the name Lima gives the vzNAT network on macOS VZ instances.
 const VZNATNetworkName = "vzNAT"
 
-// SharedNetworkName is the Lima managed network attached to machines that
-// do not run with the vz driver; it needs the privileged helper set up on
-// the host.
+// SharedNetworkName is the Lima managed network attached to the load
+// balancer on non-vz hosts for host access; it needs the privileged
+// helper set up on the host.
 const SharedNetworkName = "shared"
 
 // UserV2NetworkName is Lima's built-in rootless managed network. It carries

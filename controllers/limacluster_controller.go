@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 
@@ -269,15 +270,22 @@ func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 	}, nil)
 }
 
-// lbNetworks returns the Lima networks of the load balancer instance,
-// resolving an unset vmType to hostVMType.
+// lbNetworks returns the load balancer's networks: user-v2 for VM-to-VM
+// traffic, the shared network on non-vz hosts for host access, and vzNAT
+// on vz hosts.
 func lbNetworks(vmType *string, hostVMType string) ([]limatype.Network, error) {
 	effective := cmp.Or(vmType, new(hostVMType))
 
-	networks, err := networksFor(vmType, hostVMType)
-	if err != nil {
+	if err := driverutil.ResolveVMType(&limatype.LimaYAML{VMType: new(*effective)}); err != nil {
 		return nil, err
 	}
+
+	networks := []limatype.Network{}
+	if *effective != limatype.VZ {
+		networks = append(networks, limatype.Network{Lima: limactl.SharedNetworkName})
+	}
+
+	networks = append(networks, limatype.Network{Lima: userV2NetworkName})
 
 	if *effective == limatype.VZ {
 		networks = append(networks, limatype.Network{VZNAT: new(true)})

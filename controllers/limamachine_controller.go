@@ -26,7 +26,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lima-vm/lima/v2/pkg/driverutil"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
 
@@ -191,7 +190,7 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 	}
 
 	if st.Instance == nil {
-		return r.createInstance(ctx, machine, cluster, limamachine, st.HostVMType)
+		return r.createInstance(ctx, machine, cluster, limamachine)
 	}
 
 	if !limactl.IsRunning(st.Instance) {
@@ -272,7 +271,7 @@ func isUserV2Attached(st *limactl.InstanceStatus) bool {
 }
 
 // createInstance provisions the Lima instance backing the machine.
-func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clusterv1.Machine, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine, hostVMType string) (ctrl.Result, error) {
+func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clusterv1.Machine, cluster *clusterv1.Cluster, limamachine *infrav1alpha1.LimaMachine) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	name := InstanceName(limamachine)
 
@@ -291,12 +290,7 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 		return ctrl.Result{}, err
 	}
 
-	vmType, templateYAML, err := r.resolveTemplate(ctx, limamachine, cluster)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-
-	networks, err := networksFor(vmType, hostVMType)
+	templateYAML, err := r.resolveTemplate(ctx, limamachine, cluster)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -307,7 +301,7 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 		CPUs:         limamachine.Spec.Resources.CPUs,
 		Memory:       quantityToGiB(limamachine.Spec.Resources.Memory),
 		Disk:         quantityToGiB(limamachine.Spec.Resources.Disk),
-		Networks:     networks,
+		Networks:     []limatype.Network{{Lima: userV2NetworkName}},
 		Provision:    limactl.BuildSeedfromProvisions(bootstrapData),
 	}); err != nil && !errors.Is(err, limactl.ErrBusy) {
 		return ctrl.Result{}, err
@@ -526,32 +520,30 @@ func (r *LimaMachineReconciler) getBootstrapData(ctx context.Context, key client
 }
 
 // resolveTemplate resolves the declarative Lima template referenced by
-func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine, cluster *clusterv1.Cluster) (vmType *string, templateYAML []byte, err error) {
+func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine, cluster *clusterv1.Cluster) (templateYAML []byte, err error) {
 	ref := limamachine.Spec.TemplateRef
 	if ref == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	namespace := cmp.Or(ref.Namespace, limamachine.Namespace)
 	vmTemplate := &infrav1alpha1.LimaVMTemplate{}
 
 	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ref.Name}, vmTemplate); err != nil {
-		return nil, nil, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", namespace, ref.Name, err)
+		return nil, fmt.Errorf("LimaVMTemplate %s/%s not found: %w", namespace, ref.Name, err)
 	}
 
 	params, err := r.resolveTemplateParams(ctx, cluster, vmTemplate)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	templateYAML, err = marshalLimaTemplate(&vmTemplate.Spec.Template, params)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	vmType = vmTemplate.Spec.Template.VMType
-
-	return vmType, templateYAML, nil
+	return templateYAML, nil
 }
 
 // resolveTemplateParams resolves the VM template params from the param
@@ -607,24 +599,6 @@ func (r *LimaMachineReconciler) resolveTemplateParams(ctx context.Context, clust
 	}
 
 	return params, nil
-}
-
-// networksFor returns the VM-to-VM Lima network for the given driver,
-// resolving an unset vmType to hostVMType.
-func networksFor(vmType *string, hostVMType string) ([]limatype.Network, error) {
-	effective := cmp.Or(vmType, new(hostVMType))
-
-	if err := driverutil.ResolveVMType(&limatype.LimaYAML{VMType: new(*effective)}); err != nil {
-		return nil, err
-	}
-
-	if *effective == limatype.VZ {
-		return []limatype.Network{{Lima: userV2NetworkName}}, nil
-	}
-	// qemu instances use the shared managed network, which carries
-	// vm-to-vm and host-to-vm traffic on a kernel bridge; user-v2 rides
-	// along so guest networking is guaranteed either way.
-	return []limatype.Network{{Lima: limactl.SharedNetworkName}, {Lima: userV2NetworkName}}, nil
 }
 
 // marshalLimaTemplate converts a declarative Lima template to Lima

@@ -305,26 +305,6 @@ runcmd:
 		Expect(workloadNode.Spec.ProviderID).To(Equal(machine.Spec.ProviderID))
 	})
 
-	It("requeues while a running instance has not leased a user-v2 address yet", func(ctx context.Context) {
-		setControlPlaneInitialized(ctx)
-
-		lima.status = &limactl.InstanceStatus{
-			Instance: &limatype.Instance{
-				Name:   instanceName,
-				Status: limatype.StatusRunning,
-				Config: &limatype.LimaYAML{Networks: []limatype.Network{{Lima: limactl.SharedNetworkName}, {Lima: userV2NetworkName}}},
-			},
-			NetworkIPs: map[string]string{limactl.SharedNetworkName: "192.168.105.2"},
-		}
-
-		res, err := r.Reconcile(ctx, machine)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
-		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
-		Expect(conditions.IsTrue(machine, infrav1alpha1.NetworkReadyCondition)).To(BeFalse())
-		Expect(conditions.GetReason(machine, infrav1alpha1.NetworkReadyCondition)).To(Equal(infrav1alpha1.ReasonWaitingNetwork))
-	})
-
 	It("reports no addresses while the instance holds no network address yet", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{
 			Instance: &limatype.Instance{Name: instanceName, Status: limatype.StatusRunning},
@@ -376,6 +356,7 @@ runcmd:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(lima.startCalled).To(BeTrue())
+		Expect(lima.startReq.Networks).To(Equal([]limatype.Network{{Lima: userV2NetworkName}}))
 		// The bootstrap cloud-config is handed off verbatim via the seedfrom provisions.
 		Expect(lima.startReq.Provision).To(HaveLen(3))
 		Expect(lima.startReq.Provision[0].Mode).To(Equal("data"))
@@ -468,37 +449,5 @@ runcmd:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lima.deleteCalled).To(BeTrue())
 		Expect(controllerutil.ContainsFinalizer(machine, MachineFinalizer)).To(BeFalse())
-	})
-})
-
-var _ = Describe("networksFor", func() {
-	It("attaches user-v2 for vz machines", func() {
-		networks, err := networksFor(ptr.To(limatype.VZ), limatype.QEMU)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(networks).To(Equal([]limatype.Network{
-			{Lima: userV2NetworkName},
-		}))
-	})
-
-	It("attaches the shared and user-v2 networks for machines that do not run vz", func() {
-		networks, err := networksFor(ptr.To(limatype.QEMU), limatype.QEMU)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(networks).To(Equal([]limatype.Network{
-			{Lima: limactl.SharedNetworkName},
-			{Lima: userV2NetworkName},
-		}))
-	})
-
-	It("resolves an unset vmType against the host", func() {
-		networks, err := networksFor(nil, "vz")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(networks).To(Equal([]limatype.Network{
-			{Lima: userV2NetworkName},
-		}))
-	})
-
-	It("rejects a driver that Lima does not know", func() {
-		_, err := networksFor(ptr.To("nonexistent"), "")
-		Expect(err).To(HaveOccurred())
 	})
 })

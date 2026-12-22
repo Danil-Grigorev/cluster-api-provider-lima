@@ -425,9 +425,7 @@ func configOverrides(req limactl.StartRequest) ([]string, error) {
 		provision = append(provision, limactl.Provision{Mode: "system", Script: lbProvisionScript})
 	}
 
-	if hasUserV2Network(req.Networks) {
-		provision = append(provision, limactl.Provision{Mode: "system", Script: userV2DNSPinScript})
-	}
+	provision = append(provision, limactl.Provision{Mode: "system", Script: userV2DNSPinScript})
 
 	if len(provision) > 0 {
 		entries, err := json.Marshal(provision)
@@ -448,13 +446,6 @@ func configOverrides(req limactl.StartRequest) ([]string, error) {
 	}
 
 	return exprs, nil
-}
-
-// hasUserV2Network reports whether the instance attaches to the user-v2 network.
-func hasUserV2Network(networks []limatype.Network) bool {
-	return slices.ContainsFunc(networks, func(nw limatype.Network) bool {
-		return nw.Lima == limactl.UserV2NetworkName
-	})
 }
 
 // lbConfig writes the load balancer config into the host-side mount
