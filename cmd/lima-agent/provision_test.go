@@ -95,4 +95,32 @@ var _ = Describe("createInstance provisions", func() {
 		Expect(tmpl.Provision[0].Mode).To(Equal("system"))
 		Expect(tmpl.Provision[0].Script).To(Equal(lbProvisionScript))
 	})
+	It("bakes the guest resolver provisioning passed in the start request", func(ctx context.Context) {
+		limaHome, err := os.MkdirTemp("/tmp", "lima-dnsprov")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = os.RemoveAll(limaHome) })
+		GinkgoT().Setenv("LIMA_HOME", limaHome)
+
+		tmplDir := filepath.Join(limaHome, "_templates")
+		Expect(os.MkdirAll(tmplDir, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(tmplDir, "default.yaml"), []byte(validLimaYAML), 0o644)).To(Succeed())
+
+		a := newAgent()
+		_, err = a.createInstance(ctx, "dnsprov", limactl.StartRequest{
+			Provision: []limactl.Provision{limactl.DNSProvision()},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		data, err := os.ReadFile(filepath.Join(store.Directory(), "dnsprov", "lima.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+
+		var tmpl struct {
+			Provision []limactl.Provision `json:"provision"`
+		}
+		Expect(yaml.Unmarshal(data, &tmpl)).To(Succeed())
+		Expect(tmpl.Provision).To(HaveLen(1))
+		Expect(tmpl.Provision[0].Mode).To(Equal("system"))
+
+		Expect(tmpl.Provision[0].Script).To(ContainSubstring("resolvectl domain eth0 '~local'"))
+	})
 })

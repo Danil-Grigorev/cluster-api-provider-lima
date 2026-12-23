@@ -101,4 +101,20 @@ clusters:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(Equal(proxyURL))
 	})
+
+	It("creates a proxy-free sibling secret", func(ctx context.Context) {
+		s := secret(map[string][]byte{capiutilsecret.KubeconfigDataName: []byte(kubeconfig)})
+		Expect(k8s.Create(ctx, s)).To(Succeed())
+
+		_, err := r.Reconcile(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+
+		fetched := &corev1.Secret{}
+		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name + "-kubeconfig" + noProxySecretSuffix}, fetched)).To(Succeed())
+		Expect(fetched.Labels).To(HaveKeyWithValue(noProxyLabel, "true"))
+		loaded, err := clientcmd.Load(fetched.Data[capiutilsecret.KubeconfigDataName])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(BeEmpty())
+		Expect(loaded.Clusters["test-cluster"].Server).To(Equal("https://lima-test.internal:6443"))
+	})
 })

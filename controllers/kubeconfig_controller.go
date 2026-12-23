@@ -19,6 +19,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -27,6 +28,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	controllerutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -38,6 +40,13 @@ import (
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 )
+
+// noProxySecretSuffix is appended to the kubeconfig secret name to form the
+// proxy-free copy of it.
+const noProxySecretSuffix = "-no-proxy"
+
+// noProxyLabel marks the plain proxy-free kubeconfig secret copy.
+const noProxyLabel = "no-proxy"
 
 var (
 	// workloadKubeconfigLabelSelector matches secrets carrying the cluster name label.
@@ -68,18 +77,18 @@ func init() {
 	utilruntime.Must(err)
 }
 
-// WorkloadKubeconfigReconciler keeps the proxy-url of the workload cluster
-// kubeconfig secret in sync with the configured proxy URL, so clients that
-// cannot route to the VM network reach the workload API through the
-// host-side lima-agent.
+// WorkloadKubeconfigReconciler adds a proxy-url to lima agent for controller
+// and a -no-proxy sibling keeps the plain kubeconfig for clients that
+// have a route (local usage)
 type WorkloadKubeconfigReconciler struct {
 	client.Client
 	ProxyURL string
 }
 
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch
 
-// Reconcile patches the proxy-url into the workload cluster kubeconfig.
+// Reconcile patches the proxy-url into the workload cluster kubeconfig and
+// syncs its plain -no-proxy sibling.
 func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.Secret) (_ ctrl.Result, reterr error) {
 	log := log.FromContext(ctx)
 
@@ -109,9 +118,39 @@ func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.
 		return ctrl.Result{}, fmt.Errorf("failed to re-encode the kubeconfig of secret %s: %w", client.ObjectKeyFromObject(s), err)
 	}
 
+	if err := r.syncPlainSecret(ctx, s); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	s.Data[capiutilsecret.KubeconfigDataName] = out
 
 	return ctrl.Result{}, nil
+}
+
+// syncPlainSecret keeps the proxy-free kubeconfig secret of the cluster in step.
+func (r *WorkloadKubeconfigReconciler) syncPlainSecret(ctx context.Context, s *corev1.Secret) error {
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      s.Name + noProxySecretSuffix,
+			Namespace: s.Namespace,
+		},
+	}
+
+	_, err := controllerutil.CreateOrPatch(ctx, r.Client, secret, func() error {
+		secret.Data = s.Data
+
+		secret.Labels = maps.Clone(s.Labels)
+		if secret.Labels == nil {
+			secret.Labels = map[string]string{}
+		}
+
+		secret.Labels[noProxyLabel] = "true"
+		secret.OwnerReferences = s.OwnerReferences
+
+		return nil
+	})
+
+	return err
 }
 
 // SetupWithManager registers the controller with the manager.

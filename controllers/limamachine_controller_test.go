@@ -357,7 +357,7 @@ runcmd:
 		Expect(lima.startCalled).To(BeTrue())
 		Expect(lima.startReq.Networks).To(Equal([]limatype.Network{{Lima: limactl.UserV2NetworkName}}))
 		// The bootstrap cloud-config is handed off verbatim via the seedfrom provisions.
-		Expect(lima.startReq.Provision).To(HaveLen(3))
+		Expect(lima.startReq.Provision).To(HaveLen(4))
 		Expect(lima.startReq.Provision[0].Mode).To(Equal("data"))
 		Expect(lima.startReq.Provision[0].Path).To(Equal("/etc/lima-cai/user-cloud-config.yaml"))
 		Expect(lima.startReq.Provision[0].Content).To(Equal(testBootstrapData))
@@ -365,6 +365,7 @@ runcmd:
 		Expect(lima.startReq.Provision[1].Path).To(Equal("/usr/local/sbin/lima-cai-apply-cloud-config"))
 		Expect(lima.startReq.Provision[2].Mode).To(Equal("system"))
 		Expect(lima.startReq.Provision[2].Script).To(ContainSubstring("LIMA_REBOOT_REQUIRED"))
+		Expect(lima.startReq.Provision[3]).To(Equal(limactl.DNSProvision()))
 		Expect(conditions.IsTrue(machine, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(conditions.GetReason(machine, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonCreating))
 	})

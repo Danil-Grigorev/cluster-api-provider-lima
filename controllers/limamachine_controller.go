@@ -263,7 +263,10 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 		Memory:       quantityToGiB(limamachine.Spec.Resources.Memory),
 		Disk:         quantityToGiB(limamachine.Spec.Resources.Disk),
 		Networks:     []limatype.Network{{Lima: limactl.UserV2NetworkName}},
-		Provision:    limactl.BuildSeedfromProvisions(bootstrapData),
+		Provision: append(
+			limactl.BuildSeedfromProvisions(bootstrapData),
+			limactl.DNSProvision(),
+		),
 	}); err != nil && !errors.Is(err, limactl.ErrBusy) {
 		return ctrl.Result{}, err
 	}
