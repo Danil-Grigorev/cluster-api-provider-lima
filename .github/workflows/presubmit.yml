@@ -90,6 +90,15 @@ jobs:
           sudo install -o root -m 0440 /tmp/lima-sudoers /etc/sudoers.d/lima
           rm /tmp/lima-sudoers
 
+      - name: Enable systemd-resolved mDNS
+        # Lima guests advertise their hostnames over mDNS (.local) via
+        # systemd-resolved; the runner must listen for the announcements
+        # so guest names resolve natively.
+        run: |
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf '[Resolve]\nMulticastDNS=yes\n' | sudo tee /etc/systemd/resolved.conf.d/mdns.conf
+          sudo systemctl restart systemd-resolved
+
       - name: Disable io_uring (QEMU user-v2 workaround)
         run: sudo sysctl -w kernel.io_uring_disabled=2
 
