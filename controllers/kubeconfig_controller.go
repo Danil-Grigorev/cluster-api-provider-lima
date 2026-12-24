@@ -109,17 +109,28 @@ func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.
 		return ctrl.Result{}, fmt.Errorf("failed to parse the kubeconfig of secret %s: %w", client.ObjectKeyFromObject(s), err)
 	}
 
-	for _, cluster := range kubeconfig.Clusters {
+	plainConfig := kubeconfig.DeepCopy()
+	for _, cluster := range plainConfig.Clusters {
+		cluster.ProxyURL = ""
+	}
+
+	plain, err := clientcmd.Write(*plainConfig)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to encode the plain kubeconfig of secret %s: %w", client.ObjectKeyFromObject(s), err)
+	}
+
+	if err := r.syncPlainSecret(ctx, s, plain); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	proxied := kubeconfig.DeepCopy()
+	for _, cluster := range proxied.Clusters {
 		cluster.ProxyURL = r.ProxyURL
 	}
 
-	out, err := clientcmd.Write(*kubeconfig)
+	out, err := clientcmd.Write(*proxied)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to re-encode the kubeconfig of secret %s: %w", client.ObjectKeyFromObject(s), err)
-	}
-
-	if err := r.syncPlainSecret(ctx, s); err != nil {
-		return ctrl.Result{}, err
 	}
 
 	s.Data[capiutilsecret.KubeconfigDataName] = out
@@ -128,7 +139,7 @@ func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.
 }
 
 // syncPlainSecret keeps the proxy-free kubeconfig secret of the cluster in step.
-func (r *WorkloadKubeconfigReconciler) syncPlainSecret(ctx context.Context, s *corev1.Secret) error {
+func (r *WorkloadKubeconfigReconciler) syncPlainSecret(ctx context.Context, s *corev1.Secret, plain []byte) error {
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      s.Name + noProxySecretSuffix,
@@ -137,7 +148,12 @@ func (r *WorkloadKubeconfigReconciler) syncPlainSecret(ctx context.Context, s *c
 	}
 
 	_, err := controllerutil.CreateOrPatch(ctx, r.Client, secret, func() error {
-		secret.Data = s.Data
+		secret.Data = maps.Clone(s.Data)
+		if secret.Data == nil {
+			secret.Data = map[string][]byte{}
+		}
+
+		secret.Data[capiutilsecret.KubeconfigDataName] = plain
 
 		secret.Labels = maps.Clone(s.Labels)
 		if secret.Labels == nil {
