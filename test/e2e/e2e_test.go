@@ -17,7 +17,7 @@
 //     host-access network IP and the hostname as addresses,
 //   - the workload kubeconfig secret carries the agent proxy URL, which
 //     lets the CAPI controllers reach the workload API through the
-//     host-side lima-agent,
+//     lima-agent inside the agent VM,
 //   - the host reaches the workload API directly over the load
 //     balancer's .local address through the proxy-free kubeconfig
 //     sibling.
@@ -257,7 +257,9 @@ func waitForHostClean(ctx SpecContext) {
 	}).WithContext(ctx).WithTimeout(leftoverTimeout).WithPolling(pollInterval).Should(BeEmpty(), "host is not clean after cluster deletion")
 }
 
-// agentURL builds the base URL of the host lima-agent.
+// agentURL builds the base URL of the lima-agent: Lima port-forwards the
+// agent VM's port to the host loopback, so the suite reaches the agent
+// inside the VM through the host.
 func agentURL(path string) string {
 	port := os.Getenv("LIMA_AGENT_PORT")
 	if port == "" {
@@ -277,7 +279,7 @@ func waitClusterReady(ctx SpecContext, timeout time.Duration) {
 }
 
 // workloadClient returns a client for the workload cluster API reached
-// through the host-side lima-agent.
+// through the lima-agent inside the agent VM.
 func workloadClient(ctx SpecContext) client.Client {
 	secret := &corev1.Secret{}
 	Eventually(func() error {

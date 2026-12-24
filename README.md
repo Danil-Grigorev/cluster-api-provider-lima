@@ -2,9 +2,10 @@
 LIMA based VM infrastructure provider for CAPI
 
 This is a work in progress. The provider provisions Lima
-(https://lima-vm.io) virtual machines through a host-side **lima-agent**,
-in the same way the Docker infrastructure provider (CAPD) provisions
-containers through the Docker daemon.
+(https://lima-vm.io) virtual machines through **lima-agent**, a service
+running inside a dedicated agent VM, in the same way the Docker
+infrastructure provider (CAPD) provisions containers through the Docker
+daemon.
 
 See [architecture.md](architecture.md) for the full design.
 
@@ -18,28 +19,25 @@ image).
 # Generate deepcopy code and manifests
 make generate manifests
 
-# Build the manager and the host-side agent
-make build build-agent
+# Build the manager and the agent binaries
+make build build-agent build-limactl-agent
 
 # Run unit tests
 make test
 
 # Full dev loop: kind cluster + CAPI operator (core and kubeadm providers
-# via helm) + image + host agent + controller
+# via helm) + image + agent VM + controller
 make deploy
 
 # Or run the manager directly against the cluster in ~/.kube/config
-# (starts the host agent if needed)
+# (bootstraps the agent VM if needed)
 make run
 ```
 
-The manager requires a running lima-agent; the single integration point
-is the agent endpoint, configured by environment variable:
-
-```sh
-LIMA_AGENT_ENDPOINT=http://host.docker.internal:9785   # macOS / Docker Desktop
-LIMA_AGENT_ENDPOINT=http://172.18.0.1:9785             # Linux / kind (gateway IP)
-```
+The manager requires the agent VM; the single integration point is the
+agent endpoint. By default the manager uses the agent VM's fixed address
+(`http://192.168.105.77:9785`), which kind pods reach through the host's
+routing; override it with `LIMA_AGENT_ENDPOINT` if needed.
 
 The fast dev-loop test provisions the example cluster to the reachable
 state, scales it and deletes it, confirming the host is left clean; it
@@ -53,27 +51,15 @@ On failure, a crust-gather archive is pushed to an OCI registry and can
 be served locally for debugging (see
 [test/helpers/README.md](test/helpers/README.md)).
 
-On Linux the whole dev setup differs in two ways: the agent must listen
-on an address reachable from the kind network (it can't use
-`127.0.0.1`, since pods can't reach the host's loopback), and the
-controller uses the kind network's gateway IP instead of
-`host.docker.internal`:
-
-```sh
-# macOS
-kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 127.0.0.1:9785
-# controller endpoint: http://host.docker.internal:9785
-
-# Linux
-kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 0.0.0.0:9785
-# controller endpoint: http://172.18.0.1:9785
-```
+The agent VM is the same on every platform: Lima port-forwards the
+agent's port to the host loopback, and the agent VM's fixed address is
+routable from the host and from kind pods, so no per-platform endpoint
+configuration is needed.
 
 Handy targets:
 
 ```sh
-make agent-start   # start the host agent (idempotent)
-make agent-stop    # stop it
+make agent-start    # bootstrap the agent VM (idempotent)
+make agent-stop     # stop the agent VM
+make agent-delete   # delete the agent VM and its host artifacts
 ```

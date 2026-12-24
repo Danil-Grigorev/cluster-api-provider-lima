@@ -1,12 +1,15 @@
 # Presubmit: unit tests, then e2e.
 #
 # The e2e suite provisions a real Lima instance through the controller
-# and the host lima-agent. It runs on a GitHub-hosted Linux runner:
+# and the lima-agent running inside the dedicated agent VM. It runs on
+# a GitHub-hosted Linux runner:
 #   - lima is installed by lima-vm/lima-actions/setup (QEMU + KVM on
 #     the runner; see https://lima-vm.io/docs/examples/gha/)
 #   - kind is installed by helm/kind-action (install only); the e2e
 #     suite dumps its own diagnostics on failure
 #   - Docker is preinstalled on GitHub-hosted ubuntu runners
+#   - openssh-server is installed below: the agent VM reaches the host
+#     limactl over SSH, and the runner image ships no SSH server
 #
 # Both stages live in one workflow because GitHub Actions has no
 # cross-workflow job dependencies; the e2e job gates on the unit job.
@@ -90,6 +93,13 @@ jobs:
           sudo install -o root -m 0440 /tmp/lima-sudoers /etc/sudoers.d/lima
           rm /tmp/lima-sudoers
 
+      - name: Install host SSH server
+        # The agent VM drives the host limactl over SSH (guest-to-host
+        # path); the runner image ships only openssh-client.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server
+
       - name: Enable systemd-resolved mDNS
         # Lima guests advertise their hostnames over mDNS (.local) via
         # systemd-resolved; the runner must listen for the announcements
@@ -108,7 +118,7 @@ jobs:
           path: ~/.cache/lima
           key: lima-${{ steps.lima.outputs.version }}
 
-      - name: Deploy (kind cluster, image, lima-agent, controller)
+      - name: Deploy (kind cluster, image, agent VM, controller)
         run: make deploy
 
       - name: E2E tests
@@ -121,7 +131,7 @@ jobs:
         if: failure()
         run: |
           mkdir -p logs
-          cp bin/lima-agent.log logs/lima-agent.log 2>/dev/null || true
+          limactl shell lima-agent -- sudo journalctl -u lima-agent --no-pager > logs/lima-agent.log 2>/dev/null || true
           for res in clusters machines machinedeployments limaclusters limamachines nodes; do
             kubectl get "$res" -A -o wide >> logs/k8s-state.txt 2>&1 || true
             kubectl describe "$res" -A >> logs/k8s-describe.txt 2>&1 || true
@@ -150,5 +160,5 @@ jobs:
       - name: Clean up
         if: always()
         run: |
-          make agent-stop || true
+          make agent-delete || true
           make kind-delete || true
