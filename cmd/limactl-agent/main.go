@@ -1,4 +1,4 @@
-// lima-ctl-agent bootstraps and tears down the agent VM: the dedicated
+// limactl-agent bootstraps and tears down the agent VM: the dedicated
 // Lima VM in which lima-agent runs.
 //
 // Subcommands:
@@ -105,7 +105,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage: lima-ctl-agent <command> [flags]
+	fmt.Fprint(os.Stderr, `usage: limactl-agent <command> [flags]
 
 commands:
   start    bootstrap the agent VM (create, start, deliver, hosts entry)
@@ -127,7 +127,7 @@ func parseStartFlags(args []string) startOptions {
 }
 
 func parseNameFlags(args []string) string {
-	fs := flag.NewFlagSet("lima-ctl-agent", flag.ContinueOnError)
+	fs := flag.NewFlagSet("limactl-agent", flag.ContinueOnError)
 
 	name := fs.String("name", limactl.AgentVMName, "agent VM instance name")
 	_ = fs.Parse(args)

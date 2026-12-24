@@ -45,4 +45,4 @@ test/logs/
 
 # Root-level build artifact
 /lima-agent
-/lima-ctl-agent
+/limactl-agent
