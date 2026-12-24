@@ -78,30 +78,36 @@ type startOptions struct {
 func main() {
 	log.SetFlags(0)
 
-	if len(os.Args) < 2 {
+	if len(os.Args) < 2 || !isCommand(os.Args[1]) {
 		usage()
 		os.Exit(2)
 	}
 
+	if err := run(os.Args[1:]); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// run dispatches the subcommand with a signal-bound context.
+func run(args []string) error {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	var err error
-	switch os.Args[1] {
+	switch args[0] {
 	case "start":
-		err = runStart(ctx, parseStartFlags(os.Args[1:]))
+		return runStart(ctx, parseStartFlags(args))
 	case "stop":
-		err = runStop(ctx, parseNameFlags(os.Args[1:]))
+		return runStop(ctx, parseNameFlags(args))
 	case "delete":
-		err = runDelete(ctx, parseNameFlags(os.Args[1:]))
-	default:
-		usage()
-		os.Exit(2)
+		return runDelete(ctx, parseNameFlags(args))
 	}
 
-	if err != nil {
-		log.Fatal(err)
-	}
+	return nil
+}
+
+// isCommand reports whether name is a known subcommand.
+func isCommand(name string) bool {
+	return name == "start" || name == "stop" || name == "delete"
 }
 
 func usage() {
@@ -432,6 +438,7 @@ func ensureHostKey(ctx context.Context) (string, error) {
 	}
 
 	authorized := filepath.Join(sshDir, "authorized_keys")
+
 	existing, err := os.ReadFile(authorized)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err

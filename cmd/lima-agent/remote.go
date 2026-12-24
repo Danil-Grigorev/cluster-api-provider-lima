@@ -81,8 +81,8 @@ func (r *remoteBackend) ssh(ctx context.Context, stdin io.Reader, command string
 }
 
 // limactl runs limactl on the host.
-func (r *remoteBackend) limactl(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
-	return r.ssh(ctx, stdin, sshQuoteJoin(append([]string{"limactl"}, args...)...))
+func (r *remoteBackend) limactl(ctx context.Context, args ...string) (string, error) {
+	return r.ssh(ctx, nil, sshQuoteJoin(append([]string{"limactl"}, args...)...))
 }
 
 // putFile writes content to a path on the host.
@@ -97,8 +97,10 @@ func (r *remoteBackend) readFile(ctx context.Context, path string) (string, erro
 	return r.ssh(ctx, nil, "cat "+sshQuote(path))
 }
 
-// inspect returns the instance record, or nil when the instance does not
-// exist on the host.
+// errNotFound reports that the instance does not exist on the host.
+var errNotFound = errors.New("instance not found")
+
+// inspect returns the instance record or an error wrapping errNotFound.
 func (r *remoteBackend) inspect(ctx context.Context, name string) (*limatype.Instance, error) {
 	instances, err := r.list(ctx, name)
 	if err != nil {
@@ -111,7 +113,7 @@ func (r *remoteBackend) inspect(ctx context.Context, name string) (*limatype.Ins
 		}
 	}
 
-	return nil, nil
+	return nil, errNotFound
 }
 
 // findInstance looks up an instance by name or Lima hostname, skipping
@@ -139,7 +141,7 @@ func (r *remoteBackend) findInstance(ctx context.Context, name string) (*limatyp
 func (r *remoteBackend) list(ctx context.Context, names ...string) ([]*limatype.Instance, error) {
 	args := append([]string{"list", "--json"}, names...)
 
-	out, err := r.limactl(ctx, nil, args...)
+	out, err := r.limactl(ctx, args...)
 	if err != nil {
 		if strings.TrimSpace(out) == "" {
 			return nil, nil
@@ -177,7 +179,7 @@ func (r *remoteBackend) start(ctx context.Context, name string, req limactl.Star
 		_, _ = r.ssh(context.WithoutCancel(ctx), nil, "rm -f "+sshQuote(path))
 	}()
 
-	_, err = r.limactl(ctx, nil, "start", "--name="+name, "--timeout="+r.opTimeout.String(), path)
+	_, err = r.limactl(ctx, "start", "--name="+name, "--timeout="+r.opTimeout.String(), path)
 
 	return err
 }
@@ -196,18 +198,18 @@ func (r *remoteBackend) prepare(ctx context.Context, name string, req limactl.St
 		return err
 	}
 
-	if _, err := r.limactl(ctx, nil, "create", "--name="+name, path); err != nil {
+	if _, err := r.limactl(ctx, "create", "--name="+name, path); err != nil {
 		return err
 	}
 
-	_, err = r.limactl(ctx, nil, "delete", name)
+	_, err = r.limactl(ctx, "delete", name)
 
 	return err
 }
 
 // delete stops and removes the instance on the host.
 func (r *remoteBackend) delete(ctx context.Context, name string) error {
-	_, err := r.limactl(ctx, nil, "delete", "--force", name)
+	_, err := r.limactl(ctx, "delete", "--force", name)
 
 	return err
 }
@@ -291,7 +293,7 @@ func (r *remoteBackend) renderTemplate(ctx context.Context, name string, req lim
 
 // networkIPs maps each Lima network the instance is attached to the IP
 // leased to it on that network, read from the host's lease files.
-func (r *remoteBackend) networkIPs(ctx context.Context, inst *limatype.Instance) (map[string]string, error) {
+func (r *remoteBackend) networkIPs(ctx context.Context, inst *limatype.Instance) map[string]string {
 	config := cmp.Or(inst.Config, new(limatype.LimaYAML))
 
 	ips := map[string]string{}
@@ -305,7 +307,7 @@ func (r *remoteBackend) networkIPs(ctx context.Context, inst *limatype.Instance)
 		ips[name] = ip
 	}
 
-	return ips, nil
+	return ips
 }
 
 // networkAddress resolves the name and the leased address of one Lima
@@ -571,7 +573,7 @@ func (a *agent) remoteGet(w http.ResponseWriter, r *http.Request) {
 	resp.HostVMType = a.remote.hostVMType(r.Context())
 
 	inst, err := a.remote.inspect(r.Context(), name)
-	if err != nil {
+	if err != nil && !errors.Is(err, errNotFound) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 
 		return
@@ -580,12 +582,7 @@ func (a *agent) remoteGet(w http.ResponseWriter, r *http.Request) {
 	resp.Instance = inst
 
 	if inst != nil {
-		resp.NetworkIPs, err = a.remote.networkIPs(r.Context(), inst)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-
-			return
-		}
+		resp.NetworkIPs = a.remote.networkIPs(r.Context(), inst)
 	}
 
 	a.mu.Lock()
@@ -612,6 +609,7 @@ func (a *agent) remoteStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
 	a.launch(w, name, opStart, func(ctx context.Context) error {
 		return a.remote.start(ctx, name, req)
 	})
@@ -631,6 +629,7 @@ func (a *agent) remotePrepare(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
 	a.launch(w, name, opPrepare, func(ctx context.Context) error {
 		return a.remote.prepare(ctx, name, req)
 	})
@@ -640,19 +639,17 @@ func (a *agent) remotePrepare(w http.ResponseWriter, r *http.Request) {
 func (a *agent) remoteDel(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 
-	inst, err := a.remote.inspect(r.Context(), name)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	if _, err := a.remote.inspect(r.Context(), name); err != nil {
+		if errors.Is(err, errNotFound) {
+			writeErr(w, http.StatusNotFound, fmt.Sprintf("instance %q not found", name))
+		} else {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+		}
 
 		return
 	}
 
-	if inst == nil {
-		writeErr(w, http.StatusNotFound, fmt.Sprintf("instance %q not found", name))
-
-		return
-	}
-
+	//nolint:contextcheck // the operation is deliberately detached from the HTTP request context
 	a.launch(w, name, opDelete, func(ctx context.Context) error {
 		return a.remote.delete(ctx, name)
 	})
@@ -723,10 +720,7 @@ func (a *agent) remoteResolveConnectTarget(ctx context.Context, target string) (
 		return "", err
 	}
 
-	ips, err := a.remote.networkIPs(ctx, inst)
-	if err != nil {
-		return "", err
-	}
+	ips := a.remote.networkIPs(ctx, inst)
 
 	ip, ok := pickNetworkIP(ips)
 	if !ok {

@@ -212,6 +212,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+
 	if a.remote != nil {
 		mux.HandleFunc("GET /v1/instances/{name}", a.remoteGet)
 		mux.HandleFunc("POST /v1/instances/{name}/start", a.remoteStart)
@@ -415,10 +416,12 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	if err := tmpl.Embed(ctx, true, true); err != nil {
 		return nil, err
 	}
+
 	exprs, err := buildTemplateExpressions(req, name)
 	if err != nil {
 		return nil, err
 	}
+
 	config := tmpl.Bytes
 	if len(exprs) > 0 {
 		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
