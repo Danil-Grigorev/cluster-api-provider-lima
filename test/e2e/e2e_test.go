@@ -20,7 +20,8 @@
 //     host-side lima-agent,
 //   - the host reaches the workload API directly over the load
 //     balancer's .local address through the proxy-free kubeconfig
-//     sibling.
+//     sibling; the suite registers the endpoint name in the host's
+//     /etc/hosts when the host serves no mDNS or DNS for guest names.
 //   - the workers are scaled up to two replicas and back down to one,
 //   - the control plane is scaled up to three replicas and back down
 //     to one, with the cluster staying available throughout.
@@ -28,7 +29,10 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -47,6 +51,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -54,6 +59,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/test/helpers"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -323,12 +329,121 @@ func waitNoProxyAccess(ctx SpecContext) {
 	Expect(restConfig.Proxy).To(BeNil(), "the proxy-free kubeconfig must not carry a proxy URL")
 	Expect(restConfig.Host).To(ContainSubstring(".local"), "the endpoint must be the load balancer's .local address")
 
+	cleanup := ensureEndpointResolution(ctx, restConfig)
+	defer cleanup()
+
 	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
 	Expect(err).To(Succeed(), "creating the workload cluster client")
 	Eventually(func() error {
 		nodes := &corev1.NodeList{}
 		return workload.List(ctx, nodes)
-	}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(Succeed(), "the host cannot reach the workload API over .local")
+	}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(Succeed(), "the host cannot reach the workload API at %s", restConfig.Host)
+}
+
+// ensureEndpointResolution makes the kubeconfig endpoint resolvable from
+// the host: when the endpoint name does not resolve yet, it registers the
+// load balancer's host-access address in /etc/hosts, because the CI runner
+// serves no mDNS or DNS for Lima guest names. When the host has no
+// passwordless sudo to do so, it rewrites the config to dial the address
+// directly. It returns the cleanup of the registration.
+func ensureEndpointResolution(ctx SpecContext, restConfig *rest.Config) func() {
+	hostname := endpointHostname(restConfig.Host)
+	if _, err := net.LookupHost(hostname); err == nil {
+		return func() {}
+	}
+
+	ip := lbHostAccessIP(ctx, diagnosticsLBInstanceName())
+
+	if err := addHostsEntry(ip, hostname); err != nil {
+		log.Printf("e2e: cannot register %s in /etc/hosts (%v); reaching the endpoint by address %s instead", hostname, err, ip)
+		restConfig.Host = net.JoinHostPort(ip, endpointPort(restConfig.Host))
+		restConfig.TLSClientConfig.ServerName = hostname
+		return func() {}
+	}
+
+	Eventually(func() error {
+		_, err := net.LookupHost(hostname)
+		return err
+	}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(pollInterval).Should(Succeed(), "the host cannot resolve the endpoint name %s", hostname)
+
+	return func() { removeHostsEntry(ip, hostname) }
+}
+
+// lbHostAccessIP waits for the load balancer's host-access network address
+// from the lima-agent.
+func lbHostAccessIP(ctx SpecContext, lbName string) string {
+	ip := ""
+	Eventually(func() string {
+		resp, err := http.Get(agentURL("/v1/instances/" + lbName))
+		if err != nil {
+			return ""
+		}
+		defer resp.Body.Close()
+		status := limactl.InstanceStatus{}
+		if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+			return ""
+		}
+
+		for _, name := range []string{limactl.VZNATNetworkName, limactl.SharedNetworkName} {
+			if candidate, ok := status.NetworkIPs[name]; ok && candidate != "" {
+				ip = candidate
+				return ip
+			}
+		}
+		return ""
+	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).ShouldNot(BeEmpty(), "the load balancer %q holds no host-access address", lbName)
+
+	return ip
+}
+
+// addHostsEntry registers the endpoint name to the address in the host's
+// /etc/hosts, idempotently.
+func addHostsEntry(ip, hostname string) error {
+	entry := ip + " " + hostname
+	script := `grep -qxF "$1" /etc/hosts || echo "$1" >> /etc/hosts`
+	out, err := exec.Command("sudo", "-n", "sh", "-c", script, "sh", entry).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+
+	return nil
+}
+
+// removeHostsEntry removes the endpoint name registration from the host's
+// /etc/hosts.
+func removeHostsEntry(ip, hostname string) {
+	entry := ip + " " + hostname
+	script := `grep -vxF "$1" /etc/hosts > /etc/hosts.capl-tmp && cat /etc/hosts.capl-tmp > /etc/hosts && rm /etc/hosts.capl-tmp`
+	out, err := exec.Command("sudo", "-n", "sh", "-c", script, "sh", entry).CombinedOutput()
+	if err != nil {
+		log.Printf("e2e: cannot remove %s from /etc/hosts: %v: %s", entry, err, strings.TrimSpace(string(out)))
+	}
+}
+
+// endpointHostname returns the host name of a kubeconfig server field
+// without its port.
+func endpointHostname(host string) string {
+	if u, err := url.Parse(host); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	hostname, _, err := net.SplitHostPort(host)
+	if err != nil {
+		return host
+	}
+	return hostname
+}
+
+// endpointPort returns the port of a kubeconfig server field, defaulting
+// to the API server port.
+func endpointPort(host string) string {
+	if u, err := url.Parse(host); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	_, port, err := net.SplitHostPort(host)
+	if err != nil {
+		return "6443"
+	}
+	return port
 }
 
 // scaleControlPlaneAndWait scales the control plane through the cluster
