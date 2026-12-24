@@ -39,7 +39,7 @@ provision:
     Wants=network-online.target
 
     [Service]
-    User=lima
+    User={{.User}}
     ExecStart=/usr/local/bin/lima-agent -listen 0.0.0.0:9785 -remote host.lima.internal
     Restart=always
     RestartSec=2
@@ -67,4 +67,5 @@ provision:
           set-name: lima1
     NETPLAN
 
+    chmod 0600 /etc/netplan/99-lima-agent.yaml
     netplan apply || true
