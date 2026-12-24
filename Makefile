@@ -137,6 +137,10 @@ build: generate ## Build manager binary.
 build-agent: ## Build the host-side lima-agent binary.
 	go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/lima-agent ./cmd/lima-agent
 
+.PHONY: build-ctl-agent
+build-ctl-agent: ## Build the lima-ctl-agent binary that bootstraps the agent VM.
+	go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/lima-ctl-agent ./cmd/lima-ctl-agent
+
 .PHONY: docker-build
 docker-build: ## Build the manager container image.
 	docker build -t $(IMG) .

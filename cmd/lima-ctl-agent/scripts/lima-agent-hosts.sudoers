@@ -1,0 +1,3 @@
+# Grants the bootstrap user passwordless permission to manage the agent
+# VM's single /etc/hosts entry, and nothing else.
+%admin ALL=(root) NOPASSWD: /usr/local/libexec/lima-agent/hosts-entry

@@ -17,7 +17,6 @@ limitations under the License.
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -39,6 +38,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -94,9 +94,8 @@ func main() {
 
 	limaAgentEndpoint := os.Getenv("LIMA_AGENT_ENDPOINT")
 	if limaAgentEndpoint == "" {
-		setupLog.Error(errors.New("no lima-agent endpoint configured"),
-			"the manager requires LIMA_AGENT_ENDPOINT to be set")
-		os.Exit(1)
+		// The agent runs inside the agent VM; its address is fixed.
+		limaAgentEndpoint = limactl.AgentEndpoint()
 	}
 
 	limaClient := adapter.New(limaAgentEndpoint)

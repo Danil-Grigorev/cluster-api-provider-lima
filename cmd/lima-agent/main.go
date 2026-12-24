@@ -85,6 +85,7 @@ type trackedOp struct {
 type agent struct {
 	binary    string
 	opTimeout time.Duration
+	remote    *remoteBackend
 
 	mu  sync.Mutex
 	ops map[string]*trackedOp // last operation per instance
@@ -96,7 +97,7 @@ func (a *agent) newTunnelProxy() *gproxy.ProxyHttpServer {
 	p := gproxy.NewProxyHttpServer()
 	p.Logger = log.New(os.Stderr, "", log.LstdFlags)
 	p.OnRequest().HandleConnectFunc(func(target string, ctx *gproxy.ProxyCtx) (*gproxy.ConnectAction, string) {
-		host, err := resolveConnectTarget(ctx.Req.Context(), target)
+		host, err := a.resolveConnectTarget(ctx.Req.Context(), target)
 		if err != nil {
 			return gproxy.RejectConnect, target
 		}
@@ -177,23 +178,30 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:9785", "TCP address to listen on")
 	limactlPath := flag.String("limactl", "limactl", "path to limactl")
 	opTimeout := flag.Duration("op-timeout", 15*time.Minute, "timeout for a single limactl operation")
+	remote := flag.String("remote", "", "SSH target of the Lima host to manage, e.g. \"user@host.lima.internal\"; empty means the local host")
 
 	flag.Parse()
 
-	if os.Geteuid() == 0 {
-		log.Fatal("run as your normal user: Lima refuses to run as root")
+	a := &agent{opTimeout: *opTimeout, ops: map[string]*trackedOp{}}
+
+	if *remote != "" {
+		a.remote = &remoteBackend{target: *remote, opTimeout: *opTimeout}
+	} else {
+		if os.Geteuid() == 0 {
+			log.Fatal("run as your normal user: Lima refuses to run as root")
+		}
+
+		path, err := exec.LookPath(*limactlPath)
+		if err != nil {
+			log.Fatalf("limactl not found: %v", err)
+		}
+
+		a.binary = path
+
+		// Lima resolves templates and the guest agent relative to the running
+		// executable; point its resolution at limactl's installation.
+		usrlocal.ExecutableViaArgs0 = func() (string, error) { return path, nil }
 	}
-
-	path, err := exec.LookPath(*limactlPath)
-	if err != nil {
-		log.Fatalf("limactl not found: %v", err)
-	}
-
-	// Lima resolves templates and the guest agent relative to the running
-	// executable; point its resolution at limactl's installation.
-	usrlocal.ExecutableViaArgs0 = func() (string, error) { return path, nil }
-
-	a := &agent{binary: path, opTimeout: *opTimeout, ops: map[string]*trackedOp{}}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
@@ -204,12 +212,21 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	mux.HandleFunc("GET /v1/instances/{name}", a.get)
-	mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
-	mux.HandleFunc("POST /v1/instances/{name}/prepare", a.prepare)
-	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
-	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
-	mux.HandleFunc("GET /v1/host", a.host)
+	if a.remote != nil {
+		mux.HandleFunc("GET /v1/instances/{name}", a.remoteGet)
+		mux.HandleFunc("POST /v1/instances/{name}/start", a.remoteStart)
+		mux.HandleFunc("POST /v1/instances/{name}/prepare", a.remotePrepare)
+		mux.HandleFunc("DELETE /v1/instances/{name}", a.remoteDel)
+		mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.remoteLBConfig)
+		mux.HandleFunc("GET /v1/host", a.remoteHost)
+	} else {
+		mux.HandleFunc("GET /v1/instances/{name}", a.get)
+		mux.HandleFunc("POST /v1/instances/{name}/start", a.start)
+		mux.HandleFunc("POST /v1/instances/{name}/prepare", a.prepare)
+		mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
+		mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
+		mux.HandleFunc("GET /v1/host", a.host)
+	}
 
 	// CONNECT proxies API server requests via ha-proxy endpoint of the LB VM
 	tunnel := a.newTunnelProxy()
@@ -233,7 +250,11 @@ func main() {
 		_ = srv.Shutdown(shutdown)
 	}()
 
-	log.Printf("lima-agent listening on %s (limactl: %s)", ln.Addr(), path)
+	if a.remote != nil {
+		log.Printf("lima-agent listening on %s (managing %s over SSH)", ln.Addr(), a.remote.target)
+	} else {
+		log.Printf("lima-agent listening on %s (limactl: %s)", ln.Addr(), a.binary)
+	}
 
 	err = srv.Serve(ln)
 
@@ -394,7 +415,27 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	if err := tmpl.Embed(ctx, true, true); err != nil {
 		return nil, err
 	}
+	exprs, err := buildTemplateExpressions(req, name)
+	if err != nil {
+		return nil, err
+	}
+	config := tmpl.Bytes
+	if len(exprs) > 0 {
+		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
+		if err != nil {
+			return nil, err
+		}
 
+		config = out
+	}
+
+	return instance.Create(ctx, name, config, false)
+}
+
+// buildTemplateExpressions builds the yq expressions that apply a start
+// request to a template: the LB flavor provisioning, resource overrides,
+// extra provisioning, networks and the host resolver entries.
+func buildTemplateExpressions(req limactl.StartRequest, name string) ([]string, error) {
 	if req.Flavor == limactl.FlavorLB {
 		req.Provision = append(req.Provision, limactl.Provision{
 			Mode:   "system",
@@ -403,6 +444,7 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	}
 
 	exprs := []string{}
+
 	if req.CPUs > 0 {
 		exprs = append(exprs, fmt.Sprintf(".cpus = %d", req.CPUs))
 	}
@@ -444,17 +486,7 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 
 	exprs = append(exprs, fmt.Sprintf(".hostResolver.hosts = ((.hostResolver.hosts // {}) + %s)", hosts))
 
-	config := tmpl.Bytes
-	if len(exprs) > 0 {
-		out, err := yqutil.EvaluateExpression(ctx, strings.Join(exprs, " | "), config)
-		if err != nil {
-			return nil, err
-		}
-
-		config = out
-	}
-
-	return instance.Create(ctx, name, config, false)
+	return exprs, nil
 }
 
 // resolveNetworkIPs maps each Lima network the instance is attached to
@@ -523,8 +555,7 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 }
 
 // managedNetworkIP reads the dnsmasq lease file that the managed network's
-// privileged helper keeps under its varRun directory. Each lease line reads
-// "<end-timestamp> <mac> <ip> <hostname> <*|client-id>".
+// privileged helper keeps under its varRun directory.
 func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	leaseFile := filepath.Join(cfg.Paths.VarRun, fmt.Sprintf("%s_%s.leases", name, networks.LimaPrivilegedNet))
 
@@ -533,7 +564,14 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 		return "", false
 	}
 
-	for line := range strings.SplitSeq(string(b), "\n") {
+	return managedLeaseIP(string(b), mac)
+}
+
+// managedLeaseIP extracts the IP leased to one MAC from the contents of a
+// dnsmasq lease file. Each lease line reads
+// "<end-timestamp> <mac> <ip> <hostname> <*|client-id>".
+func managedLeaseIP(content, mac string) (string, bool) {
+	for line := range strings.SplitSeq(content, "\n") {
 		if line == "" || line[0] == '#' {
 			continue
 		}
@@ -598,7 +636,13 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 		return "", false
 	}
 
-	for _, record := range strings.Split(string(b), "}") {
+	return systemDHCPLeaseIP(string(b), mac)
+}
+
+// systemDHCPLeaseIP extracts the IP leased to one MAC from the contents of
+// the macOS system DHCP lease file.
+func systemDHCPLeaseIP(content, mac string) (string, bool) {
+	for _, record := range strings.Split(content, "}") {
 		rec := parseDHCPRecord(record)
 		// Skip leases whose expiry has passed; keep entries without a readable expiry.
 		if ts, err := strconv.ParseInt(strings.TrimPrefix(rec.expiry, "0x"), 16, 64); err == nil && ts < time.Now().Unix() {
