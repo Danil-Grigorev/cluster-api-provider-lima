@@ -25,6 +25,12 @@ networks:
 - lima: user-v2
 - lima: shared
   macAddress: "52:55:55:00:00:77"
+# The host-side binding is widened past Lima's 127.0.0.1 default so the
+# agent is reachable from the kind node running the controller.
+portForwards:
+- guestPort: 9785
+  hostPort: 9785
+  hostIP: "0.0.0.0"
 
 provision:
 - mode: system

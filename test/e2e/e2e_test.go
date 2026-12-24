@@ -258,8 +258,8 @@ func waitForHostClean(ctx SpecContext) {
 }
 
 // agentURL builds the base URL of the lima-agent: Lima port-forwards the
-// agent VM's port to the host loopback, so the suite reaches the agent
-// inside the VM through the host.
+// agent VM's port to every IPv4 interface of the host, so the suite
+// reaches the agent inside the VM through the host loopback.
 func agentURL(path string) string {
 	port := os.Getenv("LIMA_AGENT_PORT")
 	if port == "" {
