@@ -44,6 +44,7 @@ import (
 
 	gproxy "github.com/elazarl/goproxy"
 	"github.com/lima-vm/lima/v2/pkg/instance"
+	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/limayaml"
@@ -117,7 +118,7 @@ func resolveConnectTarget(ctx context.Context, target string) (string, error) {
 		return target, nil
 	}
 
-	inst, err := findInstance(ctx, strings.TrimSuffix(host, ".internal"))
+	inst, err := findInstance(ctx, host)
 	if err != nil {
 		return "", err
 	}
@@ -136,8 +137,10 @@ func resolveConnectTarget(ctx context.Context, target string) (string, error) {
 }
 
 // findInstance looks up an instance by name or by its Lima hostname,
-// skipping instances that fail to inspect.
+// optionally suffixed with .local, skipping instances that fail to inspect.
 func findInstance(ctx context.Context, name string) (*limatype.Instance, error) {
+	name = strings.TrimSuffix(name, ".local")
+
 	names, err := store.Instances()
 	if err != nil {
 		return nil, err
@@ -429,6 +432,17 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 
 		exprs = append(exprs, fmt.Sprintf(".networks = %s", networks))
 	}
+
+	instHostname := hostname.FromInstName(name)
+
+	hosts, err := json.Marshal(map[string]string{
+		fmt.Sprintf("%s.local", instHostname): fmt.Sprintf("%s.internal", instHostname),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	exprs = append(exprs, fmt.Sprintf(".hostResolver.hosts = ((.hostResolver.hosts // {}) + %s)", hosts))
 
 	config := tmpl.Bytes
 	if len(exprs) > 0 {

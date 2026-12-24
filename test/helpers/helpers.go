@@ -440,8 +440,8 @@ func formatJobInfo(job batchv1.Job) string {
 }
 
 // diagnosticsDir is the repository-root logs directory the CI workflow
-// uploads as an artifact; the test binary runs from the package directory.
-const diagnosticsDir = "../logs"
+// uploads as an artifact; the test binary runs from test/e2e.
+const diagnosticsDir = "../../logs"
 
 // lbGuestSnapshotScript dumps the load balancer guest state: the config
 // mount, the rendered config, the HAProxy services, and the listeners.

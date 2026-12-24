@@ -17,7 +17,10 @@
 //     host-access network IP and the hostname as addresses,
 //   - the workload kubeconfig secret carries the agent proxy URL, which
 //     lets the CAPI controllers reach the workload API through the
-//     host-side lima-agent.
+//     host-side lima-agent,
+//   - the host reaches the workload API directly over the load
+//     balancer's .local address through the proxy-free kubeconfig
+//     sibling.
 //   - the workers are scaled up to two replicas and back down to one,
 //   - the control plane is scaled up to three replicas and back down
 //     to one, with the cluster staying available throughout.
@@ -162,6 +165,9 @@ var _ = Describe("examples/cluster.yaml", func() {
 		By("making all cluster machines ready")
 		waitClusterReady(ctx, availableTimeout)
 
+		By("reaching the workload API from the host over the .local endpoint")
+		waitNoProxyAccess(ctx)
+
 		By("scaling the workers to two and back down to one")
 		scaleWorkersAndWait(ctx, 2)
 		scaleWorkersAndWait(ctx, 1)
@@ -294,6 +300,35 @@ func workloadClient(ctx SpecContext) client.Client {
 	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
 	Expect(err).To(Succeed(), "creating the workload cluster client")
 	return workload
+}
+
+// waitNoProxyAccess verifies that the host reaches the workload API
+// directly through the proxy-free kubeconfig sibling, over the load
+// balancer's .local address.
+func waitNoProxyAccess(ctx SpecContext) {
+	secret := &corev1.Secret{}
+	Eventually(func() error {
+		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig) + "-no-proxy"}, secret)
+	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the proxy-free kubeconfig secret is missing")
+
+	f, err := os.CreateTemp("", "workload-kubeconfig-no-proxy-*")
+	Expect(err).To(Succeed(), "creating a temp kubeconfig file")
+	defer os.Remove(f.Name())
+	_, err = f.Write(secret.Data[capiutilsecret.KubeconfigDataName])
+	Expect(err).To(Succeed(), "writing the workload kubeconfig")
+	Expect(f.Close()).To(Succeed())
+
+	restConfig, err := clientcmd.BuildConfigFromFlags("", f.Name())
+	Expect(err).To(Succeed(), "building the workload cluster rest config")
+	Expect(restConfig.Proxy).To(BeNil(), "the proxy-free kubeconfig must not carry a proxy URL")
+	Expect(restConfig.Host).To(ContainSubstring(".local"), "the endpoint must be the load balancer's .local address")
+
+	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
+	Expect(err).To(Succeed(), "creating the workload cluster client")
+	Eventually(func() error {
+		nodes := &corev1.NodeList{}
+		return workload.List(ctx, nodes)
+	}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(Succeed(), "the host cannot reach the workload API at %s", restConfig.Host)
 }
 
 // scaleControlPlaneAndWait scales the control plane through the cluster

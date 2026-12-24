@@ -199,6 +199,7 @@ func (r *LimaClusterReconciler) createInstance(ctx context.Context, limacluster 
 		Flavor:       limactl.FlavorLB,
 		Disk:         lbDiskGiB,
 		Networks:     networks,
+		Provision:    []limactl.Provision{limactl.DNSProvision()},
 	}); err != nil && !errors.Is(err, limactl.ErrBusy) {
 		return ctrl.Result{}, err
 	}
@@ -301,7 +302,7 @@ func lbNetworks(vmType *string, hostVMType string) []limatype.Network {
 
 // lbHostname returns the load balancer's guest DNS name.
 func lbHostname(lbName string) string {
-	return hostname.FromInstName(lbName) + ".internal"
+	return hostname.FromInstName(lbName) + ".local"
 }
 
 // publishControlPlaneEndpoint publishes the endpoint on the LimaCluster, keeping user-set values.

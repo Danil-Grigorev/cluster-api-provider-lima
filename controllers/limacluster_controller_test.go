@@ -106,6 +106,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(lima.startReq.Flavor).To(Equal(limactl.FlavorLB))
 		Expect(lima.startReq.Disk).To(Equal(float32(5)))
 		Expect(lima.startReq.Networks).To(Equal(expectedLBNetworks()))
+		Expect(lima.startReq.Provision).To(Equal([]limactl.Provision{limactl.DNSProvision()}))
 		Expect(conditions.IsTrue(limacluster, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(conditions.GetReason(limacluster, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonCreating))
 
@@ -167,7 +168,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(BeZero())
 		Expect(limacluster.Spec.ControlPlaneEndpoint).To(Equal(clusterv1.APIEndpoint{
-			Host: "lima-" + lbInstanceName + ".internal",
+			Host: "lima-" + lbInstanceName + ".local",
 			Port: 6443,
 		}))
 		Expect(conditions.IsTrue(limacluster, infrav1alpha1.ReadyCondition)).To(BeTrue())
@@ -231,7 +232,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 var _ = Describe("lbHostname", func() {
 	It("returns the guest DNS name", func() {
 		Expect(lbHostname("default-test-cluster-lb")).
-			To(Equal("lima-default-test-cluster-lb.internal"))
+			To(Equal("lima-default-test-cluster-lb.local"))
 	})
 })
 

@@ -101,4 +101,39 @@ clusters:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(Equal(proxyURL))
 	})
+
+	It("creates a proxy-free sibling secret", func(ctx context.Context) {
+		s := secret(map[string][]byte{capiutilsecret.KubeconfigDataName: []byte(kubeconfig)})
+		Expect(k8s.Create(ctx, s)).To(Succeed())
+
+		_, err := r.Reconcile(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+
+		fetched := &corev1.Secret{}
+		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name + "-kubeconfig" + noProxySecretSuffix}, fetched)).To(Succeed())
+		Expect(fetched.Labels).To(HaveKeyWithValue(noProxyLabel, "true"))
+		loaded, err := clientcmd.Load(fetched.Data[capiutilsecret.KubeconfigDataName])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(BeEmpty())
+		Expect(loaded.Clusters["test-cluster"].Server).To(Equal("https://lima-test.internal:6443"))
+	})
+
+	It("keeps the sibling proxy-free when the kubeconfig secret is reconciled again", func(ctx context.Context) {
+		s := secret(map[string][]byte{capiutilsecret.KubeconfigDataName: []byte(kubeconfig)})
+		Expect(k8s.Create(ctx, s)).To(Succeed())
+
+		_, err := r.Reconcile(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+
+		fetched := &corev1.Secret{}
+		Expect(k8s.Get(ctx, client.ObjectKeyFromObject(s), fetched)).To(Succeed())
+		_, err = r.Reconcile(ctx, fetched)
+		Expect(err).NotTo(HaveOccurred())
+
+		sibling := &corev1.Secret{}
+		Expect(k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name + "-kubeconfig" + noProxySecretSuffix}, sibling)).To(Succeed())
+		loaded, err := clientcmd.Load(sibling.Data[capiutilsecret.KubeconfigDataName])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loaded.Clusters["test-cluster"].ProxyURL).To(BeEmpty())
+	})
 })
