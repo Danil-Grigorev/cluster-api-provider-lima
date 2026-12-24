@@ -184,7 +184,7 @@ func runStart(ctx context.Context, opts startOptions) error {
 		return err
 	}
 
-	if err := registerAutoStart(ctx, inst); err != nil {
+	if err := registerAutoStart(ctx, limactlPath, inst); err != nil {
 		return err
 	}
 
@@ -282,10 +282,10 @@ func createAgentVM(ctx context.Context, name string) (*limatype.Instance, error)
 	return instance.Create(ctx, name, tmpl.Bytes, false)
 }
 
-// registerAutoStart makes the agent VM start at host login, once.
-func registerAutoStart(ctx context.Context, inst *limatype.Instance) error {
-	registered, err := autostart.IsRegistered(ctx, inst)
-	if err != nil {
+// registerAutoStart makes the agent VM start at host login. It registers
+// through limactl: the entry runs the registering binary, which must be limactl.
+func registerAutoStart(ctx context.Context, limactlPath string, inst *limatype.Instance) error {
+	if _, err := autostart.IsRegistered(ctx, inst); err != nil {
 		if errors.Is(err, autostart.ErrNotSupported) {
 			log.Printf("auto-start is not supported on %s; the agent VM will not start at boot", runtime.GOOS)
 
@@ -295,11 +295,7 @@ func registerAutoStart(ctx context.Context, inst *limatype.Instance) error {
 		return err
 	}
 
-	if registered {
-		return nil
-	}
-
-	if err := autostart.RegisterToStartAtLogin(ctx, inst); err != nil {
+	if err := runLimactl(ctx, limactlPath, "autostart", "enable", inst.Name); err != nil {
 		return fmt.Errorf("failed to register the agent VM for auto-start: %w", err)
 	}
 
