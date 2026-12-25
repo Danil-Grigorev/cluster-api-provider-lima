@@ -62,6 +62,8 @@ CAIO_SET ?= core.cluster-api.enabled=true,bootstrap.kubeadm.enabled=true,control
 # the agent VM's port to the host, so this is also the host-side port.
 LIMA_AGENT_PORT ?= 9785
 
+KIND_NETWORK ?= kind
+
 GITHUB_ACTOR ?= $(shell gh api user -q .login 2>/dev/null | grep -E '^[A-Za-z0-9-]+$$' | head -1)
 # To configure run: gh auth refresh -s write:packages
 GITHUB_TOKEN ?= $(shell gh auth token 2>/dev/null)
@@ -178,6 +180,18 @@ kind-load: ## Load the manager image into the kind cluster.
 deploy-controller: $(KUSTOMIZE)
 	kubectl create namespace cali-system --dry-run=client -o yaml | kubectl apply -f -
 	$(KUSTOMIZE) build config/default | kubectl apply --server-side -f -
+ifeq ($(shell uname -s),Linux)
+	@# Linux: pods cannot resolve host.docker.internal, so point the
+	@# controller at the kind network gateway instead; Lima forwards the
+	@# agent VM's port to every host IPv4 interface.
+	GW=$$(docker network inspect $(KIND_NETWORK) \
+		-f '{{range .IPAM.Config}}{{.Gateway}}{{"\n"}}{{end}}' | grep -v ':' | head -1); \
+	[ -n "$$GW" ] || GW=$$(docker network inspect $(KIND_NETWORK) \
+		-f '{{(index .IPAM.Config 0).Gateway}}'); \
+	case $$GW in *:*) GW="[$$GW]";; esac; \
+	kubectl -n cali-system set env deploy/controller-manager \
+		LIMA_AGENT_ENDPOINT=http://$$GW:$(LIMA_AGENT_PORT)
+endif
 
 .PHONY: capi-operator
 capi-operator: ## Install cert-manager and the Cluster API operator.
