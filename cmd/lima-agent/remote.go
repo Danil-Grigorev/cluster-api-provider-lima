@@ -160,8 +160,20 @@ func (r *remoteBackend) list(ctx context.Context, names ...string) ([]*limatype.
 	}
 
 	var instances []*limatype.Instance
-	if err := json.UnmarshalRead(strings.NewReader(out), &instances); err != nil {
-		return nil, fmt.Errorf("parsing limactl list output: %w", err)
+
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+
+		var inst limatype.Instance
+
+		if err := json.Unmarshal([]byte(line), &inst); err != nil {
+			return nil, fmt.Errorf("parsing limactl list output: %w", err)
+		}
+
+		instances = append(instances, &inst)
 	}
 
 	return instances, nil
