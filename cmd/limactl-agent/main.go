@@ -401,6 +401,7 @@ func ensureHostSSH(ctx context.Context) error {
 // the default port.
 func hostSSHReachable(ctx context.Context) bool {
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
+
 	conn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:22")
 	if err != nil {
 		return false
