@@ -352,10 +352,10 @@ func (r *remoteBackend) networkAddress(ctx context.Context, nw limatype.Network,
 	return "", "", false
 }
 
-// networkMAC returns the MAC address of one network entry: the explicit one
-// from the config, or the address Lima derives from the host's machine ID.
+// networkMAC returns the MAC Lima assigns one network entry: the
+// instance-derived address for the user-mode network, the config one else.
 func (r *remoteBackend) networkMAC(ctx context.Context, nw limatype.Network, inst *limatype.Instance) (string, error) {
-	if nw.MACAddress != "" {
+	if nw.Lima != limactl.UserV2NetworkName && nw.MACAddress != "" {
 		return nw.MACAddress, nil
 	}
 
@@ -475,16 +475,16 @@ func (r *remoteBackend) hostOSName(ctx context.Context) (string, error) {
 // hostMachineID returns the host's machine ID, the seed of Lima's derived
 // MAC addresses.
 func (r *remoteBackend) hostMachineID(ctx context.Context) (string, error) {
+	os, err := r.hostOSName(ctx)
+	if err != nil {
+		return "", err
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	if r.machineID != "" {
 		return r.machineID, nil
-	}
-
-	os, err := r.hostOSName(ctx)
-	if err != nil {
-		return "", err
 	}
 
 	var id string
@@ -504,7 +504,7 @@ func (r *remoteBackend) hostMachineID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-var darwinMachineIDPattern = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([^"]+)"`)
+var darwinMachineIDPattern = regexp.MustCompile(`<key>IOPlatformUUID</key>\s*<string>([^<]+)</string>`)
 
 func darwinMachineID(ctx context.Context, r *remoteBackend) (string, error) {
 	out, err := r.ssh(ctx, nil, "ioreg -a -d2 -c IOPlatformExpertDevice")
