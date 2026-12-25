@@ -1,7 +1,7 @@
 # Presubmit: unit tests, then e2e.
 #
 # The e2e suite provisions a real Lima instance through the controller
-# and the host lima-agent. It runs on a GitHub-hosted Linux runner:
+# and the host limactl-agent. It runs on a GitHub-hosted Linux runner:
 #   - lima is installed by lima-vm/lima-actions/setup (QEMU + KVM on
 #     the runner; see https://lima-vm.io/docs/examples/gha/)
 #   - kind is installed by helm/kind-action (install only); the e2e
@@ -108,7 +108,18 @@ jobs:
           path: ~/.cache/lima
           key: lima-${{ steps.lima.outputs.version }}
 
-      - name: Deploy (kind cluster, image, lima-agent, controller)
+      - name: Enable lingering for user systemd units
+        run: |
+          sudo loginctl enable-linger "$USER"
+        # The runner shell has no systemd user session by default;
+        # lingering creates /run/user/<uid> so `systemctl --user` works.
+        
+      - name: Install limactl-agent (autostart)
+        run: |
+          go build -o bin/limactl-agent ./cmd/limactl-agent
+          bin/limactl-agent install --listen 0.0.0.0:9785
+
+      - name: Deploy (kind cluster, image, controller)
         run: make deploy
 
       - name: E2E tests
@@ -121,7 +132,7 @@ jobs:
         if: failure()
         run: |
           mkdir -p logs
-          cp bin/lima-agent.log logs/lima-agent.log 2>/dev/null || true
+          journalctl --user -u limactl-agent.service --no-pager > logs/limactl-agent.log 2>&1 || true
           for res in clusters machines machinedeployments limaclusters limamachines nodes; do
             kubectl get "$res" -A -o wide >> logs/k8s-state.txt 2>&1 || true
             kubectl describe "$res" -A >> logs/k8s-describe.txt 2>&1 || true

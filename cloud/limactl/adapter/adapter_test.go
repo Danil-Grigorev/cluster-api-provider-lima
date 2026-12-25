@@ -35,7 +35,7 @@ func TestAdapter(t *testing.T) {
 	RunSpecs(t, "adapter suite")
 }
 
-// fakeAgent mimics lima-agent for testing: instances start out absent,
+// fakeAgent mimics limactl-agent for testing: instances start out absent,
 // a start request flips them to Running after one poll, delete removes them.
 type fakeAgent struct {
 	mu            sync.Mutex

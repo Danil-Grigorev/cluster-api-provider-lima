@@ -10,13 +10,13 @@ talks to a daemon-shaped component over a socket.
 **Lima has no daemon or API of its own.**
 `limactl` is a CLI that manages per-user instances through host-agent
 processes and config files under `~/.lima`. CALI fills the daemon gap
-with `lima-agent`, a small host-side service that exposes exactly the
+with `limactl-agent`, a small host-side service that exposes exactly the
 operations the provider needs.
 
 ```mermaid
 flowchart TB
     subgraph HOST["host"]
-        AGENT["lima-agent<br/><i>the daemon: installed, running, exposed</i><br/>template allowlist · name validation"]
+        AGENT["limactl-agent<br/><i>the daemon: installed, running, exposed</i><br/>template allowlist · name validation"]
         LIMACTL["limactl<br/><i>must be installed here — the engine under the agent,<br/>and the only thing the agent depends on</i>"]
         VM["qemu / vz · host agents<br/>~/.lima"]
         AGENT --> LIMACTL --> VM
@@ -38,7 +38,7 @@ flowchart TB
 | CRDs | `api/v1alpha1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate` (group `infrastructure.cluster.x-k8s.io`) |
 | Provider contract | `cloud/limactl` | `Client` interface, wire-protocol types (`StartRequest`, `InstanceStatus`, `Operation`, ...); instances are upstream `limatype.Instance` |
 | Adapter | `cloud/limactl/adapter` | The **only** `Client` implementation: translates interface calls into agent API requests |
-| lima-agent | `cmd/lima-agent` | Host-side daemon: reads instances in-process via Lima's `pkg/store`; runs `limactl` for start/delete and tracks async operations |
+| limactl-agent | `cmd/limactl-agent` | Host-side daemon: reads instances in-process via Lima's `pkg/store`; runs `limactl` for start/delete and tracks async operations |
 | Reconcilers | `controllers` | Provision/delete Lima instances for `LimaMachine` objects |
 | Manifests | `config`, `deploy` | kustomize CRDs/RBAC/manager, kind development setup |
 
@@ -104,7 +104,7 @@ endpoint differs.
 
 ```mermaid
 flowchart LR
-    POD["manager pod"] -- HTTP --> GD["host.docker.internal:9785"] --> AG["lima-agent"] --> L["limactl"] --> VM["VM"]
+    POD["manager pod"] -- HTTP --> GD["host.docker.internal:9785"] --> AG["limactl-agent"] --> L["limactl"] --> VM["VM"]
 ```
 
 `make deploy` automates the whole loop: kind cluster → build/load image
@@ -121,12 +121,12 @@ the controller uses the network's gateway IP instead of
 
 ```mermaid
 flowchart LR
-    POD["manager pod"] -- HTTP --> GW["172.18.0.1:9785<br/><i>kind network gateway</i>"] --> AG["lima-agent"] --> L["limactl"] --> VM["VM"]
+    POD["manager pod"] -- HTTP --> GW["172.18.0.1:9785<br/><i>kind network gateway</i>"] --> AG["limactl-agent"] --> L["limactl"] --> VM["VM"]
 ```
 
 ```sh
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 0.0.0.0:9785
+bin/limactl-agent --listen 0.0.0.0:9785
 ```
 
 Caveats:
@@ -185,7 +185,7 @@ machine VMs themselves contain no LB component.
 ```mermaid
 flowchart LR
     subgraph host["host"]
-        AGENT["lima-agent<br/><i>CONNECT proxy</i>"]
+        AGENT["limactl-agent<br/><i>CONNECT proxy</i>"]
         subgraph lbc["Lima VM: <cluster>-lb"]
             HAP["haproxy<br/>frontend :6443, stats :8404<br/>httpchk GET /healthz"]
         end
@@ -224,7 +224,7 @@ Design decisions:
   `lima-<cluster>-lb.internal` on port `6443`. Lima's `user-v2` network
   registers each instance's hostname as `<hostname>.internal`, so the name
   resolves VM-to-VM. Host-side clients do not resolve it themselves: the
-  workload kubeconfig's `proxy-url` points at lima-agent, whose CONNECT
+  workload kubeconfig's `proxy-url` points at limactl-agent, whose CONNECT
   proxy strips `.internal`, looks the instance up in Lima's store and
   tunnels to the LB's leased address. The name therefore matches the
   kubeadm certificate SANs, and no host-routable LB address is needed.

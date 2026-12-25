@@ -56,14 +56,14 @@ Key facts from the docs (https://lima-vm.io/docs/config/network/…):
 
 - `controllers/limacluster_controller.go` — finalizer + Ready only;
   `LimaClusterSpec` is empty; no `limactl.Client` injected.
-- `cmd/lima-agent/main.go` — `createInstance` **overwrites** the
+- `cmd/limactl-agent/main.go` — `createInstance` **overwrites** the
   template networks unconditionally:
   `exprs = append(exprs, fmt.Sprintf(".networks = [{\"lima\": %q}]", usernetName))`
   — every instance is forced onto `user-v2`.
 - `InstanceStatus.NetworkIPs` resolves IPs only from `user-v2` DHCP
   leases (usernet client). vzNAT / socket_vmnet leases are not read.
 - `architecture.md` already sketches the `<cluster>-lb` HAProxy VM and
-  flags the two missing pieces: a lima-agent capability for writing
+  flags the two missing pieces: a limactl-agent capability for writing
   config into / reloading the VM, and host-exposure of the frontend.
   This document designs both.
 
@@ -105,7 +105,7 @@ forced to `qemu`). The resolved type decides the host-access network —
 the network to the agent explicitly in the start request (section 2);
 the agent never defaults or guesses a network.
 
-### 2. lima-agent: explicit networks
+### 2. limactl-agent: explicit networks
 Changes around network declaration — the agent must never guess or
 default the network; every `Start` declares them explicitly:
 
@@ -122,7 +122,7 @@ default the network; every `Start` declares them explicitly:
 ```
 
   2. The agent applies them verbatim and rejects an empty list
-     (`cmd/lima-agent/main.go`, replacing the forced
+     (`cmd/limactl-agent/main.go`, replacing the forced
      `.networks = [{"lima": "user-v2"}]` append at anchor `T0T`,
      and dropping the `usernetName` constant):
 
@@ -258,7 +258,7 @@ provision:
 - [ ] `api/v1alpha1/limacluster_types.go`: `spec.controlPlaneEndpoint` (clusterv1.APIEndpoint, InfraCluster contract); `make manifests generate`
 - [ ] `cloud/limactl/api.go`: `StartRequest.Networks`
 - [ ] `controllers/limamachine_controller.go`: pass `user-v2` in every start request
-- [ ] `cmd/lima-agent/main.go`: apply `StartRequest.Networks` verbatim, reject empty
+- [ ] `cmd/limactl-agent/main.go`: apply `StartRequest.Networks` verbatim, reject empty
 - [ ] `controllers/limacluster_controller.go`: `LimaClient` injection; provision/reconcile/delete flow; LB template with config mount; resolve the LB VM type via `driverutil.ResolveVMType`; declare the LB network in the start request; write haproxy.cfg into the host-side mount dir; endpoint publication; machine watch
 - [ ] `main.go`: wire `LimaClient` into `LimaClusterReconciler`
 - [ ] `examples/cluster.yaml`: drop the `controlPlaneEndpoint` block from the Cluster — once implemented, the LimaCluster controller surfaces the endpoint per the InfraCluster contract and the CAPI core Cluster controller bubbles it up; it must not be set by the user anymore
@@ -285,7 +285,7 @@ provision:
 | `api/v1alpha1/limacluster_types.go` | `spec.controlPlaneEndpoint` (clusterv1.APIEndpoint, InfraCluster contract) |
 | `cloud/limactl/api.go` | `StartRequest.Networks` |
 | `controllers/limamachine_controller.go` | pass `user-v2` in every start request |
-| `cmd/lima-agent/main.go` | apply `StartRequest.Networks` verbatim (reject empty) |
+| `cmd/limactl-agent/main.go` | apply `StartRequest.Networks` verbatim (reject empty) |
 | `controllers/limacluster_controller.go` | LB provision/config/delete flow, machine watch |
 | `main.go` | wire `LimaClient` into the cluster reconciler |
 | `examples/cluster.yaml` | drop the `controlPlaneEndpoint` block — surfaced by CAPI core via the InfraCluster contract |

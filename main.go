@@ -18,7 +18,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 
@@ -37,6 +36,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	"github.com/spf13/cobra"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
@@ -76,25 +77,28 @@ func main() {
 
 	var watchFilterValue string
 
-	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
-	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
-	flag.StringVar(&watchFilterValue, "watch-filter", "",
+	cmd := &cobra.Command{Use: "manager"}
+	cmd.Flags().StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
+	cmd.Flags().StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
+	cmd.Flags().StringVar(&watchFilterValue, "watch-filter", "",
 		fmt.Sprintf("Label value that the ClusterCache watches to reconcile clusters. Label key is always %s. If unspecified, the ClusterCache watches all clusters.", clusterv1.WatchLabel))
-	flag.BoolVar(&enableLeaderElection, "leader-elect", false,
+	cmd.Flags().BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
 
-	opts := zap.Options{
-		Development: true,
+	if err := cmd.Execute(); err != nil {
+		os.Exit(1)
 	}
-	opts.BindFlags(flag.CommandLine)
-	flag.Parse()
 
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	if cmd.Flags().Changed("help") {
+		os.Exit(0)
+	}
+
+	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 
 	limaAgentEndpoint := os.Getenv("LIMA_AGENT_ENDPOINT")
 	if limaAgentEndpoint == "" {
-		setupLog.Error(errors.New("no lima-agent endpoint configured"),
+		setupLog.Error(errors.New("no limactl-agent endpoint configured"),
 			"the manager requires LIMA_AGENT_ENDPOINT to be set")
 		os.Exit(1)
 	}
@@ -204,7 +208,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupLog.Info("starting manager", "lima-agent-endpoint", limaAgentEndpoint)
+	setupLog.Info("starting manager", "limactl-agent-endpoint", limaAgentEndpoint)
 
 	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "problem running manager")

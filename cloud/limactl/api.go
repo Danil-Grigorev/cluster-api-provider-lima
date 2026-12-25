@@ -22,16 +22,16 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
-// Wire-protocol types shared by lima-agent (cmd/lima-agent) and its clients (cloud/limactl/adapter).
+// Wire-protocol types shared by limactl-agent (cmd/limactl-agent) and its clients (cloud/limactl/adapter).
 
-// Operation states reported by lima-agent.
+// Operation states reported by limactl-agent.
 const (
 	OperationRunning   = "Running"
 	OperationSucceeded = "Succeeded"
 	OperationFailed    = "Failed"
 )
 
-// Operation is a host-side operation tracked by lima-agent.
+// Operation is a host-side operation tracked by limactl-agent.
 type Operation struct {
 	Action    string     `json:"action"` // start | prepare | delete
 	State     string     `json:"state"`  // Running | Succeeded | Failed
@@ -148,7 +148,7 @@ func (s InstanceStatus) OperationErrorMessage() string {
 	return s.Operation.Error
 }
 
-// ErrorResponse is the body of lima-agent error responses.
+// ErrorResponse is the body of limactl-agent error responses.
 type ErrorResponse struct {
 	Error string `json:"error"`
 }

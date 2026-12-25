@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package limactl defines the provider's contract for managing Lima instances: the Client interface and the wire-protocol types shared with the host-side lima-agent (cmd/lima-agent).
+// Package limactl defines the provider's contract for managing Lima instances: the Client interface and the wire-protocol types shared with the host-side limactl-agent (cmd/limactl-agent).
 package limactl
 
 import (
@@ -26,7 +26,7 @@ import (
 )
 
 // ErrBusy is returned when an operation for this instance is still in progress; retry later.
-var ErrBusy = errors.New("lima-agent: operation in progress")
+var ErrBusy = errors.New("limactl-agent: operation in progress")
 
 // ErrNotFound is returned when the instance does not exist on the host.
 var ErrNotFound = errors.New("lima instance not found")
@@ -60,7 +60,7 @@ func IsRunning(i *limatype.Instance) bool {
 	return i != nil && i.Status == limatype.StatusRunning
 }
 
-// Client manages Lima instances through the host-side lima-agent.
+// Client manages Lima instances through the host-side limactl-agent.
 //
 // Start and Delete are asynchronous: they return ErrBusy if an operation is already in flight, and progress is observed with GetStatus.
 type Client interface {

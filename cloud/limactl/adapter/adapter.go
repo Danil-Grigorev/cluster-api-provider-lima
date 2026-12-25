@@ -16,7 +16,7 @@ limitations under the License.
 
 // Package adapter provides the limactl.Client implementation used by
 // Package adapter implements limactl.Client by talking to the
-// host-side lima-agent (cmd/lima-agent) over HTTP.
+// host-side limactl-agent (cmd/limactl-agent) over HTTP.
 package adapter
 
 import (
@@ -32,7 +32,7 @@ import (
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
 
-// Adapter is a limactl.Client that talks to a host-side lima-agent.
+// Adapter is a limactl.Client that talks to a host-side limactl-agent.
 type Adapter struct {
 	base string
 	http *http.Client
@@ -152,7 +152,7 @@ func (a *Adapter) do(ctx context.Context, method, path string, in, out any, want
 
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("lima-agent %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+		return fmt.Errorf("limactl-agent %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
 	}
 
 	if out != nil {

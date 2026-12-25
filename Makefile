@@ -11,7 +11,7 @@ BUILD_LDFLAGS ?= -w
 RUN_NAME ?= capi-e2e
 
 # Lima's Go packages stamp instances with pkg/version.Version, which is only
-# filled in at link time. Without this the lima-agent creates instances whose
+# filled in at link time. Without this the limactl-agent creates instances whose
 # lima-version file is "<unknown>" (limactl then warns on every command), so
 # embed the lima module version the agent is built against.
 LIMA_MODULE_VERSION := $(shell go list -m -f '{{.Version}}' github.com/lima-vm/lima/v2)
@@ -57,10 +57,10 @@ CAPI_OP_NAMESPACE ?= capi-operator-system
 CAPI_OP_TIMEOUT ?= 5m
 CAIO_SET ?= core.cluster-api.enabled=true,bootstrap.kubeadm.enabled=true,controlPlane.kubeadm.enabled=true
 
-# lima-agent (host-side) settings.
+# limactl-agent (host-side) settings.
 # CALI host agent port (c=99→9, a=97→7, l=108→8, i=105→5)
 LIMA_AGENT_PORT ?= 9785
-LIMA_AGENT_LOG ?= $(BIN_DIR)/lima-agent.log
+LIMA_AGENT_LOG ?= $(BIN_DIR)/limactl-agent.log
 
 # Where the agent listens and how the in-cluster controller reaches it.
 # Docker Desktop (macOS/Windows) resolves host.docker.internal from pods;
@@ -134,41 +134,41 @@ build: generate ## Build manager binary.
 	go build -ldflags="$(BUILD_LDFLAGS)" -o $(BIN_DIR)/manager main.go
 
 .PHONY: build-agent
-build-agent: ## Build the host-side lima-agent binary.
-	go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/lima-agent ./cmd/lima-agent
+build-agent: ## Build the host-side limactl-agent binary.
+	go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/limactl-agent ./cmd/limactl-agent
 
 .PHONY: docker-build
 docker-build: ## Build the manager container image.
 	docker build -t $(IMG) .
 
 .PHONY: run
-run: agent-start ## Run the manager against the cluster in ~/.kube/config (requires the host lima-agent).
+run: agent-start ## Run the manager against the cluster in ~/.kube/config (requires the host limactl-agent).
 	LIMA_AGENT_ENDPOINT=http://127.0.0.1:$(LIMA_AGENT_PORT) \
 	go run -ldflags="$(BUILD_LDFLAGS)" ./main.go
 
-##@ lima-agent (host side)
+##@ limactl-agent (host side)
 
 .PHONY: agent-start
-agent-start: build-agent ## Start the host-side lima-agent in the background (idempotent).
+agent-start: build-agent ## Start the host-side limactl-agent in the background (idempotent).
 	@if curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1; then \
-		echo "lima-agent already running on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
+		echo "limactl-agent already running on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
 	else \
-		echo "starting lima-agent (log: $(LIMA_AGENT_LOG))"; \
-		nohup $(BIN_DIR)/lima-agent --listen $(LIMA_AGENT_LISTEN) \
+		echo "starting limactl-agent (log: $(LIMA_AGENT_LOG))"; \
+		nohup $(BIN_DIR)/limactl-agent --listen $(LIMA_AGENT_LISTEN) \
 			> $(LIMA_AGENT_LOG) 2>&1 & \
 		for i in $$(seq 1 30); do \
 			curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 && break; \
 			sleep 0.5; \
 		done; \
 		curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 \
-			|| { echo "lima-agent failed to start; see $(LIMA_AGENT_LOG)"; cat $(LIMA_AGENT_LOG) 2>/dev/null; exit 1; }; \
-		echo "lima-agent is up on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
+			|| { echo "limactl-agent failed to start; see $(LIMA_AGENT_LOG)"; cat $(LIMA_AGENT_LOG) 2>/dev/null; exit 1; }; \
+		echo "limactl-agent is up on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
 	fi
 
 .PHONY: agent-stop
-agent-stop: ## Stop the host-side lima-agent.
-	-pkill -f "bin/lima-agent" 2>/dev/null || true
-	@echo "lima-agent stopped"
+agent-stop: ## Stop the host-side limactl-agent.
+	-pkill -f "bin/limactl-agent" 2>/dev/null || true
+	@echo "limactl-agent stopped"
 
 ##@ Release
 
@@ -181,7 +181,7 @@ kind-delete: ## Delete the kind cluster used for development.
 	kind delete cluster --name=cluster-api-provider-lima
 
 .PHONY: clean-env
-clean-env: agent-stop kind-delete ## Stop the host lima-agent and delete the kind cluster (clean up the dev environment).
+clean-env: agent-stop kind-delete ## Stop the host limactl-agent and delete the kind cluster (clean up the dev environment).
 
 .PHONY: kind-load
 kind-load: ## Load the manager image into the kind cluster.
@@ -194,7 +194,7 @@ deploy-controller: $(KUSTOMIZE)
 	$(KUSTOMIZE) build config/default | kubectl apply --server-side -f -
 ifeq ($(shell uname -s),Linux)
 	@# Linux: override the host.docker.internal default with the kind
-	@# network gateway so pods can reach the host lima-agent. Prefer
+	@# network gateway so pods can reach the host limactl-agent. Prefer
 	@# the IPv4 gateway; bracket the IPv6 gateway if that is all
 	@# the network has.
 	GW=$$(docker network inspect $(KIND_NETWORK) \
@@ -228,7 +228,7 @@ wait-capi: ## Wait until the Cluster API operator has installed the CAPI CRDs.
 	done
 
 .PHONY: deploy
-deploy: manifests kind-cluster capi-operator wait-capi docker-build kind-load agent-start deploy-controller ## Full dev loop: kind cluster, CAPI operator, image, host lima-agent, controller.
+deploy: manifests kind-cluster capi-operator wait-capi docker-build kind-load deploy-controller ## Full dev loop: kind cluster, CAPI operator, image, controller. Start the host agent separately with `make agent-start` or `limactl-agent install`.
 
 ##@ Dependencies
 
