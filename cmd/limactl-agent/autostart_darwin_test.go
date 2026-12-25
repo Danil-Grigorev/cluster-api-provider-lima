@@ -26,7 +26,7 @@ import (
 
 func TestRenderPlist(t *testing.T) {
 	got, err := renderPlist("/usr/local/bin/limactl-agent",
-		[]string{"-listen", "127.0.0.1:9785", "-limactl", "limactl", "-op-timeout", "15m0s"},
+		[]string{"--listen", "127.0.0.1:9785", "--limactl", "limactl", "--op-timeout", "15m0s"},
 		"/Users/alice/Library/Logs/limactl-agent.out.log",
 		"/Users/alice/Library/Logs/limactl-agent.err.log")
 	if err != nil {

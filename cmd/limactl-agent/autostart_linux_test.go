@@ -26,7 +26,7 @@ import (
 
 func TestRenderUnit(t *testing.T) {
 	got := renderUnit("/usr/local/bin/limactl-agent",
-		[]string{"-listen", "127.0.0.1:9785", "-limactl", "limactl", "-op-timeout", "15m0s"})
+		[]string{"--listen", "127.0.0.1:9785", "--limactl", "limactl", "--op-timeout", "15m0s"})
 
 	golden := filepath.Join("testdata", "limactl-agent.service.golden")
 

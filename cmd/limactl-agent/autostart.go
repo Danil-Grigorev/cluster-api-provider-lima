@@ -49,7 +49,7 @@ func bindDaemonFlags(fs *pflag.FlagSet, d *daemonFlags) {
 
 // args renders the daemon flags as command line arguments for the service unit.
 func (d *daemonFlags) args() []string {
-	return []string{"-listen", d.listen, "-limactl", d.limactlPath, "-op-timeout", d.opTimeout.String()}
+	return []string{"--listen", d.listen, "--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
 }
 
 // newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
