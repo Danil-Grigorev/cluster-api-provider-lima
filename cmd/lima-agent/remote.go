@@ -27,6 +27,7 @@ import (
 
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	"github.com/lima-vm/lima/v2/pkg/networks"
+	"github.com/lima-vm/lima/v2/pkg/networks/usernet"
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
 
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
@@ -405,21 +406,23 @@ func (r *remoteBackend) managedNetworkIP(ctx context.Context, name, mac string) 
 	return managedLeaseIP(content, mac)
 }
 
-// usernetNetworkIP reads the lease file a user-mode network daemon keeps on
-// the host.
+// usernetNetworkIP queries the user-mode network daemon over its endpoint
+// socket; the daemon persists its lease file only when it stops.
 func (r *remoteBackend) usernetNetworkIP(ctx context.Context, name, mac string) (string, bool) {
 	home, err := r.limaHomeDir(ctx)
 	if err != nil {
 		return "", false
 	}
 
-	content, err := r.readFile(ctx, filepath.Join(home, "_networks", name, "leases.json"))
+	sock := filepath.Join(home, "_networks", name, fmt.Sprintf("%s_%s.sock", name, usernet.EndpointSock))
+
+	out, err := r.ssh(ctx, nil, "curl -fsS --unix-socket "+sshQuote(sock)+" http://lima/services/dhcp/leases")
 	if err != nil {
 		return "", false
 	}
 
 	var leases map[string]string
-	if err := json.UnmarshalRead(strings.NewReader(content), &leases); err != nil {
+	if err := json.UnmarshalRead(strings.NewReader(out), &leases); err != nil {
 		return "", false
 	}
 
