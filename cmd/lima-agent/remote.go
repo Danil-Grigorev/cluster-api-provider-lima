@@ -80,9 +80,14 @@ func (r *remoteBackend) ssh(ctx context.Context, stdin io.Reader, command string
 	return stdout.String(), nil
 }
 
+// hostBinPath is the PATH prefix guest-to-host commands carry: the host's
+// non-interactive shell does not source the login profile that adds the
+// Lima install directory, so the bare name would not resolve.
+const hostBinPath = "/opt/homebrew/bin:/usr/local/bin"
+
 // limactl runs limactl on the host.
 func (r *remoteBackend) limactl(ctx context.Context, args ...string) (string, error) {
-	return r.ssh(ctx, nil, sshQuoteJoin(append([]string{"limactl"}, args...)...))
+	return r.ssh(ctx, nil, "export PATH="+hostBinPath+":$PATH; "+sshQuoteJoin(append([]string{"limactl"}, args...)...))
 }
 
 // putFile writes content to a path on the host.

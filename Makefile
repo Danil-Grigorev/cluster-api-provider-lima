@@ -156,7 +156,11 @@ agent-delete: build-limactl-agent ## Delete the agent VM and its host artifacts.
 
 .PHONY: kind-cluster
 kind-cluster: ## Create a kind cluster for development.
-	kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
+	@if kind get clusters | grep -qx cluster-api-provider-lima; then \
+		echo "kind cluster cluster-api-provider-lima already exists"; \
+	else \
+		kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml; \
+	fi
 
 .PHONY: kind-delete
 kind-delete: ## Delete the kind cluster used for development.

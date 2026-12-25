@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -332,7 +333,7 @@ func deliverAgent(ctx context.Context, limactlPath string, opts startOptions, ke
 	// The agent drives the host's limactl over this path; prove it works
 	// before handing over.
 	return runLimactl(ctx, limactlPath, "shell", opts.name, "--",
-		"ssh", "-o", "BatchMode=yes", hostSSHTarget, "limactl", "--version")
+		"ssh", "-o", "BatchMode=yes", hostSSHTarget, limactlPath, "--version")
 }
 
 // setupGuestSSH places the host key and the SSH config inside the agent VM.
@@ -372,20 +373,13 @@ func ensureHostSSH(ctx context.Context) error {
 	}
 
 	if runtime.GOOS == "darwin" {
-		out, err := exec.CommandContext(ctx, "systemsetup", "-getremotelogin").CombinedOutput()
-		if err != nil {
-			log.Printf("failed to check the remote login state: %v", err)
-
+		if hostSSHReachable(ctx) {
 			return nil
 		}
 
-		if !strings.Contains(string(out), "On") {
-			log.Printf("enabling remote login (the agent reaches the host over SSH)")
+		log.Printf("enabling remote login (the agent reaches the host over SSH)")
 
-			return runSudo(ctx, "systemsetup", "-setremotelogin", "on")
-		}
-
-		return nil
+		return runSudo(ctx, "systemsetup", "-setremotelogin", "on")
 	}
 
 	for _, svc := range []string{"ssh", "sshd"} {
@@ -401,6 +395,20 @@ func ensureHostSSH(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// hostSSHReachable reports whether the host's sshd accepts connections on
+// the default port.
+func hostSSHReachable(ctx context.Context) bool {
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", "127.0.0.1:22")
+	if err != nil {
+		return false
+	}
+
+	_ = conn.Close()
+
+	return true
 }
 
 // ensureHostKey generates the SSH key pair the agent uses to reach the
