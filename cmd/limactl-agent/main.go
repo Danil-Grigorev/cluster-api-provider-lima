@@ -37,6 +37,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
+	"github.com/lima-vm/lima/v2/pkg/limatype/dirnames"
 	"github.com/lima-vm/lima/v2/pkg/networks"
 	"github.com/lima-vm/lima/v2/pkg/store"
 	"github.com/lima-vm/lima/v2/pkg/usrlocal"
@@ -171,6 +172,12 @@ func runStart(ctx context.Context, opts startOptions) error {
 	inst, err := store.Inspect(ctx, opts.name)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+		unloadAutoStartJob(ctx, opts.name)
+
+		if err := removeStaleInstanceDir(opts.name); err != nil {
+			return err
+		}
+
 		if err := ensureSharedNetwork(); err != nil {
 			return err
 		}
@@ -245,10 +252,16 @@ func runStop(ctx context.Context, name string) error {
 }
 
 func runDelete(ctx context.Context, name string) error {
+	unloadAutoStartJob(ctx, name)
+
 	inst, err := store.Inspect(ctx, name)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		log.Printf("the agent VM %q does not exist", name)
+
+		if err := removeStaleInstanceDir(name); err != nil {
+			return err
+		}
 	case err != nil:
 		return err
 	default:
@@ -281,6 +294,25 @@ func createAgentVM(ctx context.Context, name string) (*limatype.Instance, error)
 	}
 
 	return instance.Create(ctx, name, tmpl.Bytes, false)
+}
+
+// removeStaleInstanceDir removes a leftover instance directory that has no
+// lima.yaml, which would otherwise make instance.Create fail.
+func removeStaleInstanceDir(name string) error {
+	instDir, err := dirnames.InstanceDir(name)
+	if err != nil {
+		return err
+	}
+
+	if _, err := os.Stat(instDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		return err
+	}
+
+	return os.RemoveAll(instDir)
 }
 
 // registerAutoStart makes the agent VM start at host login. It registers
