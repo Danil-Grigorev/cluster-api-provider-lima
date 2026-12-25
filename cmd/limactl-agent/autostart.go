@@ -65,6 +65,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolving the agent binary: %w", err)
 			}
+
 			return newAutostartManager().Install(bin, flags.args())
 		},
 	}

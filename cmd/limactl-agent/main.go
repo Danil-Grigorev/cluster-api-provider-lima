@@ -184,6 +184,7 @@ func main() {
 
 	cmd := newRootCommand(flags)
 	cmd.RunE = func(*cobra.Command, []string) error { return runDaemon(flags) }
+
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
