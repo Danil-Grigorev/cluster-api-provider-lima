@@ -126,7 +126,7 @@ build: generate ## Build manager binary.
 
 .PHONY: build-agent
 build-agent: ## Build the lima-agent binary that runs inside the agent VM.
-	go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/lima-agent ./cmd/lima-agent
+	GOOS=linux go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/lima-agent ./cmd/lima-agent
 
 .PHONY: build-limactl-agent
 build-limactl-agent: ## Build the limactl-agent binary that bootstraps the agent VM.
