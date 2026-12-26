@@ -46,16 +46,22 @@ curl -fsSL -o "$tmp/$asset" "$base/$asset"
 if curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt" 2>/dev/null; then
 	if command -v sha256sum >/dev/null 2>&1; then
 		sum=sha256sum
-	else
+	elif command -v shasum >/dev/null 2>&1; then
 		sum="shasum -a 256"
+	else
+		sum=
 	fi
-	expected=$(grep " $asset\$" "$tmp/checksums.txt" | cut -d' ' -f1)
-	actual=$($sum "$tmp/$asset" | cut -d' ' -f1)
-	if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
-		echo "install.sh: checksum verification failed for $asset" >&2
-		exit 1
+	if [ -z "$sum" ]; then
+		echo "install.sh: no sha256 tool found, skipping checksum verification"
+	else
+		expected=$(grep " $asset\$" "$tmp/checksums.txt" | cut -d' ' -f1)
+		actual=$($sum "$tmp/$asset" | cut -d' ' -f1)
+		if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+			echo "install.sh: checksum verification failed for $asset" >&2
+			exit 1
+		fi
+		echo "install.sh: checksum ok"
 	fi
-	echo "install.sh: checksum ok"
 fi
 
 if install -m 0755 "$tmp/$asset" "$INSTALL_DIR/limactl-agent" 2>/dev/null; then
@@ -65,4 +71,8 @@ else
 fi
 
 echo "install.sh: installed $INSTALL_DIR/limactl-agent"
-echo "Next: run 'limactl-agent install --provider' to register autostart and scaffold the provider CR."
+case ":$PATH:" in
+*":$INSTALL_DIR:"*) ;;
+*) echo "install.sh: note: $INSTALL_DIR is not in your PATH" ;;
+esac
+echo "Next: run 'limactl-agent install' to register autostart, or 'limactl-agent install --provider' to also scaffold the provider CR."
