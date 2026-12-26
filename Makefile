@@ -41,7 +41,7 @@ KUSTOMIZE_BIN := kustomize
 KUSTOMIZE := $(abspath $(TOOLS_BIN_DIR)/$(KUSTOMIZE_BIN)-$(KUSTOMIZE_VER))
 KUSTOMIZE_PKG := sigs.k8s.io/kustomize/kustomize/v5
 
-GOLANGCI_LINT_VER := v2.15.0
+GOLANGCI_LINT_VER := v2.16.0
 GOLANGCI_LINT_BIN := golangci-lint
 GOLANGCI_LINT := $(abspath $(TOOLS_BIN_DIR)/$(GOLANGCI_LINT_BIN)-$(GOLANGCI_LINT_VER))
 GOLANGCI_LINT_PKG := github.com/golangci/golangci-lint/v2/cmd/golangci-lint
@@ -182,6 +182,24 @@ kind-delete: ## Delete the kind cluster used for development.
 
 .PHONY: clean-env
 clean-env: agent-stop kind-delete ## Stop the host limactl-agent and delete the kind cluster (clean up the dev environment).
+
+# Release bundle settings.
+OUT_DIR ?= _out
+RELEASE_IMG ?= ghcr.io/danil-grigorev/cluster-api-provider-lima
+VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null)
+
+.PHONY: release-bundle
+release-bundle: manifests $(KUSTOMIZE) ## Build the release bundle (metadata + components) into _out/.
+	@: "$${MIN_SUPPORTED_PROVIDER_VERSION:?set MIN_SUPPORTED_PROVIDER_VERSION to the oldest supported series}"
+	@: "$${VERSION:?no git tag found; set VERSION=vX.Y.Z}"
+	rm -rf $(OUT_DIR)
+	mkdir -p $(OUT_DIR)
+	./hack/gen-metadata.sh "$(VERSION)"
+	mv "infrastructure-lima-$(patsubst v%,%,$(VERSION))-metadata.yaml" $(OUT_DIR)/
+	cp -R config $(OUT_DIR)/config
+	cd $(OUT_DIR)/config/release && $(KUSTOMIZE) edit set image controller=$(RELEASE_IMG):$(VERSION)
+	$(KUSTOMIZE) build $(OUT_DIR)/config/release > $(OUT_DIR)/infrastructure-lima-$(patsubst v%,%,$(VERSION))-components.yaml
+	rm -rf $(OUT_DIR)/config
 
 .PHONY: kind-load
 kind-load: ## Load the manager image into the kind cluster.

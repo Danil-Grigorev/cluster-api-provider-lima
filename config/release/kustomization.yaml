@@ -1,0 +1,10 @@
+resources:
+- ../crd
+- ../rbac
+- ../manager
+images:
+- name: controller
+  newName: ghcr.io/danil-grigorev/cluster-api-provider-lima
+  newTag: latest
+patches:
+- path: release-patch.yaml

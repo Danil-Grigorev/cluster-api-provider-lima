@@ -1,0 +1,133 @@
+# Release: one tag produces all three artifacts — the controller image,
+# the manifest bundle (OCI), and the limactl-agent binaries (GitHub
+# release). The manifest bundle and metadata are generated into _out/ by
+# `make release-bundle`, the same path CI and local runs use. The agent
+# binaries build on a macOS runner because the darwin target needs cgo
+# (lima's vz driver); linux cross-compiles statically from there too.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Compute version
+        id: version
+        run: |
+          case "${GITHUB_REF_NAME}" in
+          v[0-9]*.[0-9]*.[0-9]*) ;;
+          *) echo "tag must look like vMAJOR.MINOR.PATCH: ${GITHUB_REF_NAME}" >&2; exit 1 ;;
+          esac
+          echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "lima_module_version=$(go list -m -f '{{.Version}}' github.com/lima-vm/lima/v2)" >> "$GITHUB_OUTPUT"
+
+      - name: Build manifest bundle
+        env:
+          MIN_SUPPORTED_PROVIDER_VERSION: ${{ vars.MIN_SUPPORTED_PROVIDER_VERSION }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: make release-bundle
+
+      - name: Install oras
+        run: |
+          ORAS_VER=v1.5.0
+          curl -fsSL "https://github.com/oras-project/oras/releases/download/${ORAS_VER}/oras_${ORAS_VER#v}_linux_amd64.tar.gz" | tar -xzf - oras
+          sudo install -m 0755 oras /usr/local/bin/oras
+
+      - name: Push manifest bundle to GHCR
+        run: |
+          echo "${GITHUB_TOKEN}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for tag in "${{ steps.version.outputs.version }}" latest; do
+            oras push "ghcr.io/${{ github.repository }}-provider-manifests:${tag}" \
+              _out/infrastructure-lima-*-metadata.yaml \
+              _out/infrastructure-lima-*-components.yaml
+          done
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the manager image
+        uses: docker/build-push-action@v7
+        with:
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}
+
+      - name: Upload the bundle for the agent job
+        uses: actions/upload-artifact@v7
+        with:
+          name: manifest-bundle
+          path: _out/
+
+      - name: Print the image refs
+        run: |
+          {
+            echo "## Release artifacts"
+            echo
+            echo "- Controller image: \`ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}\`"
+            echo "- Manifest bundle: \`ghcr.io/${{ github.repository }}-provider-manifests:${{ steps.version.outputs.version }}\`"
+            echo "- limactl-agent: GitHub release assets with checksums.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  agent:
+    needs: bundle
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download the manifest bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: manifest-bundle
+          path: _out/
+
+      - name: Compute the lima module version
+        id: version
+        run: echo "lima_module_version=$(go list -m -f '{{.Version}}' github.com/lima-vm/lima/v2)" >> "$GITHUB_OUTPUT"
+
+      - name: Release limactl-agent binaries
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LIMA_MODULE_VERSION: ${{ steps.version.outputs.lima_module_version }}
+
+      - name: Attach the manifest bundle to the release
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" \
+            _out/infrastructure-lima-*-metadata.yaml \
+            _out/infrastructure-lima-*-components.yaml \
+            --clobber
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

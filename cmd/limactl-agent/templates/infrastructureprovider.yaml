@@ -1,0 +1,15 @@
+apiVersion: infrastructure.x-k8s.io/v1alpha2
+kind: InfrastructureProvider
+metadata:
+  name: lima
+  namespace: {{ .Namespace }}
+spec:
+  version: {{ .Version }}
+  fetchConfig:
+    oci: {{ .OCIRef }}
+  deployment:
+    containers:
+      - name: manager
+        env:
+          - name: LIMA_AGENT_ENDPOINT
+            value: {{ .Endpoint }}

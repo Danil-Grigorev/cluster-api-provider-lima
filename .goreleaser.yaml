@@ -1,0 +1,49 @@
+# Release config for the limactl-agent binary; modeled on the
+# cluster-api-operator config minus windows. The darwin build needs cgo
+# (lima's vz driver binds the macOS Virtualization framework), so run
+# goreleaser on a macOS runner: linux cross-compiles statically with
+# CGO_ENABLED=0, darwin builds with cgo enabled. Set LIMA_MODULE_VERSION
+# to the lima module version for the pkg/version stamp.
+version: 2
+
+builds:
+  - id: limactl-agent-linux
+    main: ./cmd/limactl-agent
+    binary: limactl-agent
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -w
+      - -X github.com/lima-vm/lima/v2/pkg/version.Version={{ .Env.LIMA_MODULE_VERSION }}
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+  - id: limactl-agent-darwin
+    main: ./cmd/limactl-agent
+    binary: limactl-agent
+    env:
+      - CGO_ENABLED=1
+    ldflags:
+      - -w
+      - -X github.com/lima-vm/lima/v2/pkg/version.Version={{ .Env.LIMA_MODULE_VERSION }}
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - ids:
+      - limactl-agent-linux
+      - limactl-agent-darwin
+    formats: [binary]
+    name_template: limactl-agent-{{ .Os }}-{{ .Arch }}
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  name_template: "{{ .Tag }}"
+  mode: keep-existing
