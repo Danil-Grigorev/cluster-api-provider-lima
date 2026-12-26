@@ -87,7 +87,7 @@ func newAgentService(bin string, args []string) (service.Service, error) {
 		Executable:  bin,
 		Arguments:   args,
 		Option: service.KeyValue{
-			"UserService":   true,
+			"UserService": true,
 		},
 	}
 
