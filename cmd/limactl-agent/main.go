@@ -1,4 +1,4 @@
-// lima-agent is a host-side HTTP API that manages Lima instances on
+// limactl-agent is a host-side HTTP API that manages Lima instances on
 // behalf of an in-cluster controller, using Lima's Go packages.
 //
 // API:
@@ -15,6 +15,12 @@
 // without a route to them can reach the instances over the host.
 // Start, prepare and delete are asynchronous: they return 202 and run in
 // the background, one operation per instance at a time.
+//
+// Usage:
+//
+//	limactl-agent             run the daemon in the foreground
+//	limactl-agent install     register the daemon with the host service manager
+//	limactl-agent uninstall   remove the registration from the host service manager
 package main
 
 import (
@@ -24,7 +30,6 @@ import (
 	_ "embed"
 	"encoding/json/v2"
 	"errors"
-	"flag"
 	"fmt"
 	"log"
 	"maps"
@@ -54,6 +59,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/usrlocal"
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
 	"github.com/pbnjay/memory"
+	"github.com/spf13/cobra"
 
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
@@ -174,17 +180,18 @@ func pickNetworkIP(ips map[string]string) (string, bool) {
 }
 
 func main() {
-	listen := flag.String("listen", "127.0.0.1:9785", "TCP address to listen on")
-	limactlPath := flag.String("limactl", "limactl", "path to limactl")
-	opTimeout := flag.Duration("op-timeout", 15*time.Minute, "timeout for a single limactl operation")
+	flags := &daemonFlags{}
 
-	flag.Parse()
+	cmd := newRootCommand(flags)
+	cmd.RunE = func(*cobra.Command, []string) error { return runDaemon(flags) }
 
-	if os.Geteuid() == 0 {
-		log.Fatal("run as your normal user: Lima refuses to run as root")
+	if err := cmd.Execute(); err != nil {
+		os.Exit(1)
 	}
+}
 
-	path, err := exec.LookPath(*limactlPath)
+func runDaemon(flags *daemonFlags) error {
+	path, err := exec.LookPath(flags.limactlPath)
 	if err != nil {
 		log.Fatalf("limactl not found: %v", err)
 	}
@@ -193,11 +200,11 @@ func main() {
 	// executable; point its resolution at limactl's installation.
 	usrlocal.ExecutableViaArgs0 = func() (string, error) { return path, nil }
 
-	a := &agent{binary: path, opTimeout: *opTimeout, ops: map[string]*trackedOp{}}
+	a := &agent{binary: path, opTimeout: flags.opTimeout, ops: map[string]*trackedOp{}}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listen)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", flags.listen)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -233,15 +240,17 @@ func main() {
 		_ = srv.Shutdown(shutdown)
 	}()
 
-	log.Printf("lima-agent listening on %s (limactl: %s)", ln.Addr(), path)
+	log.Printf("limactl-agent listening on %s (limactl: %s)", ln.Addr(), path)
 
 	err = srv.Serve(ln)
 
 	cancel()
 
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+		return err
 	}
+
+	return nil
 }
 
 // host returns the Lima built-in defaults derived from this host.
@@ -657,7 +666,7 @@ func (a *agent) limactlStart(ctx context.Context, name string) error {
 	log.Printf("running: %v", cmd.Args)
 
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("limactl start %s: %w (details in the lima-agent log)", name, err)
+		return fmt.Errorf("limactl start %s: %w (details in the limactl-agent log)", name, err)
 	}
 
 	return nil

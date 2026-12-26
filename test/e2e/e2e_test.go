@@ -17,7 +17,7 @@
 //     host-access network IP and the hostname as addresses,
 //   - the workload kubeconfig secret carries the agent proxy URL, which
 //     lets the CAPI controllers reach the workload API through the
-//     host-side lima-agent,
+//     host-side limactl-agent,
 //   - the host reaches the workload API directly over the load
 //     balancer's .local address through the proxy-free kubeconfig
 //     sibling.
@@ -132,7 +132,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	}
 	resp, err := http.Get(agentURL("/healthz"))
 	if err != nil {
-		Fail("lima-agent is not running; run 'make agent-start' first: " + err.Error())
+		Fail("limactl-agent is not running; run 'make agent-start' first: " + err.Error())
 	}
 	defer resp.Body.Close()
 })
@@ -257,7 +257,7 @@ func waitForHostClean(ctx SpecContext) {
 	}).WithContext(ctx).WithTimeout(leftoverTimeout).WithPolling(pollInterval).Should(BeEmpty(), "host is not clean after cluster deletion")
 }
 
-// agentURL builds the base URL of the host lima-agent.
+// agentURL builds the base URL of the host limactl-agent.
 func agentURL(path string) string {
 	port := os.Getenv("LIMA_AGENT_PORT")
 	if port == "" {
@@ -277,7 +277,7 @@ func waitClusterReady(ctx SpecContext, timeout time.Duration) {
 }
 
 // workloadClient returns a client for the workload cluster API reached
-// through the host-side lima-agent.
+// through the host-side limactl-agent.
 func workloadClient(ctx SpecContext) client.Client {
 	secret := &corev1.Secret{}
 	Eventually(func() error {

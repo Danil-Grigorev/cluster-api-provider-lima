@@ -5,10 +5,13 @@ go 1.27.4
 require (
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/elazarl/goproxy v1.9.5
+	github.com/kardianos/service v1.3.0
 	github.com/lima-vm/lima/v2 v2.3.0
 	github.com/onsi/ginkgo/v2 v2.34.0
 	github.com/onsi/gomega v1.44.0
 	github.com/pbnjay/memory v0.0.0-20210728143218-7b4eea64cf58
+	github.com/spf13/cobra v1.10.2
+	github.com/spf13/pflag v1.1.0
 	helm.sh/helm/v3 v3.22.2
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
@@ -188,8 +191,6 @@ require (
 	github.com/spakin/netpbm v1.3.2 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
-	github.com/spf13/cobra v1.10.2 // indirect
-	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/u-root/uio v0.0.0-20240224005618-d2acac8f3701 // indirect

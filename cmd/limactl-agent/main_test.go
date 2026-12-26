@@ -38,7 +38,7 @@ import (
 
 func TestLimaAgent(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "lima-agent suite")
+	RunSpecs(t, "limactl-agent suite")
 }
 
 var validLimaYAML = `
@@ -91,7 +91,7 @@ func newAgent() *agent {
 	return &agent{opTimeout: 30 * time.Second, ops: map[string]*trackedOp{}}
 }
 
-var _ = Describe("lima-agent", func() {
+var _ = Describe("limactl-agent", func() {
 	var a *agent
 
 	BeforeEach(func() {

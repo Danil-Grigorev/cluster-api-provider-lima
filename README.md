@@ -2,7 +2,7 @@
 LIMA based VM infrastructure provider for CAPI
 
 This is a work in progress. The provider provisions Lima
-(https://lima-vm.io) virtual machines through a host-side **lima-agent**,
+(https://lima-vm.io) virtual machines through a host-side **limactl-agent**,
 in the same way the Docker infrastructure provider (CAPD) provisions
 containers through the Docker daemon.
 
@@ -33,7 +33,7 @@ make deploy
 make run
 ```
 
-The manager requires a running lima-agent; the single integration point
+The manager requires a running limactl-agent; the single integration point
 is the agent endpoint, configured by environment variable:
 
 ```sh
@@ -62,12 +62,12 @@ controller uses the kind network's gateway IP instead of
 ```sh
 # macOS
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 127.0.0.1:9785
+bin/limactl-agent --listen 127.0.0.1:9785
 # controller endpoint: http://host.docker.internal:9785
 
 # Linux
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/lima-agent --listen 0.0.0.0:9785
+bin/limactl-agent --listen 0.0.0.0:9785
 # controller endpoint: http://172.18.0.1:9785
 ```
 
