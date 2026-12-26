@@ -108,6 +108,7 @@ func (d *daemonFlags) args() []string {
 func newRootCommand(flags *daemonFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "limactl-agent"}
 
+	prov := &providerOptions{}
 	install := &cobra.Command{
 		Use:   "install",
 		Short: "Register the agent with the host service manager",
@@ -118,7 +119,15 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 				return fmt.Errorf("resolving the agent binary: %w", err)
 			}
 
-			return newAutostartManager().Install(bin, flags.args())
+			if err := newAutostartManager().Install(bin, flags.args()); err != nil {
+				return err
+			}
+
+			if prov.enabled {
+				return prov.scaffoldProvider()
+			}
+
+			return nil
 		},
 	}
 
@@ -133,6 +142,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 
 	bindDaemonFlags(cmd.Flags(), flags)
 	bindDaemonFlags(install.Flags(), flags)
+	bindProviderFlags(install, prov)
 	cmd.AddCommand(install, uninstall)
 
 	return cmd

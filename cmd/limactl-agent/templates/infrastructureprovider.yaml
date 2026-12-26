@@ -1,0 +1,11 @@
+apiVersion: infrastructure.x-k8s.io/v1alpha2
+kind: InfrastructureProvider
+metadata:
+  name: lima
+spec:
+  version: {{ .Version }}
+  fetchConfig:
+    oci: {{ .OCIRef }}
+  configSecret:
+    name: lima-vars
+    namespace: {{ .Namespace }}

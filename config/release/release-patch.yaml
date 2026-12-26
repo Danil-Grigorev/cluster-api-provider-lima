@@ -1,0 +1,17 @@
+# Release-only manager overrides: the bundle ships hostNetwork (pods reach
+# the host agent over loopback) and the literal ${LIMA_AGENT_ENDPOINT}
+# placeholder, which the operator substitutes from the configSecret.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller-manager
+  namespace: cali-system
+spec:
+  template:
+    spec:
+      hostNetwork: true
+      containers:
+      - name: manager
+        env:
+        - name: LIMA_AGENT_ENDPOINT
+          value: ${LIMA_AGENT_ENDPOINT}
