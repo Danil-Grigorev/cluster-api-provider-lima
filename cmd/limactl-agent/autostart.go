@@ -37,13 +37,14 @@ type autostartManager interface {
 
 // daemonFlags holds the limactl-agent command line flags.
 type daemonFlags struct {
+	// listen defaults to 0.0.0.0, exposing the unauthenticated API on all interfaces.
 	listen      string
 	limactlPath string
 	opTimeout   time.Duration
 }
 
 func bindDaemonFlags(fs *pflag.FlagSet, d *daemonFlags) {
-	fs.StringVar(&d.listen, "listen", "127.0.0.1:9785", "TCP address to listen on")
+	fs.StringVar(&d.listen, "listen", "0.0.0.0:9785", "TCP address to listen on")
 	fs.StringVar(&d.limactlPath, "limactl", "limactl", "path to limactl")
 	fs.DurationVar(&d.opTimeout, "op-timeout", 15*time.Minute, "timeout for a single limactl operation")
 }

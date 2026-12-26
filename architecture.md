@@ -149,7 +149,8 @@ agent if needed.
 
 - The agent can start/destroy VMs and has **no authentication**, like
   the Docker daemon socket: being able to connect to it is the only
-  requirement. It binds loopback by default.
+  requirement. It binds all interfaces (`0.0.0.0`) by default, so pass
+  `--listen` to restrict it on untrusted networks.
 - Instance names are validated (`^[a-z0-9][a-z0-9-]{0,62}$`) and only
   **allowlisted templates** can create new instances. Arbitrary
   `limactl` arguments are never accepted.
