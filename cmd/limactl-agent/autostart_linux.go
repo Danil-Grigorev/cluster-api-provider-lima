@@ -24,7 +24,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/kardianos/service"
 )
@@ -33,7 +32,10 @@ import (
 const systemdServiceName = "limactl-agent"
 
 // systemdUnitTemplate is the systemd user unit template rendered by
-// kardianos/service.
+// kardianos/service. A custom template is required because the library's
+// built-in one pins WantedBy=multi-user.target, a target that does not exist
+// in the systemd user manager, so the built-in unit would never be enabled
+// for autostart.
 //
 //go:embed templates/systemd-unit.tmpl
 var systemdUnitTemplate string
@@ -93,7 +95,7 @@ func newAgentService(bin string, args []string) (service.Service, error) {
 		Name:        systemdServiceName,
 		Description: "Host-side agent for cluster-api-provider-lima",
 		Executable:  bin,
-		Arguments:   unitArgs(args),
+		Arguments:   args,
 		Option: service.KeyValue{
 			"UserService":   true,
 			"SystemdScript": systemdUnitTemplate,
@@ -101,21 +103,6 @@ func newAgentService(bin string, args []string) (service.Service, error) {
 	}
 
 	return service.New(agentDaemon{}, cfg)
-}
-
-// unitArgs quotes the daemon flags for the systemd ExecStart line.
-func unitArgs(args []string) []string {
-	quoted := []string{}
-
-	for _, arg := range args {
-		if strings.ContainsAny(arg, " \t\"") {
-			arg = `"` + strings.ReplaceAll(arg, `"`, `\"`) + `"`
-		}
-
-		quoted = append(quoted, arg)
-	}
-
-	return quoted
 }
 
 // systemdUnitPath returns the path of the systemd user unit.

@@ -2,7 +2,7 @@
 Description={{Description}}
 
 [Service]
-ExecStart={{Path | cmdEscape}}{{range Arguments}} {{.}}{{end}}
+ExecStart={{Path | cmdEscape}}{{range Arguments}} {{. | cmd}}{{end}}
 Restart=on-failure
 
 [Install]

@@ -20,7 +20,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"os"
 	"path/filepath"
@@ -30,11 +29,6 @@ import (
 
 // launchdLabel identifies the LaunchAgent job of limactl-agent.
 const launchdLabel = "com.github.cluster-api-provider-lima.agent"
-
-// launchdConfig is the LaunchAgent plist template rendered by kardianos/service.
-//
-//go:embed templates/plist.tmpl
-var launchdConfig string
 
 // launchdManager manages the agent as a launchd LaunchAgent.
 type launchdManager struct{}
@@ -49,7 +43,7 @@ func (launchdManager) Install(_ context.Context, bin string, args []string) erro
 		return err
 	}
 
-	plistPath, _, err := launchdPaths()
+	plistPath, err := launchdPlistPath()
 	if err != nil {
 		return err
 	}
@@ -66,7 +60,7 @@ func (launchdManager) Install(_ context.Context, bin string, args []string) erro
 
 // Uninstall unloads the job, then removes the LaunchAgent plist.
 func (launchdManager) Uninstall(_ context.Context) error {
-	plistPath, _, err := launchdPaths()
+	plistPath, err := launchdPlistPath()
 	if err != nil {
 		return err
 	}
@@ -83,37 +77,29 @@ func (launchdManager) Uninstall(_ context.Context) error {
 	return svc.Uninstall()
 }
 
-// newAgentService builds the LaunchAgent service registration.
+// newAgentService builds the LaunchAgent service registration. The library's
+// built-in plist template is used; KeepAlive defaults to true (restart on
+// failure) and RunAtLoad is enabled so the agent starts at login.
 func newAgentService(bin string, args []string) (service.Service, error) {
-	_, logDir, err := launchdPaths()
-	if err != nil {
-		return nil, err
-	}
-
 	cfg := &service.Config{
 		Name:       launchdLabel,
 		Executable: bin,
 		Arguments:  args,
 		Option: service.KeyValue{
-			"UserService":   true,
-			"LogDirectory":  logDir,
-			"LaunchdConfig": launchdConfig,
+			"UserService": true,
+			"RunAtLoad":   true,
 		},
 	}
 
 	return service.New(agentDaemon{}, cfg)
 }
 
-// launchdPaths returns the plist path and log directory of the LaunchAgent.
-func launchdPaths() (plistPath, logDir string, err error) {
+// launchdPlistPath returns the path of the LaunchAgent plist.
+func launchdPlistPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 
-	base := filepath.Join(home, "Library")
-
-	return filepath.Join(base, "LaunchAgents", launchdLabel+".plist"),
-		filepath.Join(base, "Logs"),
-		nil
+	return filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist"), nil
 }
