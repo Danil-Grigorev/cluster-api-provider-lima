@@ -90,10 +90,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if cmd.Flags().Changed("help") {
-		os.Exit(0)
-	}
-
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 
 	limaAgentEndpoint := os.Getenv("LIMA_AGENT_ENDPOINT")
