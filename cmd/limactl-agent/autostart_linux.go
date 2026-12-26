@@ -20,28 +20,23 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/kardianos/service"
 )
 
-// systemdUnitName is the systemd user unit of limactl-agent.
-const systemdUnitName = "limactl-agent.service"
+// systemdServiceName is the systemd user unit of limactl-agent.
+const systemdServiceName = "limactl-agent"
 
-// systemdUnitTemplate is the systemd user unit rendered on install.
-const systemdUnitTemplate = `[Unit]
-Description=Host-side agent for cluster-api-provider-lima
-
-[Service]
-ExecStart=%s
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-`
+// systemdUnitTemplate is the systemd user unit template rendered by
+// kardianos/service.
+//
+//go:embed templates/systemd-unit.tmpl
+var systemdUnitTemplate string
 
 // systemdManager manages the agent as a systemd user service.
 type systemdManager struct{}
@@ -49,66 +44,78 @@ type systemdManager struct{}
 // newAutostartManager returns the systemd based manager.
 func newAutostartManager() autostartManager { return systemdManager{} }
 
-// Install writes the systemd user unit, then reloads, enables and starts it.
-func (systemdManager) Install(bin string, args []string) error {
+// Install writes the systemd user unit, then enables and starts it.
+func (systemdManager) Install(_ context.Context, bin string, args []string) error {
+	svc, err := newAgentService(bin, args)
+	if err != nil {
+		return err
+	}
+
 	unitPath, err := systemdUnitPath()
 	if err != nil {
 		return err
 	}
 
-	unit := renderUnit(bin, args)
+	// Re-install over a running registration: drop the old unit first.
+	dropRegistration(svc, unitPath)
 
-	if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
+	if err := svc.Install(); err != nil {
 		return err
 	}
 
-	if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
-		return err
-	}
-
-	if err := runSystemctl("daemon-reload"); err != nil {
-		return err
-	}
-
-	return runSystemctl("enable", "--now", systemdUnitName)
+	return svc.Start()
 }
 
 // Uninstall stops, disables and removes the systemd user unit.
-func (systemdManager) Uninstall() error {
-	_ = runSystemctl("stop", systemdUnitName)
-	_ = runSystemctl("disable", systemdUnitName)
-
+func (systemdManager) Uninstall(_ context.Context) error {
 	unitPath, err := systemdUnitPath()
 	if err != nil {
 		return err
 	}
 
-	if err := os.Remove(unitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(unitPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	svc, err := newAgentService("", nil)
+	if err != nil {
 		return err
 	}
 
-	return runSystemctl("daemon-reload")
+	_ = svc.Stop()
+
+	return svc.Uninstall()
 }
 
-// execStart renders the ExecStart value from the binary and its arguments.
-func execStart(bin string, args []string) string {
-	tokens := append([]string{bin}, args...)
-	quoted := []string{}
-
-	for _, token := range tokens {
-		if strings.ContainsAny(token, " \t\"") {
-			token = `"` + strings.ReplaceAll(token, `"`, `\"`) + `"`
-		}
-
-		quoted = append(quoted, token)
+// newAgentService builds the systemd user service registration.
+func newAgentService(bin string, args []string) (service.Service, error) {
+	cfg := &service.Config{
+		Name:        systemdServiceName,
+		Description: "Host-side agent for cluster-api-provider-lima",
+		Executable:  bin,
+		Arguments:   unitArgs(args),
+		Option: service.KeyValue{
+			"UserService":   true,
+			"SystemdScript": systemdUnitTemplate,
+		},
 	}
 
-	return strings.Join(quoted, " ")
+	return service.New(agentDaemon{}, cfg)
 }
 
-// renderUnit renders the systemd user unit for the given program.
-func renderUnit(bin string, args []string) string {
-	return fmt.Sprintf(systemdUnitTemplate, execStart(bin, args))
+// unitArgs quotes the daemon flags for the systemd ExecStart line.
+func unitArgs(args []string) []string {
+	quoted := []string{}
+
+	for _, arg := range args {
+		if strings.ContainsAny(arg, " \t\"") {
+			arg = `"` + strings.ReplaceAll(arg, `"`, `\"`) + `"`
+		}
+
+		quoted = append(quoted, arg)
+	}
+
+	return quoted
 }
 
 // systemdUnitPath returns the path of the systemd user unit.
@@ -118,17 +125,5 @@ func systemdUnitPath() (string, error) {
 		return "", err
 	}
 
-	return filepath.Join(home, ".config", "systemd", "user", systemdUnitName), nil
-}
-
-// runSystemctl runs systemctl --user and reports its output on failure.
-func runSystemctl(args ...string) error {
-	cmd := exec.CommandContext(context.Background(), "systemctl", append([]string{"--user"}, args...)...)
-
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-
-	return nil
+	return filepath.Join(home, ".config", "systemd", "user", systemdServiceName+".service"), nil
 }

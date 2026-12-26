@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
@@ -29,9 +30,9 @@ import (
 // that it starts at login and is restarted on failure.
 type autostartManager interface {
 	// Install registers the agent with the host service manager and starts it.
-	Install(bin string, args []string) error
+	Install(ctx context.Context, bin string, args []string) error
 	// Uninstall stops, disables and removes the agent registration.
-	Uninstall() error
+	Uninstall(ctx context.Context) error
 }
 
 // daemonFlags holds the limactl-agent command line flags.
@@ -60,13 +61,13 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 		Use:   "install",
 		Short: "Register the agent with the host service manager",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			bin, err := os.Executable()
 			if err != nil {
 				return fmt.Errorf("resolving the agent binary: %w", err)
 			}
 
-			return newAutostartManager().Install(bin, flags.args())
+			return newAutostartManager().Install(commandContext(cmd), bin, flags.args())
 		},
 	}
 
@@ -74,8 +75,8 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 		Use:   "uninstall",
 		Short: "Remove the agent registration from the host service manager",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
-			return newAutostartManager().Uninstall()
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return newAutostartManager().Uninstall(commandContext(cmd))
 		},
 	}
 
@@ -84,4 +85,12 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 	cmd.AddCommand(install, uninstall)
 
 	return cmd
+}
+
+// commandContext returns the command's context, or Background when unset.
+func commandContext(cmd *cobra.Command) context.Context {
+	if ctx := cmd.Context(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
 }

@@ -20,53 +20,21 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
-	"text/template"
+
+	"github.com/kardianos/service"
 )
 
 // launchdLabel identifies the LaunchAgent job of limactl-agent.
 const launchdLabel = "com.github.cluster-api-provider-lima.agent"
 
-// launchdPlistTemplate is the LaunchAgent plist rendered by renderPlist.
-const launchdPlistTemplate = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key>
-	<string>{{ .Label }}</string>
-	<key>ProgramArguments</key>
-	<array>
-{{- range .ProgramArguments }}
-		<string>{{ . | xmlEscape }}</string>
-{{- end }}
-	</array>
-	<key>RunAtLoad</key>
-	<true/>
-	<key>KeepAlive</key>
-	<dict>
-		<key>SuccessfulExit</key>
-		<false/>
-	</dict>
-	<key>StandardErrorPath</key>
-	<string>{{ .StandardErrorPath | xmlEscape }}</string>
-	<key>StandardOutPath</key>
-	<string>{{ .StandardOutPath | xmlEscape }}</string>
-</dict>
-</plist>
-`
-
-// plistData carries the values rendered into the LaunchAgent plist.
-type plistData struct {
-	Label             string
-	ProgramArguments  []string
-	StandardErrorPath string
-	StandardOutPath   string
-}
+// launchdConfig is the LaunchAgent plist template rendered by kardianos/service.
+//
+//go:embed templates/plist.tmpl
+var launchdConfig string
 
 // launchdManager manages the agent as a launchd LaunchAgent.
 type launchdManager struct{}
@@ -74,125 +42,78 @@ type launchdManager struct{}
 // newAutostartManager returns the launchd based manager.
 func newAutostartManager() autostartManager { return launchdManager{} }
 
-// Install writes the LaunchAgent plist, then enables and bootstraps the job.
-func (launchdManager) Install(bin string, args []string) error {
-	plistPath, stdoutPath, stderrPath, err := launchdPaths()
+// Install writes the LaunchAgent plist, then loads and starts the job.
+func (launchdManager) Install(_ context.Context, bin string, args []string) error {
+	svc, err := newAgentService(bin, args)
 	if err != nil {
 		return err
 	}
 
-	plist, err := renderPlist(bin, args, stdoutPath, stderrPath)
+	plistPath, _, err := launchdPaths()
 	if err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(stdoutPath), 0o755); err != nil {
-		return err
-	}
-
-	if err := os.WriteFile(plistPath, []byte(plist), 0o644); err != nil {
 		return err
 	}
 
 	// Re-install over a running registration: drop the old job first.
-	_ = runLaunchctl("bootout", launchdService())
+	dropRegistration(svc, plistPath)
 
-	if err := runLaunchctl("enable", launchdService()); err != nil {
+	if err := svc.Install(); err != nil {
 		return err
 	}
 
-	return runLaunchctl("bootstrap", launchdDomain(), plistPath)
+	return svc.Start()
 }
 
-// Uninstall boots the job out, then removes the LaunchAgent plist.
-func (launchdManager) Uninstall() error {
-	err := runLaunchctl("bootout", launchdService())
-	if err != nil && !launchdJobAbsent(err) {
-		return err
-	}
-
-	plistPath, _, _, err := launchdPaths()
+// Uninstall unloads the job, then removes the LaunchAgent plist.
+func (launchdManager) Uninstall(_ context.Context) error {
+	plistPath, _, err := launchdPaths()
 	if err != nil {
 		return err
 	}
 
-	if err := os.Remove(plistPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(plistPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	svc, err := newAgentService("", nil)
+	if err != nil {
 		return err
 	}
 
-	return nil
+	return svc.Uninstall()
 }
 
-// renderPlist renders the LaunchAgent plist for the given program.
-func renderPlist(bin string, args []string, stdoutPath, stderrPath string) (string, error) {
-	tmpl, err := template.New("plist").Funcs(template.FuncMap{"xmlEscape": xmlEscape}).Parse(launchdPlistTemplate)
+// newAgentService builds the LaunchAgent service registration.
+func newAgentService(bin string, args []string) (service.Service, error) {
+	_, logDir, err := launchdPaths()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
-	data := plistData{
-		Label:             launchdLabel,
-		ProgramArguments:  append([]string{bin}, args...),
-		StandardErrorPath: stderrPath,
-		StandardOutPath:   stdoutPath,
+	cfg := &service.Config{
+		Name:       launchdLabel,
+		Executable: bin,
+		Arguments:  args,
+		Option: service.KeyValue{
+			"UserService":   true,
+			"LogDirectory":  logDir,
+			"LaunchdConfig": launchdConfig,
+		},
 	}
 
-	var out strings.Builder
-	if err := tmpl.Execute(&out, data); err != nil {
-		return "", err
-	}
-
-	return out.String(), nil
+	return service.New(agentDaemon{}, cfg)
 }
 
-// launchdDomain returns the launchctl domain of the current user.
-func launchdDomain() string {
-	return fmt.Sprintf("gui/%d", os.Getuid())
-}
-
-// launchdService returns the launchctl service target of the LaunchAgent.
-func launchdService() string {
-	return launchdDomain() + "/" + launchdLabel
-}
-
-// launchdPaths returns the plist and log paths of the LaunchAgent.
-func launchdPaths() (plistPath, stdoutPath, stderrPath string, err error) {
+// launchdPaths returns the plist path and log directory of the LaunchAgent.
+func launchdPaths() (plistPath, logDir string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 
 	base := filepath.Join(home, "Library")
 
 	return filepath.Join(base, "LaunchAgents", launchdLabel+".plist"),
-		filepath.Join(base, "Logs", "limactl-agent.out.log"),
-		filepath.Join(base, "Logs", "limactl-agent.err.log"),
+		filepath.Join(base, "Logs"),
 		nil
-}
-
-// runLaunchctl runs launchctl and reports its output on failure.
-func runLaunchctl(args ...string) error {
-	out, err := exec.CommandContext(context.Background(), "launchctl", args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("launchctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-
-	return nil
-}
-
-// launchdJobAbsent reports whether the error indicates that the job is not loaded.
-func launchdJobAbsent(err error) bool {
-	msg := err.Error()
-
-	return strings.Contains(msg, "Could not find service") || strings.Contains(msg, "No such process")
-}
-
-// xmlEscape escapes text for inclusion in an XML document.
-func xmlEscape(s string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
-	return r.Replace(s)
 }

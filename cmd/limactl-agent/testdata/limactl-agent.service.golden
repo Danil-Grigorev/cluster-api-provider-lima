@@ -1,9 +1,0 @@
-[Unit]
-Description=Host-side agent for cluster-api-provider-lima
-
-[Service]
-ExecStart=/usr/local/bin/limactl-agent --listen 127.0.0.1:9785 --limactl limactl --op-timeout 15m0s
-Restart=on-failure
-
-[Install]
-WantedBy=default.target

@@ -1,0 +1,9 @@
+[Unit]
+Description={{Description}}
+
+[Service]
+ExecStart={{Path | cmdEscape}}{{range Arguments}} {{.}}{{end}}
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

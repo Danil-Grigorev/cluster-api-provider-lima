@@ -17,14 +17,10 @@ limitations under the License.
 package main
 
 import (
-	"flag"
 	"slices"
 	"testing"
 	"time"
 )
-
-// update controls whether the golden tests rewrite their golden files.
-var update = flag.Bool("update", false, "update golden files")
 
 func TestDaemonFlagsArgs(t *testing.T) {
 	flags := &daemonFlags{listen: "127.0.0.1:9785", limactlPath: "limactl", opTimeout: 15 * time.Minute}
