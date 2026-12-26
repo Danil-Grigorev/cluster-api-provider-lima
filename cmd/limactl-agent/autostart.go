@@ -17,22 +17,73 @@ limitations under the License.
 package main
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"time"
 
+	"github.com/kardianos/service"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
-// autostartManager registers limactl-agent with the host service manager so
-// that it starts at login and is restarted on failure.
-type autostartManager interface {
-	// Install registers the agent with the host service manager and starts it.
-	Install(ctx context.Context, bin string, args []string) error
-	// Uninstall stops, disables and removes the agent registration.
-	Uninstall(ctx context.Context) error
+// launchdLabel is the LaunchAgent job name of limactl-agent on macOS.
+const launchdLabel = "com.github.cluster-api-provider-lima.agent"
+
+// systemdServiceName is the systemd user unit name of limactl-agent on Linux.
+const systemdServiceName = "limactl-agent"
+
+// autostartManager registers limactl-agent with the host service manager
+// (launchd on macOS, systemd on Linux) so that it starts at login and is
+// restarted on failure.
+type autostartManager struct{}
+
+// newAutostartManager returns the host service manager.
+func newAutostartManager() autostartManager { return autostartManager{} }
+
+// Install registers the agent with the host service manager and starts it.
+func (autostartManager) Install(bin string, args []string) error {
+	svc, err := newAgentService(bin, args)
+	if err != nil {
+		return err
+	}
+
+	path, err := agentServicePath()
+	if err != nil {
+		return err
+	}
+
+	dropRegistration(svc, path)
+
+	if err := svc.Install(); err != nil {
+		return err
+	}
+
+	return svc.Start()
+}
+
+// Uninstall stops, disables and removes the agent registration. It is a
+// no-op when the registration is already absent.
+func (autostartManager) Uninstall() error {
+	path, err := agentServicePath()
+	if err != nil {
+		return err
+	}
+
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	svc, err := newAgentService("", nil)
+	if err != nil {
+		return err
+	}
+
+	_ = svc.Stop()
+
+	return svc.Uninstall()
 }
 
 // daemonFlags holds the limactl-agent command line flags.
@@ -67,7 +118,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 				return fmt.Errorf("resolving the agent binary: %w", err)
 			}
 
-			return newAutostartManager().Install(commandContext(cmd), bin, flags.args())
+			return newAutostartManager().Install(bin, flags.args())
 		},
 	}
 
@@ -76,7 +127,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 		Short: "Remove the agent registration from the host service manager",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return newAutostartManager().Uninstall(commandContext(cmd))
+			return newAutostartManager().Uninstall()
 		},
 	}
 
@@ -87,11 +138,60 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 	return cmd
 }
 
-// commandContext returns the command's context, or Background when unset.
-func commandContext(cmd *cobra.Command) context.Context {
-	if ctx := cmd.Context(); ctx != nil {
-		return ctx
+// agentDaemon is the service.Interface handed to kardianos/service. The agent
+// is only registered with the host service manager, never run through the
+// library, so the callbacks are never invoked.
+type agentDaemon struct{}
+
+// Start satisfies service.Interface.
+func (agentDaemon) Start(service.Service) error { return nil }
+
+// Stop satisfies service.Interface.
+func (agentDaemon) Stop(service.Service) error { return nil }
+
+// newAgentService builds the host service registration. KeepAlive defaults to
+// true so the service restarts on failure; RunAtLoad starts it at login.
+func newAgentService(bin string, args []string) (service.Service, error) {
+	name := systemdServiceName
+	if runtime.GOOS == "darwin" {
+		name = launchdLabel
 	}
 
-	return context.Background()
+	cfg := &service.Config{
+		Name:        name,
+		Description: "Host-side agent for cluster-api-provider-lima",
+		Executable:  bin,
+		Arguments:   args,
+		Option: service.KeyValue{
+			"UserService": true,
+			"RunAtLoad":   true,
+		},
+	}
+
+	return service.New(agentDaemon{}, cfg)
+}
+
+// agentServicePath returns the path of the service registration file.
+func agentServicePath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist"), nil
+	}
+
+	return filepath.Join(home, ".config", "systemd", "user", systemdServiceName+".service"), nil
+}
+
+// dropRegistration stops and removes an existing service registration,
+// tolerating its absence.
+func dropRegistration(svc service.Service, path string) {
+	if _, err := os.Stat(path); err != nil {
+		return
+	}
+
+	_ = svc.Stop()
+	_ = os.Remove(path)
 }
