@@ -37,7 +37,6 @@ type autostartManager interface {
 
 // daemonFlags holds the limactl-agent command line flags.
 type daemonFlags struct {
-	// listen defaults to 0.0.0.0, exposing the unauthenticated API on all interfaces.
 	listen      string
 	limactlPath string
 	opTimeout   time.Duration
