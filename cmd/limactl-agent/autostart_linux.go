@@ -20,7 +20,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"os"
 	"path/filepath"
@@ -30,15 +29,6 @@ import (
 
 // systemdServiceName is the systemd user unit of limactl-agent.
 const systemdServiceName = "limactl-agent"
-
-// systemdUnitTemplate is the systemd user unit template rendered by
-// kardianos/service. A custom template is required because the library's
-// built-in one pins WantedBy=multi-user.target, a target that does not exist
-// in the systemd user manager, so the built-in unit would never be enabled
-// for autostart.
-//
-//go:embed templates/systemd-unit.tmpl
-var systemdUnitTemplate string
 
 // systemdManager manages the agent as a systemd user service.
 type systemdManager struct{}
@@ -98,7 +88,6 @@ func newAgentService(bin string, args []string) (service.Service, error) {
 		Arguments:   args,
 		Option: service.KeyValue{
 			"UserService":   true,
-			"SystemdScript": systemdUnitTemplate,
 		},
 	}
 
