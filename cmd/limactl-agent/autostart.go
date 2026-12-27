@@ -116,18 +116,15 @@ func resolveLimactlPath(name string) string {
 	return path
 }
 
-// qemuSystemBinary returns the qemu system emulator name for the host arch.
-func qemuSystemBinary() string {
+// resolveQemuPath locates the qemu system emulator for the host arch,
+// returning "" when absent.
+func resolveQemuPath() string {
+	name := "qemu-system-x86_64"
 	if runtime.GOARCH == "arm64" {
-		return "qemu-system-aarch64"
+		name = "qemu-system-aarch64"
 	}
 
-	return "qemu-system-x86_64"
-}
-
-// resolveQemuPath locates the qemu system emulator, returning "" when absent.
-func resolveQemuPath() string {
-	path, err := exec.LookPath(qemuSystemBinary())
+	path, err := exec.LookPath(name)
 	if err != nil {
 		return ""
 	}

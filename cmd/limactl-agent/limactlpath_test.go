@@ -50,21 +50,14 @@ func TestResolveLimactlPathDefaultNotFound(t *testing.T) {
 	}
 }
 
-func TestQemuSystemBinary(t *testing.T) {
-	got := qemuSystemBinary()
-
-	if runtime.GOARCH == "arm64" && got != "qemu-system-aarch64" {
-		t.Errorf("qemuSystemBinary() = %q, want qemu-system-aarch64", got)
-	}
-
-	if runtime.GOARCH != "arm64" && got != "qemu-system-x86_64" {
-		t.Errorf("qemuSystemBinary() = %q, want qemu-system-x86_64", got)
-	}
-}
-
 func TestResolveQemuPathOnPath(t *testing.T) {
+	name := "qemu-system-x86_64"
+	if runtime.GOARCH == "arm64" {
+		name = "qemu-system-aarch64"
+	}
+
 	dir := t.TempDir()
-	want := writeFakeBin(t, dir, qemuSystemBinary())
+	want := writeFakeBin(t, dir, name)
 	t.Setenv("PATH", dir)
 
 	if got := resolveQemuPath(); got != want {
