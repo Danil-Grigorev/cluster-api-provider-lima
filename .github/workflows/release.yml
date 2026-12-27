@@ -35,6 +35,7 @@ jobs:
           *) echo "tag must look like vMAJOR.MINOR.PATCH: ${GITHUB_REF_NAME}" >&2; exit 1 ;;
           esac
           echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "repo_lc=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
           echo "lima_module_version=$(go list -m -f '{{.Version}}' github.com/lima-vm/lima/v2)" >> "$GITHUB_OUTPUT"
 
       - name: Build manifest bundle
@@ -51,9 +52,10 @@ jobs:
 
       - name: Push manifest bundle to GHCR
         run: |
+          repo_lc="${{ steps.version.outputs.repo_lc }}"
           echo "${GITHUB_TOKEN}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
           for tag in "${{ steps.version.outputs.version }}" latest; do
-            oras push "ghcr.io/${{ github.repository }}-provider-manifests:${tag}" \
+            oras push "ghcr.io/${repo_lc}-provider-manifests:${tag}" \
               _out/infrastructure-lima-*-metadata.yaml \
               _out/infrastructure-lima-*-components.yaml
           done
@@ -73,7 +75,7 @@ jobs:
         with:
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}
+          tags: ghcr.io/${{ steps.version.outputs.repo_lc }}:${{ steps.version.outputs.version }}
 
       - name: Upload the bundle for the agent job
         uses: actions/upload-artifact@v7
@@ -86,8 +88,8 @@ jobs:
           {
             echo "## Release artifacts"
             echo
-            echo "- Controller image: \`ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}\`"
-            echo "- Manifest bundle: \`ghcr.io/${{ github.repository }}-provider-manifests:${{ steps.version.outputs.version }}\`"
+            echo "- Controller image: \`ghcr.io/${{ steps.version.outputs.repo_lc }}:${{ steps.version.outputs.version }}\`"
+            echo "- Manifest bundle: \`ghcr.io/${{ steps.version.outputs.repo_lc }}-provider-manifests:${{ steps.version.outputs.version }}\`"
             echo "- limactl-agent: GitHub release assets with checksums.txt"
           } >> "$GITHUB_STEP_SUMMARY"
 
