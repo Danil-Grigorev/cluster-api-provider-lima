@@ -157,13 +157,15 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 				log.Printf("warning: limactl not found on PATH; the daemon will need --limactl passed manually")
 			}
 
+			envVars := map[string]string{}
 			if qemuPath := resolveQemuPath(); qemuPath != "" {
 				log.Printf("using qemu: %s", qemuPath)
+				envVars["PATH"] = filepath.Dir(qemuPath) + ":" + os.Getenv("PATH")
 			} else {
 				log.Printf("warning: qemu not found on PATH; qemu VMs will fail to start, install qemu (for example: brew install qemu) or set vmType: vz in your LimaVMTemplate")
 			}
 
-			if err := newAutostartManager().Install(bin, flags.args(), nil); err != nil {
+			if err := newAutostartManager().Install(bin, flags.args(), envVars); err != nil {
 				return err
 			}
 
