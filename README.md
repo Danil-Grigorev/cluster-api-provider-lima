@@ -48,11 +48,11 @@ env wiring still starts; `limactl-agent install --provider` always overrides
 it with the chosen host:port. Upgrade = bump `spec.version`.
 
 At install time the agent discovers `limactl` (baked into the service unit as
-`--limactl`) and always searches for the host-arch `qemu-system-*` binary, whose
-directory is prepended to the unit's `PATH` so the launchd-started daemon can
-spawn qemu VMs. The `vz` driver needs no external binary. A missing
-`qemu-system-*` fails the install with a clear message: install qemu (for
-example `brew install qemu`) or set `vmType: vz` in your LimaVMTemplate.
+`--limactl`) and looks for the host-arch `qemu-system-*` binary. Both are
+best-effort: when either is missing a warning is logged and the install
+proceeds. The `vz` driver needs no external binary. Without `qemu-system-*`,
+qemu VMs fail to start with a clear error — install qemu (for example
+`brew install qemu`) or set `vmType: vz` in your LimaVMTemplate.
 
 ## Getting started
 

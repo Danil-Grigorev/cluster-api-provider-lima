@@ -24,7 +24,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/kardianos/service"
@@ -117,9 +116,6 @@ func resolveLimactlPath(name string) string {
 	return path
 }
 
-// qemuSearchDirs are standard Homebrew locations checked when qemu is not on PATH.
-var qemuSearchDirs = []string{"/opt/homebrew/bin", "/usr/local/bin"}
-
 // qemuSystemBinary returns the qemu system emulator name for the host arch.
 func qemuSystemBinary() string {
 	if runtime.GOARCH == "arm64" {
@@ -130,43 +126,13 @@ func qemuSystemBinary() string {
 }
 
 // resolveQemuPath locates the qemu system emulator, returning "" when absent.
-func resolveQemuPath(searchDirs []string) string {
-	if path, err := exec.LookPath(qemuSystemBinary()); err == nil {
-		return path
+func resolveQemuPath() string {
+	path, err := exec.LookPath(qemuSystemBinary())
+	if err != nil {
+		return ""
 	}
 
-	for _, dir := range searchDirs {
-		path := filepath.Join(dir, qemuSystemBinary())
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return path
-		}
-	}
-
-	return ""
-}
-
-// qemuServiceEnv locates the qemu system emulator and returns the service
-// environment that puts its directory on PATH. It fails when the emulator
-// cannot be found.
-func qemuServiceEnv(searchDirs []string) (map[string]string, error) {
-	qemuPath := resolveQemuPath(searchDirs)
-	if qemuPath == "" {
-		return nil, fmt.Errorf("%s not found on PATH or in %s; install qemu (for example: brew install qemu) or set vmType: vz in your LimaVMTemplate", qemuSystemBinary(), strings.Join(searchDirs, ", "))
-	}
-
-	log.Printf("using qemu: %s", qemuPath)
-
-	return qemuEnvVars(qemuPath), nil
-}
-
-// qemuEnvVars returns service environment that puts the qemu directory on PATH.
-func qemuEnvVars(qemuPath string) map[string]string {
-	base := os.Getenv("PATH")
-	if base == "" {
-		base = "/usr/bin:/bin"
-	}
-
-	return map[string]string{"PATH": filepath.Dir(qemuPath) + ":" + base}
+	return path
 }
 
 // newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
@@ -191,12 +157,13 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 				log.Printf("warning: limactl not found on PATH; the daemon will need --limactl passed manually")
 			}
 
-			envVars, err := qemuServiceEnv(qemuSearchDirs)
-			if err != nil {
-				return err
+			if qemuPath := resolveQemuPath(); qemuPath != "" {
+				log.Printf("using qemu: %s", qemuPath)
+			} else {
+				log.Printf("warning: qemu not found on PATH; qemu VMs will fail to start, install qemu (for example: brew install qemu) or set vmType: vz in your LimaVMTemplate")
 			}
 
-			if err := newAutostartManager().Install(bin, flags.args(), envVars); err != nil {
+			if err := newAutostartManager().Install(bin, flags.args(), nil); err != nil {
 				return err
 			}
 
