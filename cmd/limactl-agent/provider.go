@@ -1,18 +1,18 @@
 package main
 
 import (
-	"bufio"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
-	"sort"
 	"strings"
 	"text/template"
 	"time"
 
+	"github.com/AlecAivazis/survey/v2"
 	"github.com/spf13/cobra"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -55,36 +55,24 @@ func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
 func (p *providerOptions) scaffoldProvider() error {
 	interactive := isInteractive()
 
-	host := p.host
-	if host == "" {
-		host = "localhost"
-		if interactive {
-			host = prompt(os.Stdin, "limactl-agent host", host)
-		}
+	host := cmp.Or(p.host, "localhost")
+	if interactive && p.host == "" {
+		host = ask("limactl-agent host", host)
 	}
 
-	port := p.port
-	if port == "" {
-		port = "9785"
-		if interactive {
-			port = prompt(os.Stdin, "limactl-agent port", port)
-		}
+	port := cmp.Or(p.port, "9785")
+	if interactive && p.port == "" {
+		port = ask("limactl-agent port", port)
 	}
 
-	version := p.version
-	if version == "" {
-		version = "latest"
-		if interactive {
-			version = prompt(os.Stdin, "provider version", version)
-		}
+	version := cmp.Or(p.version, "latest")
+	if interactive && p.version == "" {
+		version = ask("provider version", version)
 	}
 
-	namespace := p.namespace
-	if namespace == "" {
-		namespace = defaultNamespace
-		if interactive {
-			namespace = prompt(os.Stdin, "namespace", namespace)
-		}
+	namespace := cmp.Or(p.namespace, defaultNamespace)
+	if interactive && p.namespace == "" {
+		namespace = ask("namespace", namespace)
 	}
 
 	endpoint := fmt.Sprintf("http://%s:%s", host, port)
@@ -107,14 +95,7 @@ func (p *providerOptions) scaffoldProvider() error {
 		return err
 	}
 
-	kubeContext, err := resolveKubeContext(interactive)
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("Applying to kubeconfig context %q.\n", kubeContext)
-
-	k8sClient, err := newKubeClient(kubeContext)
+	k8sClient, err := newKubeClient()
 	if err != nil {
 		return err
 	}
@@ -129,60 +110,17 @@ func (p *providerOptions) scaffoldProvider() error {
 	return nil
 }
 
-// resolveKubeContext picks the kubeconfig context to apply manifests to.
-func resolveKubeContext(interactive bool) (string, error) {
-	cfg, err := clientcmd.NewDefaultClientConfigLoadingRules().Load()
-	if err != nil {
-		return "", fmt.Errorf("loading the kubeconfig: %w", err)
-	}
+// newKubeClient builds a controller-runtime client from the default kubeconfig.
+func newKubeClient() (client.Client, error) {
+	cfg := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(), nil)
 
-	if cfg.CurrentContext != "" {
-		return cfg.CurrentContext, nil
-	}
-
-	contexts := []string{}
-	for name := range cfg.Contexts {
-		contexts = append(contexts, name)
-	}
-
-	sort.Strings(contexts)
-
-	switch len(contexts) {
-	case 0:
-		return "", fmt.Errorf("no kubeconfig context found; set KUBECONFIG or connect to a cluster first")
-	case 1:
-		return contexts[0], nil
-	}
-
-	if !interactive {
-		return "", fmt.Errorf("multiple kubeconfig contexts found; select one with kubectl config use-context")
-	}
-
-	fmt.Println("Multiple kubeconfig contexts found; which cluster?")
-
-	for _, name := range contexts {
-		fmt.Printf("  %s\n", name)
-	}
-
-	choice := prompt(os.Stdin, "context", "")
-	for _, name := range contexts {
-		if name == choice {
-			return name, nil
-		}
-	}
-
-	return "", fmt.Errorf("unknown kubeconfig context %q", choice)
-}
-
-// newKubeClient builds a controller-runtime client for the given context.
-func newKubeClient(kubeContext string) (client.Client, error) {
-	loading := clientcmd.NewDefaultClientConfigLoadingRules()
-	overrides := &clientcmd.ConfigOverrides{CurrentContext: kubeContext}
-
-	restCfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loading, overrides).ClientConfig()
+	restCfg, err := cfg.ClientConfig()
 	if err != nil {
 		return nil, fmt.Errorf("building the kube client config: %w", err)
 	}
+
+	rawCfg, _ := cfg.RawConfig()
+	fmt.Printf("Applying to kubeconfig context %q.\n", rawCfg.CurrentContext)
 
 	k8sClient, err := client.New(restCfg, client.Options{})
 	if err != nil {
@@ -276,16 +214,12 @@ func isInteractive() bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
-// prompt asks for a value on a TTY, returning the default on empty input.
-func prompt(f *os.File, label, def string) string {
-	fmt.Printf("%s [%s]: ", label, def)
-
-	line, _ := bufio.NewReader(f).ReadString('\n')
-	line = strings.TrimSpace(line)
-
-	if line == "" {
+// ask prompts for a value on a TTY, falling back to the default.
+func ask(label, def string) string {
+	var value string
+	if err := survey.AskOne(&survey.Input{Message: label, Default: def}, &value); err != nil {
 		return def
 	}
 
-	return line
+	return cmp.Or(value, def)
 }

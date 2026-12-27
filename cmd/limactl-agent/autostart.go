@@ -110,11 +110,9 @@ func (d *daemonFlags) args() []string {
 func resolveLimactlPath(name string) (string, error) {
 	path, err := exec.LookPath(name)
 	if err != nil {
-		if name == "limactl" {
-			return "", fmt.Errorf("limactl not found on PATH: %w; re-run install with --limactl pointing at the limactl binary", err)
-		}
-		return "", fmt.Errorf("limactl not found: %w", err)
+		return "", fmt.Errorf("limactl not found on PATH; re-run install with --limactl pointing at the limactl binary: %w", err)
 	}
+
 	return path, nil
 }
 

@@ -26,6 +26,7 @@ func TestResolveLimactlPathExplicit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveLimactlPath(%q) error = %v", want, err)
 	}
+
 	if got != want {
 		t.Errorf("resolveLimactlPath(%q) = %q, want %q", want, got, want)
 	}
@@ -45,6 +46,7 @@ func TestResolveLimactlPathDefaultUsesPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveLimactlPath(%q) error = %v", "limactl", err)
 	}
+
 	if got != want {
 		t.Errorf("resolveLimactlPath(%q) = %q, want %q", "limactl", got, want)
 	}
@@ -57,6 +59,7 @@ func TestResolveLimactlPathDefaultNotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("resolveLimactlPath(\"limactl\") = nil error, want a lookup failure")
 	}
+
 	if !strings.Contains(err.Error(), "--limactl") {
 		t.Errorf("resolveLimactlPath(\"limactl\") error = %q, want it to mention --limactl", err)
 	}

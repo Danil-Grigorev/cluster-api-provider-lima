@@ -3,6 +3,7 @@ module github.com/Danil-Grigorev/cluster-api-provider-lima
 go 1.27.5
 
 require (
+	github.com/AlecAivazis/survey/v2 v2.3.7
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/elazarl/goproxy v1.9.5
 	github.com/kardianos/service v1.3.0
@@ -27,7 +28,6 @@ require (
 
 require (
 	dario.cat/mergo v1.0.1 // indirect
-	github.com/AlecAivazis/survey/v2 v2.3.7 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/Code-Hex/vz/v4 v4.0.0 // indirect

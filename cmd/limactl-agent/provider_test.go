@@ -74,52 +74,10 @@ func TestRenderManifests(t *testing.T) {
 	}
 }
 
-func TestResolveKubeContextCurrentContext(t *testing.T) {
-	writeKubeconfig(t, kubeconfig([]string{"c1", "c2"}, "c2"))
-
-	name, err := resolveKubeContext(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if name != "c2" {
-		t.Errorf("got context %q, want %q", name, "c2")
-	}
-}
-
-func TestResolveKubeContextSingleContext(t *testing.T) {
-	writeKubeconfig(t, kubeconfig([]string{"c1"}, ""))
-
-	name, err := resolveKubeContext(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if name != "c1" {
-		t.Errorf("got context %q, want %q", name, "c1")
-	}
-}
-
-func TestResolveKubeContextMultipleNonInteractive(t *testing.T) {
-	writeKubeconfig(t, kubeconfig([]string{"c1", "c2"}, ""))
-
-	if _, err := resolveKubeContext(false); err == nil {
-		t.Fatal("expected an error with multiple contexts and no current context")
-	}
-}
-
-func TestResolveKubeContextEmpty(t *testing.T) {
-	writeKubeconfig(t, kubeconfig([]string{}, ""))
-
-	if _, err := resolveKubeContext(false); err == nil {
-		t.Fatal("expected an error with no contexts")
-	}
-}
-
 func TestNewKubeClient(t *testing.T) {
 	writeKubeconfig(t, kubeconfig([]string{"c1"}, "c1"))
 
-	k8sClient, err := newKubeClient("c1")
+	k8sClient, err := newKubeClient()
 	if err != nil {
 		t.Fatal(err)
 	}
