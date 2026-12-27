@@ -24,7 +24,7 @@ esac
 # Contract table: provider major.minor -> CAPI contract. Extend per series.
 contract_for() {
 	case "$1" in
-	0.1) echo v1beta21 ;;
+	0.1) echo v1beta2 ;;
 	*) return 1 ;;
 	esac
 }
