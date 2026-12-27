@@ -51,7 +51,7 @@ for ((minor = floor_minor; ; minor++)); do
 	fi
 
 	found=false
-	for s in "${seen[@]}"; do
+	for s in ${seen[@]+"${seen[@]}"}; do
 		if [ "$s" = "$key" ]; then
 			found=true
 		fi
@@ -73,7 +73,7 @@ out="infrastructure-lima-${VERSION#v}-metadata.yaml"
 	echo "apiVersion: clusterctl.cluster.x-k8s.io/v1alpha3"
 	echo "kind: Metadata"
 	echo "releaseSeries:"
-	for entry in "${series[@]}"; do
+	for entry in ${series[@]+"${series[@]}"}; do
 		read -r major_min contract <<<"$entry"
 		echo "  - major: ${major_min%%.*}"
 		echo "    minor: ${major_min##*.}"
