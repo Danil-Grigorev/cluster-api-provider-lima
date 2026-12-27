@@ -20,6 +20,7 @@
 //
 //	limactl-agent             run the daemon in the foreground
 //	limactl-agent install     register the daemon with the host service manager;
+//	                         bakes the resolved limactl path into the unit;
 //	                         --provider also scaffolds the provider CR
 //	limactl-agent uninstall   remove the registration from the host service manager
 package main

@@ -19,7 +19,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -104,6 +106,18 @@ func (d *daemonFlags) args() []string {
 	return []string{"--listen", d.listen, "--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
 }
 
+// resolveLimactlPath locates the limactl executable to bake into the service unit.
+func resolveLimactlPath(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		if name == "limactl" {
+			return "", fmt.Errorf("limactl not found on PATH: %w; re-run install with --limactl pointing at the limactl binary", err)
+		}
+		return "", fmt.Errorf("limactl not found: %w", err)
+	}
+	return path, nil
+}
+
 // newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
 func newRootCommand(flags *daemonFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "limactl-agent"}
@@ -118,6 +132,14 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolving the agent binary: %w", err)
 			}
+
+			limactlPath, err := resolveLimactlPath(flags.limactlPath)
+			if err != nil {
+				return err
+			}
+
+			log.Printf("using limactl: %s", limactlPath)
+			flags.limactlPath = limactlPath
 
 			if err := newAutostartManager().Install(bin, flags.args()); err != nil {
 				return err
