@@ -47,6 +47,13 @@ default (`http://host.docker.internal:9785`), so a hand-written CR without
 env wiring still starts; `limactl-agent install --provider` always overrides
 it with the chosen host:port. Upgrade = bump `spec.version`.
 
+At install time the agent discovers `limactl` (baked into the service unit as
+`--limactl`) and always searches for the host-arch `qemu-system-*` binary, whose
+directory is prepended to the unit's `PATH` so the launchd-started daemon can
+spawn qemu VMs. The `vz` driver needs no external binary. A missing
+`qemu-system-*` fails the install with a clear message: install qemu (for
+example `brew install qemu`) or set `vmType: vz` in your LimaVMTemplate.
+
 ## Getting started
 
 Requirements: Go 1.27+, `limactl` >= 2.0 on the host, `kubectl`,

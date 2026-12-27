@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/kardianos/service"
@@ -46,8 +47,8 @@ type autostartManager struct{}
 func newAutostartManager() autostartManager { return autostartManager{} }
 
 // Install registers the agent with the host service manager and starts it.
-func (autostartManager) Install(bin string, args []string) error {
-	svc, err := newAgentService(bin, args)
+func (autostartManager) Install(bin string, args []string, envVars map[string]string) error {
+	svc, err := newAgentService(bin, args, envVars)
 	if err != nil {
 		return err
 	}
@@ -78,7 +79,7 @@ func (autostartManager) Uninstall() error {
 		return nil
 	}
 
-	svc, err := newAgentService("", nil)
+	svc, err := newAgentService("", nil, nil)
 	if err != nil {
 		return err
 	}
@@ -106,14 +107,66 @@ func (d *daemonFlags) args() []string {
 	return []string{"--listen", d.listen, "--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
 }
 
-// resolveLimactlPath locates the limactl executable to bake into the service unit.
-func resolveLimactlPath(name string) (string, error) {
+// resolveLimactlPath locates the limactl executable, returning "" when absent.
+func resolveLimactlPath(name string) string {
 	path, err := exec.LookPath(name)
 	if err != nil {
-		return "", fmt.Errorf("limactl not found on PATH; re-run install with --limactl pointing at the limactl binary: %w", err)
+		return ""
 	}
 
-	return path, nil
+	return path
+}
+
+// qemuSearchDirs are standard Homebrew locations checked when qemu is not on PATH.
+var qemuSearchDirs = []string{"/opt/homebrew/bin", "/usr/local/bin"}
+
+// qemuSystemBinary returns the qemu system emulator name for the host arch.
+func qemuSystemBinary() string {
+	if runtime.GOARCH == "arm64" {
+		return "qemu-system-aarch64"
+	}
+
+	return "qemu-system-x86_64"
+}
+
+// resolveQemuPath locates the qemu system emulator, returning "" when absent.
+func resolveQemuPath(searchDirs []string) string {
+	if path, err := exec.LookPath(qemuSystemBinary()); err == nil {
+		return path
+	}
+
+	for _, dir := range searchDirs {
+		path := filepath.Join(dir, qemuSystemBinary())
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path
+		}
+	}
+
+	return ""
+}
+
+// qemuServiceEnv locates the qemu system emulator and returns the service
+// environment that puts its directory on PATH. It fails when the emulator
+// cannot be found.
+func qemuServiceEnv(searchDirs []string) (map[string]string, error) {
+	qemuPath := resolveQemuPath(searchDirs)
+	if qemuPath == "" {
+		return nil, fmt.Errorf("%s not found on PATH or in %s; install qemu (for example: brew install qemu) or set vmType: vz in your LimaVMTemplate", qemuSystemBinary(), strings.Join(searchDirs, ", "))
+	}
+
+	log.Printf("using qemu: %s", qemuPath)
+
+	return qemuEnvVars(qemuPath), nil
+}
+
+// qemuEnvVars returns service environment that puts the qemu directory on PATH.
+func qemuEnvVars(qemuPath string) map[string]string {
+	base := os.Getenv("PATH")
+	if base == "" {
+		base = "/usr/bin:/bin"
+	}
+
+	return map[string]string{"PATH": filepath.Dir(qemuPath) + ":" + base}
 }
 
 // newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
@@ -131,15 +184,19 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 				return fmt.Errorf("resolving the agent binary: %w", err)
 			}
 
-			limactlPath, err := resolveLimactlPath(flags.limactlPath)
+			if limactlPath := resolveLimactlPath(flags.limactlPath); limactlPath != "" {
+				log.Printf("using limactl: %s", limactlPath)
+				flags.limactlPath = limactlPath
+			} else {
+				log.Printf("warning: limactl not found on PATH; the daemon will need --limactl passed manually")
+			}
+
+			envVars, err := qemuServiceEnv(qemuSearchDirs)
 			if err != nil {
 				return err
 			}
 
-			log.Printf("using limactl: %s", limactlPath)
-			flags.limactlPath = limactlPath
-
-			if err := newAutostartManager().Install(bin, flags.args()); err != nil {
+			if err := newAutostartManager().Install(bin, flags.args(), envVars); err != nil {
 				return err
 			}
 
@@ -181,7 +238,7 @@ func (agentDaemon) Stop(service.Service) error { return nil }
 
 // newAgentService builds the host service registration. KeepAlive defaults to
 // true so the service restarts on failure; RunAtLoad starts it at login.
-func newAgentService(bin string, args []string) (service.Service, error) {
+func newAgentService(bin string, args []string, envVars map[string]string) (service.Service, error) {
 	name := systemdServiceName
 	if runtime.GOOS == "darwin" {
 		name = launchdLabel
@@ -192,6 +249,7 @@ func newAgentService(bin string, args []string) (service.Service, error) {
 		Description: "Host-side agent for cluster-api-provider-lima",
 		Executable:  bin,
 		Arguments:   args,
+		EnvVars:     envVars,
 		Option: service.KeyValue{
 			"UserService": true,
 			"RunAtLoad":   true,
