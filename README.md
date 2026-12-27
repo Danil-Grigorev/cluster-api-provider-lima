@@ -25,7 +25,7 @@ from OCI — no clusterctl involved. The operator merges
 endpoint is part of the CR itself — no Secret, no variable substitution:
 
 ```yaml
-apiVersion: infrastructure.x-k8s.io/v1alpha2
+apiVersion: operator.cluster.x-k8s.io/v1alpha2
 kind: InfrastructureProvider
 metadata:
   name: lima
