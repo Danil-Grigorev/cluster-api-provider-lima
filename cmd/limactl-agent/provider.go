@@ -111,6 +111,7 @@ func (p *providerOptions) scaffoldProvider() error {
 	if err != nil {
 		return err
 	}
+
 	fmt.Printf("Applying to kubeconfig context %q.\n", kubeContext)
 
 	k8sClient, err := newKubeClient(kubeContext)
@@ -143,6 +144,7 @@ func resolveKubeContext(interactive bool) (string, error) {
 	for name := range cfg.Contexts {
 		contexts = append(contexts, name)
 	}
+
 	sort.Strings(contexts)
 
 	switch len(contexts) {
@@ -157,6 +159,7 @@ func resolveKubeContext(interactive bool) (string, error) {
 	}
 
 	fmt.Println("Multiple kubeconfig contexts found; which cluster?")
+
 	for _, name := range contexts {
 		fmt.Printf("  %s\n", name)
 	}
@@ -175,6 +178,7 @@ func resolveKubeContext(interactive bool) (string, error) {
 func newKubeClient(kubeContext string) (client.Client, error) {
 	loading := clientcmd.NewDefaultClientConfigLoadingRules()
 	overrides := &clientcmd.ConfigOverrides{CurrentContext: kubeContext}
+
 	restCfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loading, overrides).ClientConfig()
 	if err != nil {
 		return nil, fmt.Errorf("building the kube client config: %w", err)
@@ -197,15 +201,17 @@ func applyManifests(ctx context.Context, k8sClient client.Client, namespace, man
 	}
 
 	obj := &unstructured.Unstructured{}
+
 	body, err := yaml.YAMLToJSON([]byte(manifests))
 	if err != nil {
 		return fmt.Errorf("converting the manifests to JSON: %w", err)
 	}
+
 	if err := json.Unmarshal(body, &obj.Object); err != nil {
 		return fmt.Errorf("parsing the manifests: %w", err)
 	}
 
-	err = k8sClient.Patch(ctx, obj, client.Apply, client.FieldOwner(providerFieldOwner), client.ForceOwnership)
+	err = k8sClient.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner(providerFieldOwner), client.ForceOwnership)
 	if err != nil {
 		return fmt.Errorf("applying the %s %s: %w", obj.GetKind(), obj.GetName(), err)
 	}

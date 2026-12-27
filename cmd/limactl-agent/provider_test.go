@@ -12,17 +12,20 @@ func kubeconfig(contexts []string, current string) string {
 	var b strings.Builder
 
 	b.WriteString("apiVersion: v1\nkind: Config\nclusters:\n")
+
 	for _, name := range contexts {
 		fmt.Fprintf(&b, "- name: %s\n  cluster:\n    server: https://api.%s.example.com\n", name, name)
 	}
 
 	b.WriteString("contexts:\n")
+
 	for _, name := range contexts {
 		fmt.Fprintf(&b, "- name: %s\n  context:\n    cluster: %s\n    user: %s\n", name, name, name)
 	}
 
 	fmt.Fprintf(&b, "current-context: %s\n", current)
 	b.WriteString("users:\n")
+
 	for _, name := range contexts {
 		fmt.Fprintf(&b, "- name: %s\n  user:\n    token: token\n", name)
 	}

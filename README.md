@@ -18,9 +18,11 @@ limactl-agent install --provider
 ```
 
 `limactl-agent install` registers the agent with the host service manager
-(autostart); `--provider` additionally applies the `lima-vars` Secret and
-the `InfrastructureProvider` CR. With the Cluster API Operator installed,
-the provider is then managed from OCI — no clusterctl involved:
+(autostart); `--provider` additionally scaffolds the `InfrastructureProvider`
+CR. With the Cluster API Operator installed, the provider is then managed
+from OCI — no clusterctl involved. The operator merges
+`spec.deployment.containers[].env` into the manager container, so the agent
+endpoint is part of the CR itself — no Secret, no variable substitution:
 
 ```yaml
 apiVersion: infrastructure.x-k8s.io/v1alpha2
@@ -31,28 +33,19 @@ spec:
   version: v0.2.0
   fetchConfig:
     oci: ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0
-  configSecret:
-    name: lima-vars
-    namespace: cali-system
-```
-
-The released components.yaml always ships the literal `${LIMA_AGENT_ENDPOINT}`
-placeholder — never a baked default. The `lima-vars` Secret is the single
-source of truth for the endpoint:
-
-```yaml
-apiVersion: v1
-kind: Secret
-metadata: {name: lima-vars, namespace: cali-system}
-stringData:
-  LIMA_AGENT_ENDPOINT: http://127.0.0.1:9785
+  deployment:
+    containers:
+      - name: manager
+        env:
+          - name: LIMA_AGENT_ENDPOINT
+            value: http://localhost:9785
 ```
 
 The released manager runs with `hostNetwork: true`, so
-`http://127.0.0.1:9785` reaches the host agent; without hostNetwork use an
-address the pods can route to (e.g. `http://host.docker.internal:9785` on
-Docker Desktop, the kind network gateway on Linux). Upgrade = bump
-`spec.version`.
+`http://localhost:9785` reaches the host agent. The bundle keeps a working
+default (`http://host.docker.internal:9785`), so a hand-written CR without
+env wiring still starts; `limactl-agent install --provider` always overrides
+it with the chosen host:port. Upgrade = bump `spec.version`.
 
 ## Getting started
 
