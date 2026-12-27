@@ -158,6 +158,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 			}
 
 			envVars := map[string]string{}
+
 			if qemuPath := resolveQemuPath(); qemuPath != "" {
 				log.Printf("using qemu: %s", qemuPath)
 				envVars["PATH"] = filepath.Dir(qemuPath) + ":" + os.Getenv("PATH")
