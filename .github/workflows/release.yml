@@ -55,9 +55,9 @@ jobs:
           repo_lc="${{ steps.version.outputs.repo_lc }}"
           echo "${GITHUB_TOKEN}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
           for tag in "${{ steps.version.outputs.version }}" latest; do
-            oras push "ghcr.io/${repo_lc}-provider-manifests:${tag}" \
-              _out/infrastructure-lima-*-metadata.yaml \
-              _out/infrastructure-lima-*-components.yaml
+            (cd _out && oras push "ghcr.io/${repo_lc}-provider-manifests:${tag}" \
+              infrastructure-lima-*-metadata.yaml \
+              infrastructure-lima-*-components.yaml)
           done
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
