@@ -59,6 +59,12 @@ type LimaClusterStatus struct {
 	// +optional
 	Initialization LimaClusterInitializationStatus `json:"initialization,omitempty,omitzero"`
 
+	// LoadBalancerAddress is the host-routable address of the load
+	// balancer instance, resolved from its Lima network leases. The
+	// controller's CONNECT proxy dials it for the cluster's endpoint.
+	// +optional
+	LoadBalancerAddress string `json:"loadBalancerAddress,omitempty"`
+
 	// Conditions is the list of conditions observed on the LimaCluster.
 	// +optional
 	// +listType=map

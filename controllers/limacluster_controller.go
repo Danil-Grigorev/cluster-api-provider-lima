@@ -21,7 +21,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
@@ -131,12 +133,6 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		return ctrl.Result{}, err
 	}
 
-	if limacluster.Spec.ControlPlaneEndpoint.Host != "" && limacluster.Spec.ControlPlaneEndpoint.Port != 0 {
-		setClusterReadyCondition(limacluster, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "The load balancer instance is running")
-		return ctrl.Result{}, nil
-	}
-
-	// Check the load balancer status; busy operations requeue via limactl.ErrBusy.
 	st, err := r.Lima.Status(ctx, lbName)
 	if errors.Is(err, limactl.ErrBusy) {
 		setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("Lima %q operation is in progress", st.Operation.Action))
@@ -167,6 +163,15 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("the load balancer instance %q holds no address on the %q network yet", lbName, name))
 
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
+	}
+
+	if addr, ok := lbAddress(st.NetworkIPs); ok {
+		limacluster.Status.LoadBalancerAddress = addr
+	}
+
+	if limacluster.Spec.ControlPlaneEndpoint.Host != "" && limacluster.Spec.ControlPlaneEndpoint.Port != 0 {
+		setClusterReadyCondition(limacluster, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "The load balancer instance is running")
+		return ctrl.Result{}, nil
 	}
 
 	// Publish the endpoint on the LimaCluster.
@@ -298,6 +303,21 @@ func lbNetworks(vmType *string, hostVMType string) []limatype.Network {
 	}
 
 	return networks
+}
+
+// lbAddress chooses a host-routable address for the load balancer from
+// its network leases: the vzNAT address when present, else the first
+// network in sorted order.
+func lbAddress(ips map[string]string) (string, bool) {
+	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
+		return ip, true
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(ips)) {
+		return ips[name], true
+	}
+
+	return "", false
 }
 
 // lbHostname returns the load balancer's guest DNS name.

@@ -154,6 +154,12 @@ spec:
                       provisioned.
                     type: boolean
                 type: object
+              loadBalancerAddress:
+                description: |-
+                  LoadBalancerAddress is the host-routable address of the load
+                  balancer instance, resolved from its Lima network leases. The
+                  controller's CONNECT proxy dials it for the cluster's endpoint.
+                type: string
             type: object
         type: object
     served: true

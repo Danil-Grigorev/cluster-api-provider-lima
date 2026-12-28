@@ -174,6 +174,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(conditions.IsTrue(limacluster, infrav1alpha1.ReadyCondition)).To(BeTrue())
 		Expect(limacluster.Status.Initialization.Provisioned).NotTo(BeNil())
 		Expect(*limacluster.Status.Initialization.Provisioned).To(BeTrue())
+		Expect(limacluster.Status.LoadBalancerAddress).To(Equal("192.168.104.2"))
 	})
 
 	It("keeps a user-set endpoint host and completes the port", func(ctx context.Context) {
@@ -233,6 +234,25 @@ var _ = Describe("lbHostname", func() {
 	It("returns the guest DNS name", func() {
 		Expect(lbHostname("default-test-cluster-lb")).
 			To(Equal("lima-default-test-cluster-lb.local"))
+	})
+})
+
+var _ = Describe("lbAddress", func() {
+	It("prefers the vzNAT address", func() {
+		ip, ok := lbAddress(map[string]string{"lima": "192.168.5.2", limactl.VZNATNetworkName: "192.168.105.2"})
+		Expect(ok).To(BeTrue())
+		Expect(ip).To(Equal("192.168.105.2"))
+	})
+
+	It("falls back to a named network when vzNAT is absent", func() {
+		ip, ok := lbAddress(map[string]string{"shared": "192.168.105.2"})
+		Expect(ok).To(BeTrue())
+		Expect(ip).To(Equal("192.168.105.2"))
+	})
+
+	It("reports no address for an empty network set", func() {
+		_, ok := lbAddress(map[string]string{})
+		Expect(ok).To(BeFalse())
 	})
 })
 
