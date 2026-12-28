@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	gproxy "github.com/elazarl/goproxy"
@@ -42,6 +43,9 @@ const DefaultProxyAddr = "127.0.0.1:9785"
 // DefaultProxyURL is the proxy URL stamped into workload kubeconfigs.
 const DefaultProxyURL = "http://127.0.0.1:9785"
 
+// DefaultCacheTTL is how long a resolved instance address stays cached.
+const DefaultCacheTTL = 30 * time.Second
+
 // ConnectProxy is a CONNECT-only HTTP proxy that tunnels to Lima
 // instances by the addresses recorded in LimaCluster and LimaMachine
 // status, so clients that cannot route to the VM networks can reach
@@ -49,6 +53,16 @@ const DefaultProxyURL = "http://127.0.0.1:9785"
 type ConnectProxy struct {
 	Client client.Client
 	Addr   string
+
+	cacheTTL time.Duration
+	cacheMu  sync.Mutex
+	cache    map[string]resolvedEntry
+}
+
+// resolvedEntry is a cached resolution of an instance name to an address.
+type resolvedEntry struct {
+	addr      string
+	expiresAt time.Time
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters,verbs=get;list;watch
@@ -106,7 +120,7 @@ func (p *ConnectProxy) newTunnelProxy() *gproxy.ProxyHttpServer {
 	proxy := gproxy.NewProxyHttpServer()
 	proxy.Logger = stdlog.New(os.Stderr, "", stdlog.LstdFlags)
 	proxy.OnRequest().HandleConnectFunc(func(target string, ctx *gproxy.ProxyCtx) (*gproxy.ConnectAction, string) {
-		addr, err := resolveConnectTarget(ctx.Req.Context(), p.Client, target)
+		addr, err := p.resolve(ctx.Req.Context(), target)
 		if err != nil {
 			return gproxy.RejectConnect, target
 		}
@@ -117,8 +131,9 @@ func (p *ConnectProxy) newTunnelProxy() *gproxy.ProxyHttpServer {
 	return proxy
 }
 
-// resolveConnectTarget maps a CONNECT target to a tunneled address.
-func resolveConnectTarget(ctx context.Context, k8s client.Client, target string) (string, error) {
+// resolve maps a CONNECT target to a tunneled address, caching resolved
+// addresses per instance name for cacheTTL.
+func (p *ConnectProxy) resolve(ctx context.Context, target string) (string, error) {
 	host, port, err := net.SplitHostPort(target)
 	if err != nil {
 		return "", err
@@ -130,19 +145,47 @@ func resolveConnectTarget(ctx context.Context, k8s client.Client, target string)
 
 	name := strings.TrimSuffix(host, ".local")
 
-	if addr, ok, err := lbAddressFromStatus(ctx, k8s, name); err != nil {
-		return "", err
-	} else if ok {
-		return net.JoinHostPort(addr, port), nil
+	p.cacheMu.Lock()
+	entry, cached := p.cache[name]
+	p.cacheMu.Unlock()
+
+	if cached && time.Now().Before(entry.expiresAt) {
+		return net.JoinHostPort(entry.addr, port), nil
 	}
 
-	if addr, ok, err := machineAddressFromStatus(ctx, k8s, name); err != nil {
+	addr, found, err := lookupAddress(ctx, p.Client, name)
+	if err != nil {
 		return "", err
-	} else if ok {
-		return net.JoinHostPort(addr, port), nil
 	}
 
-	return "", fmt.Errorf("no Lima instance %q in status", host)
+	if !found {
+		return "", fmt.Errorf("no Lima instance %q in status", host)
+	}
+
+	ttl := p.cacheTTL
+	if ttl <= 0 {
+		ttl = DefaultCacheTTL
+	}
+
+	p.cacheMu.Lock()
+	if p.cache == nil {
+		p.cache = map[string]resolvedEntry{}
+	}
+
+	p.cache[name] = resolvedEntry{addr: addr, expiresAt: time.Now().Add(ttl)}
+	p.cacheMu.Unlock()
+
+	return net.JoinHostPort(addr, port), nil
+}
+
+// lookupAddress resolves an instance name to a recorded address, preferring
+// the load balancer address of a LimaCluster over LimaMachine addresses.
+func lookupAddress(ctx context.Context, k8s client.Client, name string) (addr string, ok bool, err error) {
+	if addr, ok, err := lbAddressFromStatus(ctx, k8s, name); err != nil || ok {
+		return addr, ok, err
+	}
+
+	return machineAddressFromStatus(ctx, k8s, name)
 }
 
 // lbAddress returns the load balancer address recorded in the status of

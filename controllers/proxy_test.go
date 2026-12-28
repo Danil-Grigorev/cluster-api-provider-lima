@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -69,27 +70,27 @@ var _ = Describe("ConnectProxy", func() {
 	})
 
 	It("passes IP targets through", func(ctx context.Context) {
-		addr, err := resolveConnectTarget(ctx, p.Client, "192.168.1.5:6443")
+		addr, err := p.resolve(ctx, "192.168.1.5:6443")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(addr).To(Equal("192.168.1.5:6443"))
 	})
 
 	It("resolves the load balancer hostname from LimaCluster status", func(ctx context.Context) {
 		for _, host := range []string{"lima-default-test-cluster-lb.local", "lima-default-test-cluster-lb"} {
-			addr, err := resolveConnectTarget(ctx, p.Client, host+":6443")
+			addr, err := p.resolve(ctx, host+":6443")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(addr).To(Equal("192.168.105.2:6443"))
 		}
 	})
 
 	It("resolves machine hostnames from LimaMachine status", func(ctx context.Context) {
-		addr, err := resolveConnectTarget(ctx, p.Client, "lima-default-test-machine.local:6443")
+		addr, err := p.resolve(ctx, "lima-default-test-machine.local:6443")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(addr).To(Equal("192.168.105.10:6443"))
 	})
 
 	It("rejects unknown hosts", func(ctx context.Context) {
-		_, err := resolveConnectTarget(ctx, p.Client, "no-such-instance.local:6443")
+		_, err := p.resolve(ctx, "no-such-instance.local:6443")
 		Expect(err).To(HaveOccurred())
 	})
 
@@ -139,5 +140,47 @@ var _ = Describe("ConnectProxy", func() {
 		body, err := io.ReadAll(resp.Body)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(body)).To(Equal("hello"))
+	})
+
+	It("serves cached addresses until the TTL expires", func(ctx context.Context) {
+		p.cacheTTL = 100 * time.Millisecond
+
+		addr, err := p.resolve(ctx, "lima-default-test-machine.local:6443")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(addr).To(Equal("192.168.105.10:6443"))
+
+		machine := &infrav1alpha1.LimaMachine{}
+		Expect(p.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "test-machine"}, machine)).To(Succeed())
+		machine.Status.Addresses = []clusterv1.MachineAddress{
+			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.20"},
+		}
+		Expect(p.Client.Status().Update(ctx, machine)).To(Succeed())
+
+		addr, err = p.resolve(ctx, "lima-default-test-machine.local:6443")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(addr).To(Equal("192.168.105.10:6443"))
+
+		Eventually(func(g Gomega) string {
+			got, err := p.resolve(ctx, "lima-default-test-machine.local:6443")
+			g.Expect(err).NotTo(HaveOccurred())
+
+			return got
+		}).WithTimeout(2 * time.Second).WithPolling(20 * time.Millisecond).Should(Equal("192.168.105.20:6443"))
+	})
+
+	It("does not cache failures", func(ctx context.Context) {
+		_, err := p.resolve(ctx, "lima-default-late-machine.local:6443")
+		Expect(err).To(HaveOccurred())
+
+		machine := &infrav1alpha1.LimaMachine{ObjectMeta: metav1.ObjectMeta{Name: "late-machine", Namespace: "default"}}
+		Expect(p.Client.Create(ctx, machine)).To(Succeed())
+		machine.Status.Addresses = []clusterv1.MachineAddress{
+			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.30"},
+		}
+		Expect(p.Client.Status().Update(ctx, machine)).To(Succeed())
+
+		addr, err := p.resolve(ctx, "lima-default-late-machine.local:6443")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(addr).To(Equal("192.168.105.30:6443"))
 	})
 })
