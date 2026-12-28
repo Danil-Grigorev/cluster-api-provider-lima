@@ -130,8 +130,6 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		return ctrl.Result{}, err
 	}
 
-	r.cacheMachineAddresses(machines)
-
 	// Render the load balancer config from the cluster's machines.
 	config, err := r.lbConfig(machines)
 	if err != nil {
@@ -244,18 +242,6 @@ func (r *LimaClusterReconciler) clusterMachines(ctx context.Context, cluster *cl
 	return machines, nil
 }
 
-// cacheMachineAddresses records the machine addresses the CONNECT proxy tunnels to.
-func (r *LimaClusterReconciler) cacheMachineAddresses(machines *infrav1alpha1.LimaMachineList) {
-	for _, machine := range machines.Items {
-		for _, addr := range machine.Status.Addresses {
-			if addr.Type == clusterv1.MachineInternalIP {
-				r.AddressCache.Set(hostname.FromInstName(InstanceName(&machine)), addr.Address)
-				break
-			}
-		}
-	}
-}
-
 // lbConfig renders the HAProxy config fronting the cluster's kube-apiservers.
 func (r *LimaClusterReconciler) lbConfig(machines *infrav1alpha1.LimaMachineList) (string, error) {
 	backends := []lbBackend{}
@@ -355,13 +341,8 @@ func lbHostname(lbName string) string {
 
 // publishControlPlaneEndpoint publishes the endpoint on the LimaCluster, keeping user-set values.
 func publishControlPlaneEndpoint(limacluster *infrav1alpha1.LimaCluster, host string) {
-	if limacluster.Spec.ControlPlaneEndpoint.Host == "" {
-		limacluster.Spec.ControlPlaneEndpoint.Host = host
-	}
-
-	if limacluster.Spec.ControlPlaneEndpoint.Port == 0 {
-		limacluster.Spec.ControlPlaneEndpoint.Port = lbPort
-	}
+	limacluster.Spec.ControlPlaneEndpoint.Host = cmp.Or(limacluster.Spec.ControlPlaneEndpoint.Host, host)
+	limacluster.Spec.ControlPlaneEndpoint.Port = cmp.Or(limacluster.Spec.ControlPlaneEndpoint.Port, lbPort)
 }
 
 // setClusterReadyCondition sets the Ready condition and mirrors it into Status.Initialization.Provisioned.

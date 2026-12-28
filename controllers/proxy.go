@@ -17,6 +17,7 @@ limitations under the License.
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -79,10 +80,7 @@ type ConnectProxy struct {
 
 // Start serves the CONNECT proxy until ctx is done.
 func (p *ConnectProxy) Start(ctx context.Context) error {
-	addr := p.Addr
-	if addr == "" {
-		addr = DefaultProxyAddr
-	}
+	addr := cmp.Or(p.Addr, DefaultProxyAddr)
 
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {

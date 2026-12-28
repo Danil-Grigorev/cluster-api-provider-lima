@@ -151,11 +151,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(lima.lbConfig).To(ContainSubstring("server test-machine 192.168.105.10:6443 weight 1 check check-ssl verify none"))
 		Expect(lima.lbConfig).NotTo(ContainSubstring("test-worker"))
 
-		addr, ok := r.AddressCache.Get("lima-default-test-machine")
-		Expect(ok).To(BeTrue())
-		Expect(addr).To(Equal("192.168.105.10"))
-
-		_, ok = r.AddressCache.Get("lima-default-test-worker")
+		_, ok := r.AddressCache.Get("lima-default-test-machine")
 		Expect(ok).To(BeFalse())
 	})
 
