@@ -92,7 +92,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 			WithStatusSubresource(limacluster, &infrav1alpha1.LimaMachine{}).
 			Build()
 		lima = &fakeLimaClient{}
-		r = &LimaClusterReconciler{Client: k8s, Scheme: scheme, Lima: NewLimaClient(lima)}
+		r = &LimaClusterReconciler{Client: k8s, Scheme: scheme, Lima: NewLimaClient(lima), AddressCache: NewAddressCache()}
 	})
 
 	It("creates the load balancer instance with the host-access network", func(ctx context.Context) {
@@ -150,6 +150,13 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lima.lbConfig).To(ContainSubstring("server test-machine 192.168.105.10:6443 weight 1 check check-ssl verify none"))
 		Expect(lima.lbConfig).NotTo(ContainSubstring("test-worker"))
+
+		addr, ok := r.AddressCache.Get("lima-default-test-machine")
+		Expect(ok).To(BeTrue())
+		Expect(addr).To(Equal("192.168.105.10"))
+
+		_, ok = r.AddressCache.Get("lima-default-test-worker")
+		Expect(ok).To(BeFalse())
 	})
 
 	It("publishes the guest DNS name as the endpoint", func(ctx context.Context) {
@@ -175,6 +182,10 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(limacluster.Status.Initialization.Provisioned).NotTo(BeNil())
 		Expect(*limacluster.Status.Initialization.Provisioned).To(BeTrue())
 		Expect(limacluster.Status.LoadBalancerAddress).To(Equal("192.168.104.2"))
+
+		addr, ok := r.AddressCache.Get("lima-" + lbInstanceName)
+		Expect(ok).To(BeTrue())
+		Expect(addr).To(Equal("192.168.104.2"))
 	})
 
 	It("keeps a user-set endpoint host and completes the port", func(ctx context.Context) {

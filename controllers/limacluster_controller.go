@@ -64,6 +64,8 @@ type LimaClusterReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 	Lima   *LimaClient
+	// AddressCache records the addresses the CONNECT proxy tunnels to.
+	AddressCache *AddressCache
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters,verbs=get;list;watch;create;update;patch;delete
@@ -122,8 +124,16 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 	}
 
 	lbName := LBInstanceName(limacluster)
+
+	machines, err := r.clusterMachines(ctx, cluster)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	r.cacheMachineAddresses(machines)
+
 	// Render the load balancer config from the cluster's machines.
-	config, err := r.lbConfig(ctx, cluster)
+	config, err := r.lbConfig(machines)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -167,6 +177,7 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 
 	if addr, ok := lbAddress(st.NetworkIPs); ok {
 		limacluster.Status.LoadBalancerAddress = addr
+		r.AddressCache.Set(hostname.FromInstName(lbName), addr)
 	}
 
 	if limacluster.Spec.ControlPlaneEndpoint.Host != "" && limacluster.Spec.ControlPlaneEndpoint.Port != 0 {
@@ -217,8 +228,8 @@ func LBInstanceName(limacluster *infrav1alpha1.LimaCluster) string {
 	return limactl.SanitizeInstanceName(limacluster.Namespace, limacluster.Name+"-lb")
 }
 
-// lbConfig renders the HAProxy config fronting the cluster's kube-apiservers.
-func (r *LimaClusterReconciler) lbConfig(ctx context.Context, cluster *clusterv1.Cluster) (string, error) {
+// clusterMachines lists the control plane machines of the cluster.
+func (r *LimaClusterReconciler) clusterMachines(ctx context.Context, cluster *clusterv1.Cluster) (*infrav1alpha1.LimaMachineList, error) {
 	machines := &infrav1alpha1.LimaMachineList{}
 	if err := r.List(ctx, machines,
 		client.InNamespace(cluster.Namespace),
@@ -227,9 +238,26 @@ func (r *LimaClusterReconciler) lbConfig(ctx context.Context, cluster *clusterv1
 			clusterv1.MachineControlPlaneLabel: "",
 		},
 	); err != nil {
-		return "", fmt.Errorf("failed to list the cluster machines: %w", err)
+		return nil, fmt.Errorf("failed to list the cluster machines: %w", err)
 	}
 
+	return machines, nil
+}
+
+// cacheMachineAddresses records the machine addresses the CONNECT proxy tunnels to.
+func (r *LimaClusterReconciler) cacheMachineAddresses(machines *infrav1alpha1.LimaMachineList) {
+	for _, machine := range machines.Items {
+		for _, addr := range machine.Status.Addresses {
+			if addr.Type == clusterv1.MachineInternalIP {
+				r.AddressCache.Set(hostname.FromInstName(InstanceName(&machine)), addr.Address)
+				break
+			}
+		}
+	}
+}
+
+// lbConfig renders the HAProxy config fronting the cluster's kube-apiservers.
+func (r *LimaClusterReconciler) lbConfig(machines *infrav1alpha1.LimaMachineList) (string, error) {
 	backends := []lbBackend{}
 
 	for _, limamachine := range machines.Items {

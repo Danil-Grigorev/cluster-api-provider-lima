@@ -168,10 +168,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	addressCache := controllers.NewAddressCache()
+
 	if err = (&controllers.LimaClusterReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Lima:   controllers.NewLimaClient(limaClient),
+		Client:       mgr.GetClient(),
+		Scheme:       mgr.GetScheme(),
+		Lima:         controllers.NewLimaClient(limaClient),
+		AddressCache: addressCache,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaCluster")
 		os.Exit(1)
@@ -203,13 +206,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	proxyClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
-	if err != nil {
-		setupLog.Error(err, "unable to create proxy client")
-		os.Exit(1)
-	}
-
-	if err := mgr.Add(&controllers.ConnectProxy{Client: proxyClient, Addr: proxyAddr}); err != nil {
+	if err := mgr.Add(&controllers.ConnectProxy{Addresses: addressCache, Addr: proxyAddr}); err != nil {
 		setupLog.Error(err, "unable to add CONNECT proxy")
 		os.Exit(1)
 	}
