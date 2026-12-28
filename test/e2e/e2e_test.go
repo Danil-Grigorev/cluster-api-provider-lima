@@ -1,29 +1,5 @@
 //go:build e2e
 
-// Package e2e runs the provider against a deployed cluster: it applies
-// the examples/cluster.yaml template (one control-plane machine and one
-// worker machine), waits for the stack to reach the furthest state the
-// current implementation can reach, then tears it all down. Run with
-// "make e2e" (requires "make deploy" first).
-//
-// The reachable frontier with the current implementation:
-//   - the LimaCluster provisions the load balancer instance and publishes
-//     the control plane endpoint, which the core Cluster controller bubbles
-//     up, so the Cluster reaches the Provisioned phase,
-//   - the Cluster reaches the Available condition and all its Machines
-//     are Ready,
-//   - the control-plane and worker LimaMachines are Ready with their Lima
-//     instances running on the host, and the machine status carries the
-//     host-access network IP and the hostname as addresses,
-//   - the workload kubeconfig secret carries the controller proxy URL,
-//     which lets the CAPI controllers reach the workload API through the
-//     controller's CONNECT proxy,
-//   - the host reaches the workload API directly over the load
-//     balancer's .local address through the proxy-free kubeconfig
-//     sibling.
-//   - the workers are scaled up to two replicas and back down to one,
-//   - the control plane is scaled up to three replicas and back down
-//     to one, with the cluster staying available throughout.
 package e2e
 
 import (
@@ -69,34 +45,16 @@ const (
 	controllerName = "controller-manager"
 	controllerNS   = "cali-system"
 
-	// instancePrefix is the prefix of every Lima instance this cluster
-	// creates: instances are named <namespace>-<object name>.
 	instancePrefix = namespace + "-" + clusterName + "-"
 
-	// Budgets keep the whole suite within a bounded window, leaving headroom
-	// for the cold-run image download, boot and dnf install.
-	provisionTimeout = 8 * time.Minute
-	// Worker machines are gated on the control plane being initialized
-	// before their instance starts, and their boot scripts install
-	// kubelet/kubeadm and run kubeadm join. The chain (load balancer,
-	// control plane, CAPI node detection, worker join) can take several
-	// minutes on an emulated CI runner, so the budget covers all of
-	// it plus the rollout accounting on top of the provision budget.
-	availableTimeout = 20 * time.Minute
-	// Scaling reuses the cached base image, but new instances still
-	// boot and join; on emulated CI runners (qemu without KVM) the KCP
-	// controller and machine creation can take several minutes, so the
-	// budget covers the scaled-out machines plus that slack.
-	scaleTimeout    = 15 * time.Minute
-	deleteTimeout   = 12*time.Minute + 30*time.Second
-	leftoverTimeout = 11 * time.Minute
-	// leftoverDeleteTimeout bounds the wait for a leftover of a previous run to disappear.
+	provisionTimeout      = 8 * time.Minute
+	availableTimeout      = 20 * time.Minute
+	scaleTimeout          = 15 * time.Minute
+	deleteTimeout         = 12*time.Minute + 30*time.Second
+	leftoverTimeout       = 11 * time.Minute
 	leftoverDeleteTimeout = 2 * time.Minute
 	pollInterval          = 3 * time.Second
-	// clusterctlConfigPath satisfies the framework input validation; the
-	// path is only read when an artifact folder is configured for
-	// deletion-timeout dumps, which this suite does not use.
-	clusterctlConfigPath = os.DevNull
+	clusterctlConfigPath  = os.DevNull
 )
 
 var (
@@ -108,9 +66,6 @@ var (
 func TestE2E(t *testing.T) {
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 
-	// The CAPI test framework's default schemes cover the built-in groups
-	// (appsv1, corev1, ...) and clusterv1 the contract needs; the provider
-	// scheme is added on top.
 	framework.TryAddDefaultSchemes(scheme)
 	utilruntime.Must(infrav1alpha1.AddToScheme(scheme))
 	RegisterFailHandler(Fail)
@@ -181,8 +136,6 @@ var _ = Describe("examples/cluster.yaml", func() {
 	})
 })
 
-// applyTemplate creates every object of examples/cluster.yaml, deleting
-// and recreating leftovers of a previous run.
 func applyTemplate(ctx SpecContext) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "cluster.yaml"))
 	if err != nil {
@@ -197,7 +150,6 @@ func applyTemplate(ctx SpecContext) {
 	}
 }
 
-// createObject creates obj, deleting and recreating a leftover of the same name from a previous run.
 func createObject(ctx SpecContext, obj *unstructured.Unstructured) {
 	err := k8s.Create(ctx, obj)
 	if err == nil {
@@ -219,10 +171,6 @@ func createObject(ctx SpecContext, obj *unstructured.Unstructured) {
 	Expect(k8s.Create(ctx, obj)).To(Succeed(), "recreating %s", name)
 }
 
-// deleteAndWaitForCluster deletes the example Cluster and waits until
-// the Cluster object is gone; a missing Cluster is not an error. Owner
-// references set by the CAPI controllers remove everything else the
-// cluster created, including the Lima machines.
 func deleteAndWaitForCluster(ctx SpecContext) {
 	cluster := &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: namespace}}
 	if err := k8s.Delete(ctx, cluster); err != nil && !errors.IsNotFound(err) {
@@ -235,8 +183,6 @@ func deleteAndWaitForCluster(ctx SpecContext) {
 	}, deleteTimeout, pollInterval)
 }
 
-// waitForHostClean waits until no Lima instance of the example cluster
-// is left on the host.
 func waitForHostClean(ctx SpecContext) {
 	Eventually(func() (string, error) {
 		out, err := exec.Command("limactl", "list", "--quiet").CombinedOutput()
@@ -256,8 +202,6 @@ func waitForHostClean(ctx SpecContext) {
 	}).WithContext(ctx).WithTimeout(leftoverTimeout).WithPolling(pollInterval).Should(BeEmpty(), "host is not clean after cluster deletion")
 }
 
-// waitClusterReady waits for every Machine of the cluster to have a
-// Ready node in the workload cluster.
 func waitClusterReady(ctx SpecContext, timeout time.Duration) {
 	framework.WaitForClusterMachinesReady(ctx, framework.WaitForClusterMachinesReadyInput{
 		GetLister:  k8s,
@@ -266,14 +210,10 @@ func waitClusterReady(ctx SpecContext, timeout time.Duration) {
 	}, timeout, pollInterval)
 }
 
-// workloadClient returns a client for the workload cluster API reached
-// directly from the host over the load balancer's .local address.
 func workloadClient(ctx SpecContext) client.Client {
 	return workloadKubeconfigClient(workloadRestConfig(ctx))
 }
 
-// workloadRestConfig loads the proxy-free workload kubeconfig secret and
-// builds a rest config from it.
 func workloadRestConfig(ctx SpecContext) *rest.Config {
 	secret := &corev1.Secret{}
 	Eventually(func() error {
@@ -292,16 +232,12 @@ func workloadRestConfig(ctx SpecContext) *rest.Config {
 	return restConfig
 }
 
-// workloadKubeconfigClient builds a workload cluster client from restConfig.
 func workloadKubeconfigClient(restConfig *rest.Config) client.Client {
 	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
 	Expect(err).To(Succeed(), "creating the workload cluster client")
 	return workload
 }
 
-// waitNoProxyAccess verifies that the host reaches the workload API
-// directly through the proxy-free kubeconfig, over the load balancer's
-// .local address.
 func waitNoProxyAccess(ctx SpecContext) {
 	restConfig := workloadRestConfig(ctx)
 	Expect(restConfig.Proxy).To(BeNil(), "the proxy-free kubeconfig must not carry a proxy URL")
@@ -314,8 +250,6 @@ func waitNoProxyAccess(ctx SpecContext) {
 	}).WithContext(ctx).WithTimeout(provisionTimeout).WithPolling(pollInterval).Should(Succeed(), "the host cannot reach the workload API at %s", restConfig.Host)
 }
 
-// scaleControlPlaneAndWait scales the control plane through the cluster
-// topology and waits for the control plane machines to exist and be ready.
 func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 	cluster := framework.GetClusterByName(ctx, framework.GetClusterByNameInput{
 		Getter:    k8s,
@@ -348,9 +282,6 @@ func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 	waitClusterReady(ctx, scaleTimeout)
 }
 
-// scaleWorkersAndWait scales the worker machine deployments through the
-// cluster topology and waits for the cluster to converge on the new
-// replica count.
 func scaleWorkersAndWait(ctx SpecContext, replicas int32) {
 	cluster := framework.GetClusterByName(ctx, framework.GetClusterByNameInput{
 		Getter:    k8s,
@@ -370,9 +301,6 @@ func scaleWorkersAndWait(ctx SpecContext, replicas int32) {
 
 const collectionTimeout = 20 * time.Minute
 
-// The ReportAfterEach hook collects load balancer diagnostics and
-// crust-gather archives of the management and workload clusters when the
-// spec failed.
 var _ = ReportAfterEach(func(report SpecReport) {
 	if !report.Failed() || k8s == nil {
 		return
@@ -388,9 +316,6 @@ var _ = ReportAfterEach(func(report SpecReport) {
 	helpers.RunChildArchiveCollection(ctx, namespace, clusterName)
 })
 
-// diagnosticsLBInstanceName resolves the load balancer instance name for
-// the diagnostics dump: from the LimaCluster when it exists, from a host
-// scan of leftover instances otherwise.
 func diagnosticsLBInstanceName() string {
 	cluster := &clusterv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: clusterName}}
 	if err := k8s.Get(context.Background(), client.ObjectKeyFromObject(cluster), cluster); err == nil {

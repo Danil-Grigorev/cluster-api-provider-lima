@@ -21,8 +21,7 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
-// LimaCluster is the Schema for the limaclusters API, a minimal
-// infrastructure cluster object.
+// LimaCluster is the Schema for the limaclusters API.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:path=limaclusters,scope=Namespaced,shortName=lcl
@@ -39,14 +38,11 @@ type LimaCluster struct {
 
 // LimaClusterSpec defines the desired state of LimaCluster.
 type LimaClusterSpec struct {
-	// ControlPlaneEndpoint is the endpoint used to communicate with
-	// the control plane. The core Cluster controller sets it up
-	// to Cluster.spec.controlPlaneEndpoint, if it is unset.
+	// ControlPlaneEndpoint is the endpoint used to communicate with the control plane.
 	// +optional
 	ControlPlaneEndpoint clusterv1.APIEndpoint `json:"controlPlaneEndpoint,omitempty,omitzero"`
 
-	// VMType is the virtualization backend of the cluster's load
-	// balancer instance; defaults to the host's default.
+	// VMType is the virtualization backend of the load balancer instance; defaults to the host's default.
 	// +optional
 	// +kubebuilder:validation:Enum:=qemu;vz
 	VMType *string `json:"vmType,omitempty"`
@@ -54,14 +50,11 @@ type LimaClusterSpec struct {
 
 // LimaClusterStatus defines the observed state of LimaCluster.
 type LimaClusterStatus struct {
-	// Initialization contains attributes describing the initialization
-	// of the LimaCluster.
+	// Initialization contains the initialization attributes of the LimaCluster.
 	// +optional
 	Initialization LimaClusterInitializationStatus `json:"initialization,omitempty,omitzero"`
 
-	// LoadBalancerAddress is the host-routable address of the load
-	// balancer instance, resolved from its Lima network leases. The
-	// controller's CONNECT proxy dials it for the cluster's endpoint.
+	// LoadBalancerAddress is the host-routable address of the load balancer instance.
 	// +optional
 	LoadBalancerAddress string `json:"loadBalancerAddress,omitempty"`
 
@@ -72,8 +65,7 @@ type LimaClusterStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// LimaClusterInitializationStatus defines the initialization attributes
-// of a LimaCluster.
+// LimaClusterInitializationStatus defines the initialization attributes of a LimaCluster.
 type LimaClusterInitializationStatus struct {
 	// Provisioned is true when the LimaCluster has been provisioned.
 	// +optional

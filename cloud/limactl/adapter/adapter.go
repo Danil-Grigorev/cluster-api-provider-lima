@@ -14,9 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package adapter provides the limactl.Client implementation used by
-// Package adapter implements limactl.Client by talking to the
-// host-side limactl-agent (cmd/limactl-agent) over HTTP.
+// Package adapter implements limactl.Client via the host-side limactl-agent over HTTP.
 package adapter
 
 import (
@@ -39,12 +37,9 @@ type Adapter struct {
 	http *http.Client
 }
 
-// Compile-time check.
 var _ limactl.Client = &Adapter{}
 
-// New returns an Adapter for the given HTTP endpoint. The agent has no
-// authentication: like the Docker daemon socket, being able to connect
-// to it is the only requirement.
+// New returns an Adapter for the given HTTP endpoint.
 func New(endpoint string) *Adapter {
 	return &Adapter{
 		http: &http.Client{Timeout: 30 * time.Second},
@@ -52,9 +47,7 @@ func New(endpoint string) *Adapter {
 	}
 }
 
-// NewSocket returns an Adapter that dials the agent over the Unix
-// domain socket at the given path. The base URL is a placeholder: only
-// the request path is used, the transport always dials the socket.
+// NewSocket returns an Adapter that dials the agent over the Unix socket at the given path.
 func NewSocket(socketPath string) *Adapter {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -74,8 +67,7 @@ func (a *Adapter) Healthz(ctx context.Context) error {
 	return a.do(ctx, http.MethodGet, "/healthz", nil, nil, http.StatusOK)
 }
 
-// Start issues a start operation for the instance name; ErrBusy if one
-// is already in flight.
+// Start issues a start operation for the named instance.
 func (a *Adapter) Start(ctx context.Context, name string, req limactl.StartRequest) error {
 	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/start", req, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to start lima instance %q: %w", name, err)
@@ -84,8 +76,7 @@ func (a *Adapter) Start(ctx context.Context, name string, req limactl.StartReque
 	return nil
 }
 
-// Prepare issues a prepare operation for the instance name; ErrBusy if
-// one is already in flight.
+// Prepare issues a prepare operation for the named instance.
 func (a *Adapter) Prepare(ctx context.Context, name string, req limactl.StartRequest) error {
 	if err := a.do(ctx, http.MethodPost, "/v1/instances/"+name+"/prepare", req, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to prepare lima instance %q: %w", name, err)
@@ -94,8 +85,7 @@ func (a *Adapter) Prepare(ctx context.Context, name string, req limactl.StartReq
 	return nil
 }
 
-// Delete issues a delete operation for the instance; ErrBusy if one is
-// already in flight, ErrNotFound if the instance does not exist.
+// Delete issues a delete operation for the named instance.
 func (a *Adapter) Delete(ctx context.Context, name string) error {
 	if err := a.do(ctx, http.MethodDelete, "/v1/instances/"+name, nil, nil, http.StatusAccepted); err != nil {
 		return fmt.Errorf("failed to delete lima instance %q: %w", name, err)
@@ -104,8 +94,7 @@ func (a *Adapter) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-// WriteLBConfig writes the load balancer config of the instance into its
-// host-side mount directory.
+// WriteLBConfig writes the load balancer config into the instance's host-side mount directory.
 func (a *Adapter) WriteLBConfig(ctx context.Context, name, config string) error {
 	if err := a.do(ctx, http.MethodPut, "/v1/instances/"+name+"/lb-config", limactl.LBConfigRequest{Config: config}, nil, http.StatusNoContent); err != nil {
 		return fmt.Errorf("failed to write the load balancer config of lima instance %q: %w", name, err)
@@ -114,8 +103,7 @@ func (a *Adapter) WriteLBConfig(ctx context.Context, name, config string) error 
 	return nil
 }
 
-// GetStatus returns the instance status, including any operation in
-// flight.
+// GetStatus returns the instance status, including any operation in flight.
 func (a *Adapter) GetStatus(ctx context.Context, name string) (*limactl.InstanceStatus, error) {
 	var st limactl.InstanceStatus
 	if err := a.do(ctx, http.MethodGet, "/v1/instances/"+name, nil, &st, http.StatusOK); err != nil {
@@ -135,8 +123,6 @@ func (a *Adapter) HostDefaults(ctx context.Context) (*limactl.HostDefaults, erro
 	return &d, nil
 }
 
-// do performs a request against the agent; a 409 response maps to
-// limactl.ErrBusy and a 404 response maps to limactl.ErrNotFound.
 func (a *Adapter) do(ctx context.Context, method, path string, in, out any, want int) error {
 	var body io.Reader
 

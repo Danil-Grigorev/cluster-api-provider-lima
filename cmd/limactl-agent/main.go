@@ -1,25 +1,19 @@
-// limactl-agent is a host-side HTTP API that manages Lima instances on
-// behalf of an in-cluster controller, using Lima's Go packages.
-//
-// API:
-//
-//	GET    /healthz                          -> liveness probe
-//	GET    /v1/instances/{name}               -> instance status, plus any operation in progress
-//	POST   /v1/instances/{name}/start         -> create+start (body limactl.StartRequest)
-//	POST   /v1/instances/{name}/prepare       -> create+download cache+delete, no boot (body limactl.StartRequest)
-//	DELETE /v1/instances/{name}                -> delete
-//	GET    /v1/host                            -> Lima built-in defaults derived from the host
-//
-// Start, prepare and delete are asynchronous: they return 202 and run in
-// the background, one operation per instance at a time.
-//
-// Usage:
-//
-//	limactl-agent             run the daemon in the foreground
-//	limactl-agent install     register the daemon with the host service manager;
-//	                         bakes the resolved limactl path into the unit;
-//	                         --provider also scaffolds the provider CR
-//	limactl-agent uninstall   remove the registration from the host service manager
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package main
 
 import (
@@ -60,12 +54,9 @@ import (
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
 
-// lbProvisionScript installs HAProxy into the guest.
-//
 //go:embed scripts/lb-provision.sh
 var lbProvisionScript string
 
-// operation identifies a background operation of an instance.
 type operation string
 
 const (
@@ -74,10 +65,8 @@ const (
 	opDelete  operation = "delete"
 )
 
-// preempt reports whether the operation cancels an in-flight one.
 func (o operation) preempt() bool { return o == opDelete }
 
-// trackedOp is an in-flight operation with the handles needed to preempt it.
 type trackedOp struct {
 	op     *limactl.Operation
 	cancel context.CancelFunc
@@ -103,8 +92,7 @@ func main() {
 	}
 }
 
-// removeStaleSocket removes a socket path left by a dead agent, but
-// leaves a live listener untouched.
+// removeStaleSocket removes a socket path left by a dead agent, but leaves a live listener untouched.
 func removeStaleSocket(path string) {
 	conn, err := (&net.Dialer{}).Dial("unix", path)
 	if err == nil {
@@ -121,8 +109,6 @@ func runDaemon(flags *daemonFlags) error {
 		log.Fatalf("limactl not found: %v", err)
 	}
 
-	// Lima resolves templates and the guest agent relative to the running
-	// executable; point its resolution at limactl's installation.
 	usrlocal.ExecutableViaArgs0 = func() (string, error) { return path, nil }
 
 	a := &agent{binary: path, opTimeout: flags.opTimeout, ops: map[string]*trackedOp{}}
@@ -179,13 +165,10 @@ func runDaemon(flags *daemonFlags) error {
 	return nil
 }
 
-// host returns the Lima built-in defaults derived from this host.
 func (a *agent) host(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, hostDefaults())
 }
 
-// hostDefaults mirrors Lima's built-in defaults (pkg/limayaml): CPU count
-// capped at 4, memory capped at half the host memory and 4GiB.
 func hostDefaults() limactl.HostDefaults {
 	return limactl.HostDefaults{
 		CPUs:        min(int64(runtime.NumCPU()), 4),
@@ -224,7 +207,7 @@ func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 	if op := a.ops[name]; op != nil {
 		resp.Operation = op.op
 	}
-	// Encode under the lock: the background goroutine mutates the operation.
+
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -249,8 +232,6 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// prepare creates the instance, downloads its base images into the
-// global Lima cache, and deletes the instance again without booting it.
 func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 
@@ -280,8 +261,6 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// lbConfig writes the load balancer config into the host-side mount
-// directory of the instance.
 func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if name == "" || filepath.Base(name) != name {
@@ -310,7 +289,6 @@ func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// createInstance materializes a new instance from a template, applying the CPUs/memory/disk overrides as yq expressions.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
 	var tmpl *limatmpl.Template
 
@@ -392,8 +370,6 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	return instance.Create(ctx, name, config, false)
 }
 
-// resolveNetworkIPs maps each Lima network the instance is attached to
-// (named networks and vzNAT) the IP leased to it on that network.
 func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string]string, error) {
 	cfg, err := networks.LoadConfig()
 	if err != nil {
@@ -417,8 +393,6 @@ func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string
 	return ips, nil
 }
 
-// networkAddress resolves the name and the leased address of one Lima
-// network entry of the instance.
 func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Network, instMAC string) (name, ip string, ok bool) {
 	switch {
 	case nw.Lima != "":
@@ -432,7 +406,6 @@ func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Networ
 	return "", "", false
 }
 
-// networkIP resolves the IP leased to one of the instance's MAC addresses.
 func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC string) (string, bool) {
 	if isUsernet, err := cfg.Usernet(name); err == nil && !isUsernet {
 		mac := cmp.Or(nwMAC, instMAC)
@@ -457,9 +430,6 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 	return "", false
 }
 
-// managedNetworkIP reads the dnsmasq lease file that the managed network's
-// privileged helper keeps under its varRun directory. Each lease line reads
-// "<end-timestamp> <mac> <ip> <hostname> <*|client-id>".
 func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	leaseFile := filepath.Join(cfg.Paths.VarRun, fmt.Sprintf("%s_%s.leases", name, networks.LimaPrivilegedNet))
 
@@ -484,8 +454,6 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	return "", false
 }
 
-// macEqual compares two MAC addresses, tolerating case and zero-padding
-// differences in their textual representation.
 func macEqual(a, b string) bool {
 	ha, err := parseMAC(a)
 	if err != nil {
@@ -497,8 +465,6 @@ func macEqual(a, b string) bool {
 	return err == nil && bytes.Equal(ha, hb)
 }
 
-// parseMAC parses a MAC address, zero-padding single-digit octets as
-// written by macOS dhcpd before handing the address to net.ParseMAC.
 func parseMAC(mac string) (net.HardwareAddr, error) {
 	hw, err := net.ParseMAC(mac)
 	if err == nil {
@@ -522,11 +488,8 @@ func parseMAC(mac string) (net.HardwareAddr, error) {
 	return net.ParseMAC(strings.Join(padded, ":"))
 }
 
-// dhcpdLeasesFile is the system DHCP lease file in macOS.
 const dhcpdLeasesFile = "/var/db/dhcpd_leases"
 
-// systemDHCPNetworkIP resolves the address leased to the given MAC in the
-// macOS system DHCP lease file.
 func systemDHCPNetworkIP(mac string) (string, bool) {
 	b, err := os.ReadFile(dhcpdLeasesFile)
 	if err != nil {
@@ -535,7 +498,6 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 
 	for _, record := range strings.Split(string(b), "}") {
 		rec := parseDHCPRecord(record)
-		// Skip leases whose expiry has passed; keep entries without a readable expiry.
 		if ts, err := strconv.ParseInt(strings.TrimPrefix(rec.expiry, "0x"), 16, 64); err == nil && ts < time.Now().Unix() {
 			continue
 		}
@@ -550,14 +512,12 @@ func systemDHCPNetworkIP(mac string) (string, bool) {
 	return "", false
 }
 
-// dhcpRecord is one lease entry of the system DHCP lease file.
 type dhcpRecord struct {
 	ip     string
 	mac    string
 	expiry string
 }
 
-// parseDHCPRecord extracts the lease fields from one brace-delimited record.
 func parseDHCPRecord(record string) dhcpRecord {
 	rec := dhcpRecord{}
 
@@ -583,8 +543,6 @@ func parseDHCPRecord(record string) dhcpRecord {
 	return rec
 }
 
-// limactlStart runs limactl start for the instance and waits until it is
-// ready.
 func (a *agent) limactlStart(ctx context.Context, name string) error {
 	cmd := exec.CommandContext(ctx, a.binary, "start", "--timeout="+a.opTimeout.String(), name)
 	cmd.Stdout = os.Stdout
@@ -632,8 +590,6 @@ func (a *agent) del(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// launch runs an operation in the background, one per instance at a time.
-// Preempting operations cancel and await a running operation first.
 func (a *agent) launch(w http.ResponseWriter, name string, op operation, run func(context.Context) error) {
 	a.mu.Lock()
 	prev := a.ops[name]
@@ -680,7 +636,6 @@ func (a *agent) launch(w http.ResponseWriter, name string, op operation, run fun
 	}()
 }
 
-// awaitPrev waits for the previous operation to finish; a nil or closed channel returns immediately.
 func awaitPrev(ctx context.Context, prevDone <-chan struct{}) error {
 	if prevDone == nil {
 		return nil
@@ -694,7 +649,6 @@ func awaitPrev(ctx context.Context, prevDone <-chan struct{}) error {
 	}
 }
 
-// finish records the outcome of an operation.
 func (a *agent) finish(name string, tracked *trackedOp, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

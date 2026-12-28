@@ -38,8 +38,7 @@ const DefaultProxyAddr = "0.0.0.0:9785"
 // DefaultProxyURL is the proxy URL stamped into workload kubeconfigs.
 const DefaultProxyURL = "http://controller-manager.cali-system.svc:9785"
 
-// AddressCache maps Lima instance hostnames to the addresses the CONNECT
-// proxy tunnels to. The LimaCluster reconciler populates it.
+// AddressCache maps Lima instance hostnames to the addresses the CONNECT proxy tunnels to.
 type AddressCache struct {
 	mu    sync.RWMutex
 	addrs map[string]string
@@ -68,10 +67,7 @@ func (c *AddressCache) Get(name string) (string, bool) {
 	return addr, ok
 }
 
-// ConnectProxy is a CONNECT-only HTTP proxy that tunnels to Lima
-// instances by the addresses recorded in the address cache, so clients
-// that cannot route to the VM networks can reach the workload API
-// server through the controller pod.
+// ConnectProxy is a CONNECT-only HTTP proxy that tunnels to Lima instances via the address cache.
 type ConnectProxy struct {
 	Addresses *AddressCache
 }
@@ -117,8 +113,6 @@ func (p *ConnectProxy) handler() http.Handler {
 	})
 }
 
-// newTunnelProxy returns a proxy that tunnels CONNECT requests only to
-// addresses recorded in the address cache.
 func (p *ConnectProxy) newTunnelProxy() *gproxy.ProxyHttpServer {
 	proxy := gproxy.NewProxyHttpServer()
 	proxy.Logger = stdlog.New(os.Stderr, "", stdlog.LstdFlags)
@@ -134,7 +128,6 @@ func (p *ConnectProxy) newTunnelProxy() *gproxy.ProxyHttpServer {
 	return proxy
 }
 
-// resolve maps a CONNECT target to an address recorded in the cache.
 func (p *ConnectProxy) resolve(target string) (string, error) {
 	host, port, err := net.SplitHostPort(target)
 	if err != nil {

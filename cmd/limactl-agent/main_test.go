@@ -62,9 +62,6 @@ func hostArch() string {
 	return runtime.GOARCH
 }
 
-// newTestLimaHome creates a LIMA_HOME with a valid instance ("good")
-// and a broken one ("broken", invalid YAML), and points the test at it.
-// The "missing" instance is deliberately absent.
 func newTestLimaHome() {
 	t := GinkgoT()
 	limaHome := t.TempDir()

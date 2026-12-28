@@ -43,8 +43,6 @@ var _ = Describe("LimaClusterReconciler", func() {
 		name      = "test-cluster"
 		namespace = "default"
 
-		// lbInstanceName is the load balancer instance name the
-		// reconciler derives from the LimaCluster.
 		lbInstanceName = "default-test-cluster-lb"
 	)
 
@@ -110,7 +108,6 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(conditions.IsTrue(limacluster, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(conditions.GetReason(limacluster, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonCreating))
 
-		// The config exists before boot, with no backends yet.
 		Expect(lima.lbConfig).To(ContainSubstring("frontend control-plane"))
 		Expect(lima.lbConfig).NotTo(ContainSubstring("  server "))
 	})
@@ -263,8 +260,6 @@ var _ = Describe("lbAddress", func() {
 	})
 })
 
-// expectedLBNetworks returns the networks the load balancer is started with;
-// the test cluster pins VMType to vz, so it rides user-v2 plus vzNAT.
 func expectedLBNetworks() []limatype.Network {
 	return []limatype.Network{{Lima: limactl.UserV2NetworkName}, {VZNAT: ptr.To(true)}}
 }
