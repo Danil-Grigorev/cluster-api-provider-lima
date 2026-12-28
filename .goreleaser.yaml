@@ -3,7 +3,9 @@
 # (lima's vz driver binds the macOS Virtualization framework), so run
 # goreleaser on a macOS runner: linux cross-compiles statically with
 # CGO_ENABLED=0, darwin builds with cgo enabled. Set LIMA_MODULE_VERSION
-# to the lima module version for the pkg/version stamp.
+# to the lima module version for the pkg/version stamp; the provider version
+# is stamped as main.version and doubles as the OCI ref tag in the scaffolded
+# InfrastructureProvider CR.
 version: 2
 
 builds:
@@ -14,6 +16,7 @@ builds:
       - CGO_ENABLED=0
     ldflags:
       - -w
+      - -X main.version={{ .Tag }}
       - -X github.com/lima-vm/lima/v2/pkg/version.Version={{ .Env.LIMA_MODULE_VERSION }}
     goos:
       - linux
@@ -27,6 +30,7 @@ builds:
       - CGO_ENABLED=1
     ldflags:
       - -w
+      - -X main.version={{ .Tag }}
       - -X github.com/lima-vm/lima/v2/pkg/version.Version={{ .Env.LIMA_MODULE_VERSION }}
     goos:
       - darwin

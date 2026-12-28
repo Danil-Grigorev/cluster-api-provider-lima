@@ -29,6 +29,9 @@ const (
 	providerFieldOwner = "limactl-agent"
 )
 
+// version is the provider version stamped at link time; dev builds default to latest.
+var version = "latest"
+
 //go:embed templates/infrastructureprovider.yaml
 var providerTemplate string
 
@@ -37,7 +40,6 @@ type providerOptions struct {
 	enabled   bool
 	host      string
 	port      string
-	version   string
 	namespace string
 }
 
@@ -46,7 +48,6 @@ func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
 	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent endpoint env")
 	cmd.Flags().StringVar(&p.host, "host", "", "host of the running limactl-agent (default: localhost)")
 	cmd.Flags().StringVar(&p.port, "port", "", "port of the running limactl-agent (default: 9785)")
-	cmd.Flags().StringVar(&p.version, "version", "", "provider version to install (default: latest)")
 	cmd.Flags().StringVar(&p.namespace, "namespace", defaultNamespace, "namespace for the provider objects")
 }
 
@@ -63,11 +64,6 @@ func (p *providerOptions) scaffoldProvider() error {
 	port := cmp.Or(p.port, "9785")
 	if interactive && p.port == "" {
 		port = ask("limactl-agent port", port)
-	}
-
-	version := cmp.Or(p.version, "latest")
-	if interactive && p.version == "" {
-		version = ask("provider version", version)
 	}
 
 	namespace := cmp.Or(p.namespace, defaultNamespace)
