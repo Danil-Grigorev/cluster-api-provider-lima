@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package limactl defines the provider's contract for managing Lima instances: the Client interface and the wire-protocol types shared with the agent server (`manager agent`).
+// Package limactl defines the provider's contract for managing Lima instances: the Client interface and the wire-protocol types shared with the host-side limactl-agent (cmd/limactl-agent).
 package limactl
 
 import (

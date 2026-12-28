@@ -1,4 +1,4 @@
-# Build the manager binary (the agent is the `agent` subcommand of it)
+# Build the manager binary
 FROM golang:1.27.5 AS builder
 WORKDIR /workspace
 
@@ -7,18 +7,17 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 # Build
-COPY *.go ./
-COPY scripts/ scripts/
-COPY templates/ templates/
+COPY main.go ./
 COPY api/ api/
 COPY cloud/ cloud/
 COPY controllers/ controllers/
 COPY internal/ internal/
-RUN CGO_ENABLED=0 go build -o manager .
+RUN CGO_ENABLED=0 go build -o manager main.go
 
 # Use distroless as minimal base image
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY --from=builder /workspace/manager .
 USER 65532:65532
+
 ENTRYPOINT ["/manager"]

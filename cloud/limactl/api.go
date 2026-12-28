@@ -22,7 +22,7 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
-// Wire-protocol types shared by the agent server (`manager agent`) and its clients (cloud/limactl/adapter).
+// Wire-protocol types shared by limactl-agent (cmd/limactl-agent) and its clients (cloud/limactl/adapter).
 
 // Operation states reported by limactl-agent.
 const (

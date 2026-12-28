@@ -14,16 +14,15 @@ Install the host-side agent and scaffold the provider in two commands:
 
 ```sh
 curl -sSL https://raw.githubusercontent.com/Danil-Grigorev/cluster-api-provider-lima/main/install.sh | sh
-manager agent install --provider
+limactl-agent install --provider
 ```
 
-`manager agent install` registers the agent (the `agent` subcommand of
-the manager binary) with the host service manager (autostart);
-`--provider` additionally scaffolds the `InfrastructureProvider` CR. With
-the Cluster API Operator installed, the provider is then managed from OCI
-— no clusterctl involved. The agent serves a Unix socket at a fixed path
-(`/tmp/lima-agent.sock`); the manager pod mounts it at
-`/var/run/lima-agent.sock`, so no endpoint configuration is needed:
+`limactl-agent install` registers the agent with the host service manager
+(autostart); `--provider` additionally scaffolds the `InfrastructureProvider`
+CR. With the Cluster API Operator installed, the provider is then managed
+from OCI — no clusterctl involved. The operator merges
+`spec.deployment.containers[].env` into the manager container, so the agent
+endpoint is part of the CR itself — no Secret, no variable substitution:
 
 ```yaml
 apiVersion: operator.cluster.x-k8s.io/v1alpha2
@@ -37,12 +36,17 @@ spec:
   deployment:
     containers:
       - name: manager
-        volumeMounts:
-          - name: agent-socket
-            mountPath: /var/run/lima-agent.sock
+        env:
+          - name: LIMA_AGENT_ENDPOINT
+            value: http://localhost:9785
 ```
 
-Upgrade = bump `spec.version`. The scaffolded CR pins
+The released manager runs with `hostNetwork: true`, so
+`http://localhost:9785` reaches the host agent. The bundle keeps a working
+default (`http://host.docker.internal:9785`), so a hand-written CR without
+env wiring still starts; `limactl-agent install --provider` always overrides
+it with an endpoint derived from the agent's `--listen` address (or the
+chosen host:port). Upgrade = bump `spec.version`. The scaffolded CR pins
 `spec.version` and the OCI bundle tag to the same value: released binaries
 stamp the release tag, dev builds stamp the current git tag, falling back to
 the moving `latest` bundle tag when the tree is untagged.
@@ -66,8 +70,8 @@ image).
 # Generate deepcopy code and manifests
 make generate manifests
 
-# Build the manager (the agent is its `agent` subcommand)
-make build
+# Build the manager and the host-side agent
+make build build-agent
 
 # Run unit tests
 make test
@@ -81,9 +85,13 @@ make deploy
 make run
 ```
 
-The manager requires a running agent on the host; the single integration
-point is its Unix socket at the fixed path `/tmp/lima-agent.sock`, mounted
-into the kind node and the manager pod (see `deploy/kind-config.yaml`).
+The manager requires a running limactl-agent; the single integration point
+is the agent endpoint, configured by environment variable:
+
+```sh
+LIMA_AGENT_ENDPOINT=http://host.docker.internal:9785   # macOS / Docker Desktop
+LIMA_AGENT_ENDPOINT=http://172.18.0.1:9785             # Linux / kind (gateway IP)
+```
 
 The fast dev-loop test provisions the example cluster to the reachable
 state, scales it and deletes it, confirming the host is left clean; it
@@ -97,12 +105,22 @@ On failure, a crust-gather archive is pushed to an OCI registry and can
 be served locally for debugging (see
 [test/helpers/README.md](test/helpers/README.md)).
 
-The kind config mounts the host socket into the node, so the setup is
-the same on macOS and Linux:
+On Linux the whole dev setup differs in two ways: the agent must listen
+on an address reachable from the kind network (it can't use
+`127.0.0.1`, since pods can't reach the host's loopback), and the
+controller uses the kind network's gateway IP instead of
+`host.docker.internal`:
 
 ```sh
+# macOS
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/manager agent
+bin/limactl-agent --listen 127.0.0.1:9785
+# controller endpoint: http://host.docker.internal:9785
+
+# Linux
+kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
+bin/limactl-agent --listen 0.0.0.0:9785
+# controller endpoint: http://172.18.0.1:9785
 ```
 
 Handy targets:

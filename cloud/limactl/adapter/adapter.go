@@ -16,7 +16,7 @@ limitations under the License.
 
 // Package adapter provides the limactl.Client implementation used by
 // Package adapter implements limactl.Client by talking to the
-// agent server (`manager agent`) over HTTP.
+// host-side limactl-agent (cmd/limactl-agent) over HTTP.
 package adapter
 
 import (

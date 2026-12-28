@@ -19,7 +19,6 @@ package main
 import (
 	"context"
 	"encoding/json/v2"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -223,55 +222,6 @@ var _ = Describe("managed network leases", func() {
 	It("reports no address when the lease file is absent", func() {
 		cfg := networks.Config{Paths: networks.Paths{VarRun: GinkgoT().TempDir()}}
 		_, ok := managedNetworkIP(cfg, "shared", mac)
-		Expect(ok).To(BeFalse())
-	})
-})
-
-var _ = Describe("removeStaleSocket", func() {
-	It("removes a stale socket file", func() {
-		path := filepath.Join(GinkgoT().TempDir(), "agent.sock")
-		Expect(os.WriteFile(path, []byte("stale"), 0o600)).To(Succeed())
-
-		removeStaleSocket(path)
-
-		_, err := os.Stat(path)
-		Expect(os.IsNotExist(err)).To(BeTrue(), "the stale socket must be removed on exit")
-	})
-
-	It("leaves a live listener untouched", func() {
-		path := filepath.Join(GinkgoT().TempDir(), "agent.sock")
-		ln, err := net.Listen("unix", path)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = ln.Close() })
-
-		removeStaleSocket(path)
-
-		_, err = os.Stat(path)
-		Expect(err).NotTo(HaveOccurred(), "a live socket must survive cleanup")
-	})
-})
-
-var _ = Describe("CONNECT target resolution", func() {
-	It("passes IP literals through", func() {
-		addr, err := resolveConnectTarget(context.Background(), "192.168.105.2:6443")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(addr).To(Equal("192.168.105.2:6443"))
-	})
-
-	It("prefers the vzNAT address", func() {
-		ip, ok := pickNetworkIP(map[string]string{limactl.VZNATNetworkName: "192.168.104.2", "shared": "192.168.105.2"})
-		Expect(ok).To(BeTrue())
-		Expect(ip).To(Equal("192.168.104.2"))
-	})
-
-	It("falls back to the first network in sorted order", func() {
-		ip, ok := pickNetworkIP(map[string]string{"user-v2": "192.168.104.2", "shared": "192.168.105.2"})
-		Expect(ok).To(BeTrue())
-		Expect(ip).To(Equal("192.168.105.2"))
-	})
-
-	It("reports no address when no network resolved", func() {
-		_, ok := pickNetworkIP(map[string]string{})
 		Expect(ok).To(BeFalse())
 	})
 })

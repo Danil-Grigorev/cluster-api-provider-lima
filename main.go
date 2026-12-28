@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -67,43 +68,48 @@ func init() {
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
-// managerOptions holds the manager command line flags.
-type managerOptions struct {
-	metricsAddr          string
-	enableLeaderElection bool
-	probeAddr            string
-	watchFilterValue     string
-}
-
 func main() {
-	opts := &managerOptions{}
+	var metricsAddr string
 
-	cmd := &cobra.Command{Use: "manager", RunE: func(*cobra.Command, []string) error { return runManager(opts) }}
-	cmd.Flags().StringVar(&opts.metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
-	cmd.Flags().StringVar(&opts.probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
-	cmd.Flags().StringVar(&opts.watchFilterValue, "watch-filter", "",
+	var enableLeaderElection bool
+
+	var probeAddr string
+
+	var watchFilterValue string
+
+	cmd := &cobra.Command{Use: "manager"}
+	cmd.Flags().StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
+	cmd.Flags().StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
+	cmd.Flags().StringVar(&watchFilterValue, "watch-filter", "",
 		fmt.Sprintf("Label value that the ClusterCache watches to reconcile clusters. Label key is always %s. If unspecified, the ClusterCache watches all clusters.", clusterv1.WatchLabel))
-	cmd.Flags().BoolVar(&opts.enableLeaderElection, "leader-elect", false,
+	cmd.Flags().BoolVar(&enableLeaderElection, "leader-elect", false,
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
-	cmd.AddCommand(newAgentCommand())
 
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
-}
 
-// runManager starts the controllers and the CONNECT proxy. The agent
-// socket path and proxy address are fixed constants; the manager pod
-// mounts the agent socket (see config/manager/manager.yaml).
-func runManager(opts *managerOptions) error {
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 
-	metricsAddr := opts.metricsAddr
-	probeAddr := opts.probeAddr
-	watchFilterValue := opts.watchFilterValue
-	enableLeaderElection := opts.enableLeaderElection
-	limaClient := adapter.NewSocket(controllers.AgentSocketPath)
+	limaAgentSocket := os.Getenv("LIMA_AGENT_SOCKET")
+	if limaAgentSocket == "" {
+		setupLog.Error(errors.New("no limactl-agent socket configured"),
+			"the manager requires LIMA_AGENT_SOCKET to be set")
+		os.Exit(1)
+	}
+
+	proxyAddr := os.Getenv("LIMA_PROXY_ADDR")
+	if proxyAddr == "" {
+		proxyAddr = controllers.DefaultProxyAddr
+	}
+
+	proxyURL := os.Getenv("LIMA_PROXY_URL")
+	if proxyURL == "" {
+		proxyURL = controllers.DefaultProxyURL
+	}
+
+	limaClient := adapter.NewSocket(limaAgentSocket)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
@@ -124,7 +130,7 @@ func runManager(opts *managerOptions) error {
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
-		return err
+		os.Exit(1)
 	}
 
 	ctx := ctrl.SetupSignalHandler()
@@ -135,7 +141,7 @@ func runManager(opts *managerOptions) error {
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to create secret caching client")
-		return err
+		os.Exit(1)
 	}
 
 	clusterCache, err := clustercache.SetupWithManager(ctx, mgr, clustercache.Options{
@@ -150,7 +156,7 @@ func runManager(opts *managerOptions) error {
 	}, controller.Options{})
 	if err != nil {
 		setupLog.Error(err, "unable to create ClusterCache")
-		return err
+		os.Exit(1)
 	}
 
 	if err = (&controllers.LimaVMTemplateReconciler{
@@ -159,7 +165,7 @@ func runManager(opts *managerOptions) error {
 		Lima:   controllers.NewLimaClient(limaClient),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaVMTemplate")
-		return err
+		os.Exit(1)
 	}
 
 	if err = (&controllers.LimaClusterReconciler{
@@ -168,7 +174,7 @@ func runManager(opts *managerOptions) error {
 		Lima:   controllers.NewLimaClient(limaClient),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaCluster")
-		return err
+		os.Exit(1)
 	}
 
 	if err = (&controllers.LimaMachineTemplateReconciler{
@@ -176,7 +182,7 @@ func runManager(opts *managerOptions) error {
 		Lima:   controllers.NewLimaClient(limaClient),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaMachineTemplate")
-		return err
+		os.Exit(1)
 	}
 
 	if err = (&controllers.LimaMachineReconciler{
@@ -186,41 +192,43 @@ func runManager(opts *managerOptions) error {
 		ClusterCache: clusterCache,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaMachine")
-		return err
+		os.Exit(1)
 	}
 
 	if err = (&controllers.WorkloadKubeconfigReconciler{
 		Client:   mgr.GetClient(),
-		ProxyURL: controllers.DefaultProxyURL,
+		ProxyURL: proxyURL,
 	}).SetupWithManager(ctx, mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkloadKubeconfig")
-		return err
+		os.Exit(1)
 	}
 
-	if err := mgr.Add(&controllers.ConnectProxy{Addr: controllers.DefaultProxyAddr, SocketPath: controllers.AgentSocketPath}); err != nil {
-		setupLog.Error(err, "unable to add CONNECT proxy")
+	proxyClient, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
+	if err != nil {
+		setupLog.Error(err, "unable to create proxy client")
+		os.Exit(1)
+	}
 
-		return err
+	if err := mgr.Add(&controllers.ConnectProxy{Client: proxyClient, Addr: proxyAddr}); err != nil {
+		setupLog.Error(err, "unable to add CONNECT proxy")
+		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up health check")
-		return err
+		os.Exit(1)
 	}
 
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
-		return err
+		os.Exit(1)
 	}
 
-	setupLog.Info("starting manager", "limactl-agent-socket", controllers.AgentSocketPath)
+	setupLog.Info("starting manager", "limactl-agent-socket", limaAgentSocket)
 
 	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "problem running manager")
-
-		return err
+		os.Exit(1)
 	}
-
-	return nil
 }

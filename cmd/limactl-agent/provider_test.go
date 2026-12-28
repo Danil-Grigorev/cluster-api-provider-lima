@@ -52,7 +52,7 @@ func TestRenderManifests(t *testing.T) {
 		OCIRef     string
 		Namespace  string
 	}{
-		PodSocket:  "/var/run/lima-agent",
+		PodSocket:  "/var/run/lima-agent/agent.sock",
 		NodeSocket: "/mnt/lima-agent",
 		Version:    "v0.2.0",
 		OCIRef:     "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
@@ -67,19 +67,21 @@ func TestRenderManifests(t *testing.T) {
 		"oci: ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
 		"namespace: cali-system",
 		"name: manager",
+		"- name: LIMA_AGENT_SOCKET",
+		"value: /var/run/lima-agent/agent.sock",
 		"mountPath: /var/run/lima-agent",
 		"name: agent-socket",
 		"hostPath:",
 		"path: /mnt/lima-agent",
-		"type: Socket",
+		"type: DirectoryOrCreate",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered manifests missing %q", want)
 		}
 	}
 
-	if strings.Contains(out, "LIMA_AGENT_SOCKET") || strings.Contains(out, "LIMA_AGENT_ENDPOINT") {
-		t.Errorf("rendered manifests must not configure the agent socket: %s", out)
+	if strings.Contains(out, "LIMA_AGENT_ENDPOINT") {
+		t.Errorf("rendered manifests must not use the TCP endpoint: %s", out)
 	}
 }
 

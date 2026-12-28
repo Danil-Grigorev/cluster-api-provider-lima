@@ -88,7 +88,7 @@ func (autostartManager) Uninstall() error {
 	return svc.Uninstall()
 }
 
-// daemonFlags holds the agent command line flags. The socket path is
+// daemonFlags holds the limactl-agent command line flags. The socket path is
 // fixed (defaultSocketPath), so it is not a flag.
 type daemonFlags struct {
 	limactlPath string
@@ -134,12 +134,9 @@ func unitBasePath() string {
 	return "/usr/local/bin:/usr/bin:/bin"
 }
 
-// newAgentCommand builds the `agent` subcommand of the manager binary;
-// bare invocation runs the daemon.
-func newAgentCommand() *cobra.Command {
-	flags := &daemonFlags{}
-
-	cmd := &cobra.Command{Use: "agent", Short: "Run the limactl-agent daemon", RunE: func(*cobra.Command, []string) error { return runDaemon(flags) }}
+// newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
+func newRootCommand(flags *daemonFlags) *cobra.Command {
+	cmd := &cobra.Command{Use: "limactl-agent"}
 
 	prov := &providerOptions{}
 	install := &cobra.Command{
@@ -173,7 +170,7 @@ func newAgentCommand() *cobra.Command {
 			}
 
 			if prov.enabled {
-				return prov.scaffoldProvider()
+				return prov.scaffoldProvider(defaultSocketPath)
 			}
 
 			return nil
