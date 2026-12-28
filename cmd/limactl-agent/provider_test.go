@@ -63,10 +63,10 @@ func TestRenderManifests(t *testing.T) {
 		"oci: ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
 		"namespace: cali-system",
 		"name: manager",
-		"mountPath: /mnt/lima-agent",
+		"mountPath: /tmp/lima-agent",
 		"name: agent-socket",
 		"hostPath:",
-		"path: /mnt/lima-agent",
+		"path: /tmp/lima-agent",
 		"type: DirectoryOrCreate",
 	} {
 		if !strings.Contains(out, want) {

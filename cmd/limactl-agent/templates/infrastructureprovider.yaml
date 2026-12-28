@@ -12,11 +12,11 @@ spec:
       - name: manager
         volumeMounts:
           - name: agent-socket
-            mountPath: /mnt/lima-agent
+            mountPath: /tmp/lima-agent
     template:
       spec:
         volumes:
           - name: agent-socket
             hostPath:
-              path: /mnt/lima-agent
+              path: /tmp/lima-agent
               type: DirectoryOrCreate
