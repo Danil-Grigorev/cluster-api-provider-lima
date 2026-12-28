@@ -103,11 +103,6 @@ func main() {
 	}
 }
 
-// defaultSocketPath is the fixed Unix socket path the agent listens on.
-// It is a plain system location, like /var/run/docker.sock, so no
-// configuration is needed on either side of the mount.
-const defaultSocketPath = "/tmp/lima-agent/agent.sock"
-
 // removeStaleSocket removes a socket path left by a dead agent, but
 // leaves a live listener untouched.
 func removeStaleSocket(path string) {
@@ -134,22 +129,22 @@ func runDaemon(flags *daemonFlags) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
-	if err := os.MkdirAll(filepath.Dir(defaultSocketPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(limactl.DefaultSocketPath), 0o755); err != nil {
 		log.Fatal(err)
 	}
 
-	removeStaleSocket(defaultSocketPath)
+	removeStaleSocket(limactl.DefaultSocketPath)
 
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", defaultSocketPath)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", limactl.DefaultSocketPath)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	if err := os.Chmod(defaultSocketPath, 0o666); err != nil {
+	if err := os.Chmod(limactl.DefaultSocketPath, 0o666); err != nil {
 		log.Fatal(err)
 	}
 
-	defer removeStaleSocket(defaultSocketPath)
+	defer removeStaleSocket(limactl.DefaultSocketPath)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })

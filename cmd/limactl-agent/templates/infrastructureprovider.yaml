@@ -12,14 +12,14 @@ spec:
       - name: manager
         env:
           - name: LIMA_AGENT_SOCKET
-            value: {{ .PodSocket }}
+            value: /mnt/lima-agent/agent.sock
         volumeMounts:
           - name: agent-socket
-            mountPath: {{ .PodSocket }}
+            mountPath: /mnt/lima-agent
     template:
       spec:
         volumes:
           - name: agent-socket
             hostPath:
-              path: {{ .NodeSocket }}
+              path: /mnt/lima-agent
               type: DirectoryOrCreate

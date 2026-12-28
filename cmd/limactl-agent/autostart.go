@@ -89,7 +89,7 @@ func (autostartManager) Uninstall() error {
 }
 
 // daemonFlags holds the limactl-agent command line flags. The socket path is
-// fixed (defaultSocketPath), so it is not a flag.
+// fixed (limactl.DefaultSocketPath), so it is not a flag.
 type daemonFlags struct {
 	limactlPath string
 	opTimeout   time.Duration
@@ -170,7 +170,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 			}
 
 			if prov.enabled {
-				return prov.scaffoldProvider(defaultSocketPath)
+				return prov.scaffoldProvider()
 			}
 
 			return nil

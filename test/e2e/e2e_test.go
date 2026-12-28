@@ -29,8 +29,6 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +45,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -54,6 +53,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/test/helpers"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -130,7 +131,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	if err := k8s.Get(ctx, client.ObjectKey{Name: controllerName, Namespace: controllerNS}, deploy); err != nil {
 		Fail("controller is not deployed; run 'make deploy' first: " + err.Error())
 	}
-	if err := agentHealthz(); err != nil {
+	if err := adapter.NewSocket(limactl.DefaultSocketPath).Healthz(ctx); err != nil {
 		Fail("limactl-agent is not running; run 'make agent-start' first: " + err.Error())
 	}
 })
@@ -255,32 +256,6 @@ func waitForHostClean(ctx SpecContext) {
 	}).WithContext(ctx).WithTimeout(leftoverTimeout).WithPolling(pollInterval).Should(BeEmpty(), "host is not clean after cluster deletion")
 }
 
-// agentSocket is the fixed host-side socket path of the agent
-// (defaultSocketPath in cmd/limactl-agent/main.go).
-const agentSocket = "/tmp/lima-agent/agent.sock"
-
-// agentHealthz probes the agent over its Unix socket.
-func agentHealthz() error {
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		var d net.Dialer
-
-		return d.DialContext(ctx, "unix", agentSocket)
-	}}
-
-	resp, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Get("http://lima/healthz")
-	if err != nil {
-		return err
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected status %s", resp.Status)
-	}
-
-	return nil
-}
-
 // waitClusterReady waits for every Machine of the cluster to have a
 // Ready node in the workload cluster.
 func waitClusterReady(ctx SpecContext, timeout time.Duration) {
@@ -294,10 +269,16 @@ func waitClusterReady(ctx SpecContext, timeout time.Duration) {
 // workloadClient returns a client for the workload cluster API reached
 // directly from the host over the load balancer's .local address.
 func workloadClient(ctx SpecContext) client.Client {
+	return workloadKubeconfigClient(workloadRestConfig(ctx))
+}
+
+// workloadRestConfig loads the proxy-free workload kubeconfig secret and
+// builds a rest config from it.
+func workloadRestConfig(ctx SpecContext) *rest.Config {
 	secret := &corev1.Secret{}
 	Eventually(func() error {
 		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig) + "-no-proxy"}, secret)
-	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the workload kubeconfig secret is missing")
+	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the proxy-free kubeconfig secret is missing")
 
 	f, err := os.CreateTemp("", "workload-kubeconfig-*")
 	Expect(err).To(Succeed(), "creating a temp kubeconfig file")
@@ -308,34 +289,25 @@ func workloadClient(ctx SpecContext) client.Client {
 
 	restConfig, err := clientcmd.BuildConfigFromFlags("", f.Name())
 	Expect(err).To(Succeed(), "building the workload cluster rest config")
+	return restConfig
+}
+
+// workloadKubeconfigClient builds a workload cluster client from restConfig.
+func workloadKubeconfigClient(restConfig *rest.Config) client.Client {
 	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
 	Expect(err).To(Succeed(), "creating the workload cluster client")
 	return workload
 }
 
 // waitNoProxyAccess verifies that the host reaches the workload API
-// directly through the proxy-free kubeconfig sibling, over the load
-// balancer's .local address.
+// directly through the proxy-free kubeconfig, over the load balancer's
+// .local address.
 func waitNoProxyAccess(ctx SpecContext) {
-	secret := &corev1.Secret{}
-	Eventually(func() error {
-		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig) + "-no-proxy"}, secret)
-	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the proxy-free kubeconfig secret is missing")
-
-	f, err := os.CreateTemp("", "workload-kubeconfig-no-proxy-*")
-	Expect(err).To(Succeed(), "creating a temp kubeconfig file")
-	defer os.Remove(f.Name())
-	_, err = f.Write(secret.Data[capiutilsecret.KubeconfigDataName])
-	Expect(err).To(Succeed(), "writing the workload kubeconfig")
-	Expect(f.Close()).To(Succeed())
-
-	restConfig, err := clientcmd.BuildConfigFromFlags("", f.Name())
-	Expect(err).To(Succeed(), "building the workload cluster rest config")
+	restConfig := workloadRestConfig(ctx)
 	Expect(restConfig.Proxy).To(BeNil(), "the proxy-free kubeconfig must not carry a proxy URL")
 	Expect(restConfig.Host).To(ContainSubstring(".local"), "the endpoint must be the load balancer's .local address")
 
-	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
-	Expect(err).To(Succeed(), "creating the workload cluster client")
+	workload := workloadKubeconfigClient(restConfig)
 	Eventually(func() error {
 		nodes := &corev1.NodeList{}
 		return workload.List(ctx, nodes)

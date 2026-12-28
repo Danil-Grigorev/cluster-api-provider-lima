@@ -99,9 +99,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	proxyAddr := controllers.DefaultProxyAddr
-	proxyURL := controllers.DefaultProxyURL
-
 	limaClient := adapter.NewSocket(limaAgentSocket)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -193,13 +190,13 @@ func main() {
 
 	if err = (&controllers.WorkloadKubeconfigReconciler{
 		Client:   mgr.GetClient(),
-		ProxyURL: proxyURL,
+		ProxyURL: controllers.DefaultProxyURL,
 	}).SetupWithManager(ctx, mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkloadKubeconfig")
 		os.Exit(1)
 	}
 
-	if err := mgr.Add(&controllers.ConnectProxy{Addresses: addressCache, Addr: proxyAddr}); err != nil {
+	if err := mgr.Add(&controllers.ConnectProxy{Addresses: addressCache}); err != nil {
 		setupLog.Error(err, "unable to add CONNECT proxy")
 		os.Exit(1)
 	}

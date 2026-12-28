@@ -31,6 +31,9 @@ var ErrBusy = errors.New("limactl-agent: operation in progress")
 // ErrNotFound is returned when the instance does not exist on the host.
 var ErrNotFound = errors.New("lima instance not found")
 
+// DefaultSocketPath is the fixed Unix socket path limactl-agent serves.
+const DefaultSocketPath = "/tmp/lima-agent/agent.sock"
+
 // VZNATNetworkName is the name Lima gives the vzNAT network on macOS VZ instances.
 const VZNATNetworkName = "vzNAT"
 

@@ -62,7 +62,7 @@ CAPI_OP_TIMEOUT ?= 5m
 CAIO_SET ?= core.cluster-api.enabled=true,bootstrap.kubeadm.enabled=true,controlPlane.kubeadm.enabled=true
 
 # limactl-agent (host-side) settings. The agent serves only its Unix
-# domain socket at a fixed path (defaultSocketPath); the kind node
+# domain socket at a fixed path (limactl.DefaultSocketPath); the kind node
 # bind-mounts it and the manager pod mounts it from there (see
 # deploy/kind-config.yaml).
 LIMA_AGENT_SOCKET ?= /tmp/lima-agent/agent.sock

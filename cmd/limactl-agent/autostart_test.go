@@ -20,6 +20,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
 
 func TestDaemonFlagsArgs(t *testing.T) {
@@ -32,7 +34,7 @@ func TestDaemonFlagsArgs(t *testing.T) {
 }
 
 func TestDefaultSocketPath(t *testing.T) {
-	if defaultSocketPath != "/tmp/lima-agent/agent.sock" {
-		t.Errorf("defaultSocketPath = %q, want /tmp/lima-agent/agent.sock", defaultSocketPath)
+	if limactl.DefaultSocketPath != "/tmp/lima-agent/agent.sock" {
+		t.Errorf("limactl.DefaultSocketPath = %q, want /tmp/lima-agent/agent.sock", limactl.DefaultSocketPath)
 	}
 }

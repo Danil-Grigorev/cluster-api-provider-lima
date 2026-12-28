@@ -69,6 +69,11 @@ func NewSocket(socketPath string) *Adapter {
 	}
 }
 
+// Healthz probes the agent liveness endpoint.
+func (a *Adapter) Healthz(ctx context.Context) error {
+	return a.do(ctx, http.MethodGet, "/healthz", nil, nil, http.StatusOK)
+}
+
 // Start issues a start operation for the instance name; ErrBusy if one
 // is already in flight.
 func (a *Adapter) Start(ctx context.Context, name string, req limactl.StartRequest) error {

@@ -17,7 +17,6 @@ limitations under the License.
 package controllers
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -75,14 +74,11 @@ func (c *AddressCache) Get(name string) (string, bool) {
 // server through the controller pod.
 type ConnectProxy struct {
 	Addresses *AddressCache
-	Addr      string
 }
 
 // Start serves the CONNECT proxy until ctx is done.
 func (p *ConnectProxy) Start(ctx context.Context) error {
-	addr := cmp.Or(p.Addr, DefaultProxyAddr)
-
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", DefaultProxyAddr)
 	if err != nil {
 		return err
 	}
@@ -99,7 +95,7 @@ func (p *ConnectProxy) Start(ctx context.Context) error {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	log.FromContext(ctx).Info("starting CONNECT proxy", "addr", addr)
+	log.FromContext(ctx).Info("starting CONNECT proxy", "addr", DefaultProxyAddr)
 
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

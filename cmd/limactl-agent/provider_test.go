@@ -46,17 +46,13 @@ func writeKubeconfig(t *testing.T, content string) {
 
 func TestRenderManifests(t *testing.T) {
 	out, err := renderManifest(struct {
-		PodSocket  string
-		NodeSocket string
-		Version    string
-		OCIRef     string
-		Namespace  string
+		Version   string
+		OCIRef    string
+		Namespace string
 	}{
-		PodSocket:  "/var/run/lima-agent/agent.sock",
-		NodeSocket: "/mnt/lima-agent",
-		Version:    "v0.2.0",
-		OCIRef:     "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
-		Namespace:  "cali-system",
+		Version:   "v0.2.0",
+		OCIRef:    "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
+		Namespace: "cali-system",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -68,8 +64,8 @@ func TestRenderManifests(t *testing.T) {
 		"namespace: cali-system",
 		"name: manager",
 		"- name: LIMA_AGENT_SOCKET",
-		"value: /var/run/lima-agent/agent.sock",
-		"mountPath: /var/run/lima-agent",
+		"value: /mnt/lima-agent/agent.sock",
+		"mountPath: /mnt/lima-agent",
 		"name: agent-socket",
 		"hostPath:",
 		"path: /mnt/lima-agent",

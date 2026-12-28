@@ -5,8 +5,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/http"
 	"strings"
 	"text/template"
 	"time"
@@ -19,14 +17,15 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
+
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
 )
 
 const (
-	providerOCIRepo     = "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests"
-	defaultNamespace    = "cali-system"
-	providerFieldOwner  = "limactl-agent"
-	agentSocketPodPath  = "/var/run/lima-agent/agent.sock"
-	agentSocketNodePath = "/mnt/lima-agent"
+	providerOCIRepo    = "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests"
+	defaultNamespace   = "cali-system"
+	providerFieldOwner = "limactl-agent"
 )
 
 // version is the provider version stamped at link time; it doubles as the
@@ -54,21 +53,17 @@ func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
 
 // scaffoldProvider renders the InfrastructureProvider template and applies it
 // through the Kubernetes API, always wiring the agent over its Unix socket.
-func (p *providerOptions) scaffoldProvider(socketPath string) error {
-	probeAgentSocket(socketPath)
+func (p *providerOptions) scaffoldProvider() error {
+	probeAgentSocket()
 
 	data := struct {
-		PodSocket  string
-		NodeSocket string
-		Version    string
-		OCIRef     string
-		Namespace  string
+		Version   string
+		OCIRef    string
+		Namespace string
 	}{
-		PodSocket:  agentSocketPodPath,
-		NodeSocket: agentSocketNodePath,
-		Version:    version,
-		OCIRef:     fmt.Sprintf("%s:%s", providerOCIRepo, version),
-		Namespace:  p.namespace,
+		Version:   version,
+		OCIRef:    fmt.Sprintf("%s:%s", providerOCIRepo, version),
+		Namespace: p.namespace,
 	}
 
 	manifests, err := renderManifest(data)
@@ -150,39 +145,16 @@ func renderManifest(data any) (string, error) {
 
 // probeAgentSocket warns when the agent socket does not answer, but proceeds:
 // the agent may simply start later.
-func probeAgentSocket(socketPath string) {
+func probeAgentSocket() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socketPath)
-		},
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://lima/healthz", http.NoBody)
-	if err != nil {
-		warnAgent(socketPath, err)
-
-		return
-	}
-
-	resp, err := (&http.Client{Transport: transport}).Do(req)
-	if err != nil {
-		warnAgent(socketPath, err)
-
-		return
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		warnAgent(socketPath, fmt.Errorf("unexpected status %s", resp.Status))
+	if err := adapter.NewSocket(limactl.DefaultSocketPath).Healthz(ctx); err != nil {
+		warnAgent(err)
 	}
 }
 
 // warnAgent reports an unreachable agent socket without failing the install.
-func warnAgent(socketPath string, err error) {
-	fmt.Printf("Warning: the limactl-agent socket at %s is not answering (%v); proceeding anyway.\n", socketPath, err)
+func warnAgent(err error) {
+	fmt.Printf("Warning: the limactl-agent socket at %s is not answering (%v); proceeding anyway.\n", limactl.DefaultSocketPath, err)
 }
