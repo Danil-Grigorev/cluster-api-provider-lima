@@ -15,9 +15,9 @@
 //   - the control-plane and worker LimaMachines are Ready with their Lima
 //     instances running on the host, and the machine status carries the
 //     host-access network IP and the hostname as addresses,
-//   - the workload kubeconfig secret carries the agent proxy URL, which
-//     lets the CAPI controllers reach the workload API through the
-//     host-side limactl-agent,
+//   - the workload kubeconfig secret carries the controller proxy URL,
+//     which lets the CAPI controllers reach the workload API through the
+//     controller's CONNECT proxy,
 //   - the host reaches the workload API directly over the load
 //     balancer's .local address through the proxy-free kubeconfig
 //     sibling.
@@ -31,7 +31,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -282,15 +281,6 @@ func agentHealthz() error {
 	return nil
 }
 
-// agentURL builds the base URL of the workload API proxy on the host loopback.
-func agentURL(path string) string {
-	port := os.Getenv("LIMA_AGENT_PORT")
-	if port == "" {
-		port = "9785"
-	}
-	return fmt.Sprintf("http://127.0.0.1:%s%s", port, path)
-}
-
 // waitClusterReady waits for every Machine of the cluster to have a
 // Ready node in the workload cluster.
 func waitClusterReady(ctx SpecContext, timeout time.Duration) {
@@ -302,11 +292,11 @@ func waitClusterReady(ctx SpecContext, timeout time.Duration) {
 }
 
 // workloadClient returns a client for the workload cluster API reached
-// through the host-side limactl-agent.
+// directly from the host over the load balancer's .local address.
 func workloadClient(ctx SpecContext) client.Client {
 	secret := &corev1.Secret{}
 	Eventually(func() error {
-		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig)}, secret)
+		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig) + "-no-proxy"}, secret)
 	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the workload kubeconfig secret is missing")
 
 	f, err := os.CreateTemp("", "workload-kubeconfig-*")
@@ -318,10 +308,6 @@ func workloadClient(ctx SpecContext) client.Client {
 
 	restConfig, err := clientcmd.BuildConfigFromFlags("", f.Name())
 	Expect(err).To(Succeed(), "building the workload cluster rest config")
-	// The kubeconfig proxy URL only resolves inside the management cluster.
-	proxyURL, err := url.Parse(agentURL(""))
-	Expect(err).To(Succeed(), "parsing the agent endpoint")
-	restConfig.Proxy = func(*http.Request) (*url.URL, error) { return proxyURL, nil }
 	workload, err := client.New(restConfig, client.Options{Scheme: scheme})
 	Expect(err).To(Succeed(), "creating the workload cluster client")
 	return workload
