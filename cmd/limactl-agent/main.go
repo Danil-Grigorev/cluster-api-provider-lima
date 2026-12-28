@@ -111,6 +111,7 @@ func removeStaleSocket(path string) {
 		_ = conn.Close()
 		return
 	}
+
 	_ = os.Remove(path)
 }
 
@@ -134,10 +135,11 @@ func runDaemon(flags *daemonFlags) error {
 	if err != nil {
 		log.Fatal(err)
 	}
+
 	if err := os.Chmod(flags.listen, 0o600); err != nil {
 		log.Fatal(err)
 	}
-	defer os.Remove(flags.listen)
+	defer func() { _ = os.Remove(flags.listen) }()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })

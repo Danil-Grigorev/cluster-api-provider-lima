@@ -79,6 +79,7 @@ func TestRenderManifests(t *testing.T) {
 			t.Errorf("rendered manifests missing %q", want)
 		}
 	}
+
 	if strings.Contains(out, "LIMA_AGENT_ENDPOINT") {
 		t.Errorf("rendered manifests must not use the TCP endpoint: %s", out)
 	}

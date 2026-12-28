@@ -107,6 +107,7 @@ func defaultSocketPath() string {
 	if err != nil {
 		return "agent.sock"
 	}
+
 	return filepath.Join(home, "agent.sock")
 }
 

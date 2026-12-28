@@ -160,6 +160,7 @@ func probeAgentSocket(socketPath string) {
 			return d.DialContext(ctx, "unix", socketPath)
 		},
 	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent/healthz", http.NoBody)
 	if err != nil {
 		warnAgent(socketPath, err)

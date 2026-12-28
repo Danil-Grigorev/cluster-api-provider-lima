@@ -215,6 +215,7 @@ var _ = Describe("Adapter", func() {
 		ln, err := net.Listen("unix", socketPath)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { _ = ln.Close() })
+
 		go func() { _ = http.Serve(ln, f.handler()) }()
 
 		a := NewSocket(socketPath)

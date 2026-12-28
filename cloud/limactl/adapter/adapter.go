@@ -62,6 +62,7 @@ func NewSocket(socketPath string) *Adapter {
 			return d.DialContext(ctx, "unix", socketPath)
 		},
 	}
+
 	return &Adapter{
 		http: &http.Client{Timeout: 30 * time.Second, Transport: transport},
 		base: "http://agent",
