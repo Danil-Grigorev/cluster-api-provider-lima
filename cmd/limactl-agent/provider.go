@@ -161,7 +161,7 @@ func probeAgentSocket(socketPath string) {
 		},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent/healthz", http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://lima/healthz", http.NoBody)
 	if err != nil {
 		warnAgent(socketPath, err)
 

@@ -267,7 +267,7 @@ func agentHealthz() error {
 		return d.DialContext(ctx, "unix", agentSocket)
 	}}
 
-	resp, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Get("http://agent/healthz")
+	resp, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Get("http://lima/healthz")
 	if err != nil {
 		return err
 	}

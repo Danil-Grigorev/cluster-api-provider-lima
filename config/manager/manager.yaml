@@ -35,10 +35,6 @@ spec:
         env:
         - name: LIMA_AGENT_SOCKET
           value: /var/run/lima-agent/agent.sock
-        - name: LIMA_PROXY_ADDR
-          value: 0.0.0.0:9785
-        - name: LIMA_PROXY_URL
-          value: http://controller-manager.cali-system.svc:9785
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager

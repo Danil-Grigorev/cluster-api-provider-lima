@@ -33,11 +33,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// DefaultProxyAddr is the loopback address the CONNECT proxy listens on.
-const DefaultProxyAddr = "127.0.0.1:9785"
+// DefaultProxyAddr is the address the CONNECT proxy listens on.
+const DefaultProxyAddr = "0.0.0.0:9785"
 
 // DefaultProxyURL is the proxy URL stamped into workload kubeconfigs.
-const DefaultProxyURL = "http://127.0.0.1:9785"
+const DefaultProxyURL = "http://controller-manager.cali-system.svc:9785"
 
 // AddressCache maps Lima instance hostnames to the addresses the CONNECT
 // proxy tunnels to. The LimaCluster reconciler populates it.

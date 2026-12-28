@@ -99,15 +99,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	proxyAddr := os.Getenv("LIMA_PROXY_ADDR")
-	if proxyAddr == "" {
-		proxyAddr = controllers.DefaultProxyAddr
-	}
-
-	proxyURL := os.Getenv("LIMA_PROXY_URL")
-	if proxyURL == "" {
-		proxyURL = controllers.DefaultProxyURL
-	}
+	proxyAddr := controllers.DefaultProxyAddr
+	proxyURL := controllers.DefaultProxyURL
 
 	limaClient := adapter.NewSocket(limaAgentSocket)
 
