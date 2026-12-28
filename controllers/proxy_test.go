@@ -69,27 +69,27 @@ var _ = Describe("ConnectProxy", func() {
 	})
 
 	It("passes IP targets through", func(ctx context.Context) {
-		addr, err := p.resolve(ctx, "192.168.1.5", "6443")
+		addr, err := resolveConnectTarget(ctx, p.Client, "192.168.1.5:6443")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(addr).To(Equal("192.168.1.5:6443"))
 	})
 
 	It("resolves the load balancer hostname from LimaCluster status", func(ctx context.Context) {
 		for _, host := range []string{"lima-default-test-cluster-lb.local", "lima-default-test-cluster-lb"} {
-			addr, err := p.resolve(ctx, host, "6443")
+			addr, err := resolveConnectTarget(ctx, p.Client, host+":6443")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(addr).To(Equal("192.168.105.2:6443"))
 		}
 	})
 
 	It("resolves machine hostnames from LimaMachine status", func(ctx context.Context) {
-		addr, err := p.resolve(ctx, "lima-default-test-machine.local", "6443")
+		addr, err := resolveConnectTarget(ctx, p.Client, "lima-default-test-machine.local:6443")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(addr).To(Equal("192.168.105.10:6443"))
 	})
 
 	It("rejects unknown hosts", func(ctx context.Context) {
-		_, err := p.resolve(ctx, "no-such-instance.local", "6443")
+		_, err := resolveConnectTarget(ctx, p.Client, "no-such-instance.local:6443")
 		Expect(err).To(HaveOccurred())
 	})
 

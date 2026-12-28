@@ -20,12 +20,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	stdlog "log"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
+	gproxy "github.com/elazarl/goproxy"
 	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -64,6 +66,7 @@ func (p *ConnectProxy) Start(ctx context.Context) error {
 		return err
 	}
 
+	//nolint:contextcheck // the goproxy callback fixes its signature; the request context is taken from ctx.Req
 	srv := &http.Server{Handler: p.handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	go func() {
@@ -85,87 +88,55 @@ func (p *ConnectProxy) Start(ctx context.Context) error {
 }
 
 func (p *ConnectProxy) handler() http.Handler {
+	tunnel := p.newTunnelProxy()
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodConnect {
 			http.Error(w, "CONNECT only", http.StatusMethodNotAllowed)
 			return
 		}
 
-		p.connect(w, r)
+		tunnel.ServeHTTP(w, r)
 	})
 }
 
-func (p *ConnectProxy) connect(w http.ResponseWriter, r *http.Request) {
-	target := r.Host
-	if target == "" {
-		target = r.URL.Host
-	}
+// newTunnelProxy returns a proxy that tunnels CONNECT requests only to
+// addresses of known Lima instances recorded in the cluster status.
+func (p *ConnectProxy) newTunnelProxy() *gproxy.ProxyHttpServer {
+	proxy := gproxy.NewProxyHttpServer()
+	proxy.Logger = stdlog.New(os.Stderr, "", stdlog.LstdFlags)
+	proxy.OnRequest().HandleConnectFunc(func(target string, ctx *gproxy.ProxyCtx) (*gproxy.ConnectAction, string) {
+		addr, err := resolveConnectTarget(ctx.Req.Context(), p.Client, target)
+		if err != nil {
+			return gproxy.RejectConnect, target
+		}
 
-	host, port, err := net.SplitHostPort(target)
-	if err != nil {
-		http.Error(w, "invalid CONNECT target", http.StatusBadRequest)
-		return
-	}
+		return gproxy.OkConnect, addr
+	})
 
-	upstreamAddr, err := p.resolve(r.Context(), host, port)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-
-	upstream, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(r.Context(), "tcp", upstreamAddr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	defer func() { _ = upstream.Close() }()
-
-	hijacker, ok := w.(http.Hijacker)
-	if !ok {
-		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
-		return
-	}
-
-	conn, rw, err := hijacker.Hijack()
-	if err != nil {
-		return
-	}
-	defer func() { _ = conn.Close() }()
-
-	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
-	}
-
-	if err := rw.Flush(); err != nil {
-		return
-	}
-
-	go func() {
-		_, _ = io.Copy(upstream, conn)
-		_ = upstream.Close()
-		_ = conn.Close()
-	}()
-
-	_, _ = io.Copy(conn, upstream)
+	return proxy
 }
 
-// resolve maps a CONNECT host to a dialable address: IP literals pass
-// through, load balancer hostnames use LimaCluster status, and machine
-// hostnames use LimaMachine status.
-func (p *ConnectProxy) resolve(ctx context.Context, host, port string) (string, error) {
+// resolveConnectTarget maps a CONNECT target to a tunneled address.
+func resolveConnectTarget(ctx context.Context, k8s client.Client, target string) (string, error) {
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		return "", err
+	}
+
 	if net.ParseIP(host) != nil {
-		return net.JoinHostPort(host, port), nil
+		return target, nil
 	}
 
 	name := strings.TrimSuffix(host, ".local")
 
-	if addr, ok, err := p.lbAddress(ctx, name); err != nil {
+	if addr, ok, err := lbAddressFromStatus(ctx, k8s, name); err != nil {
 		return "", err
 	} else if ok {
 		return net.JoinHostPort(addr, port), nil
 	}
 
-	if addr, ok, err := p.machineAddress(ctx, name); err != nil {
+	if addr, ok, err := machineAddressFromStatus(ctx, k8s, name); err != nil {
 		return "", err
 	} else if ok {
 		return net.JoinHostPort(addr, port), nil
@@ -176,9 +147,9 @@ func (p *ConnectProxy) resolve(ctx context.Context, host, port string) (string, 
 
 // lbAddress returns the load balancer address recorded in the status of
 // the LimaCluster whose load balancer hostname is name.
-func (p *ConnectProxy) lbAddress(ctx context.Context, name string) (addr string, ok bool, err error) {
+func lbAddressFromStatus(ctx context.Context, k8s client.Client, name string) (addr string, ok bool, err error) {
 	clusters := &infrav1alpha1.LimaClusterList{}
-	if err := p.Client.List(ctx, clusters); err != nil {
+	if err := k8s.List(ctx, clusters); err != nil {
 		return "", false, err
 	}
 
@@ -193,9 +164,9 @@ func (p *ConnectProxy) lbAddress(ctx context.Context, name string) (addr string,
 
 // machineAddress returns the first internal address recorded in the
 // status of the LimaMachine whose hostname is name.
-func (p *ConnectProxy) machineAddress(ctx context.Context, name string) (addr string, ok bool, err error) {
+func machineAddressFromStatus(ctx context.Context, k8s client.Client, name string) (addr string, ok bool, err error) {
 	machines := &infrav1alpha1.LimaMachineList{}
-	if err := p.Client.List(ctx, machines); err != nil {
+	if err := k8s.List(ctx, machines); err != nil {
 		return "", false, err
 	}
 
