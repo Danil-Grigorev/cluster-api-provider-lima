@@ -88,32 +88,21 @@ func (autostartManager) Uninstall() error {
 	return svc.Uninstall()
 }
 
-// daemonFlags holds the limactl-agent command line flags.
+// daemonFlags holds the agent command line flags. The socket path is
+// fixed (defaultSocketPath), so it is not a flag.
 type daemonFlags struct {
-	listen      string
 	limactlPath string
 	opTimeout   time.Duration
 }
 
 func bindDaemonFlags(fs *pflag.FlagSet, d *daemonFlags) {
-	fs.StringVar(&d.listen, "listen", defaultSocketPath(), "Unix domain socket path to listen on")
 	fs.StringVar(&d.limactlPath, "limactl", "limactl", "path to limactl")
 	fs.DurationVar(&d.opTimeout, "op-timeout", 15*time.Minute, "timeout for a single limactl operation")
 }
 
-// defaultSocketPath is the agent socket under the user's home directory.
-func defaultSocketPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "agent.sock"
-	}
-
-	return filepath.Join(home, "agent.sock")
-}
-
 // args renders the daemon flags as command line arguments for the service unit.
 func (d *daemonFlags) args() []string {
-	return []string{"--listen", d.listen, "--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
+	return []string{"--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
 }
 
 // resolveBinary locates the named executable on PATH, returning "" when absent.
@@ -145,9 +134,12 @@ func unitBasePath() string {
 	return "/usr/local/bin:/usr/bin:/bin"
 }
 
-// newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
-func newRootCommand(flags *daemonFlags) *cobra.Command {
-	cmd := &cobra.Command{Use: "limactl-agent"}
+// newAgentCommand builds the `agent` subcommand of the manager binary;
+// bare invocation runs the daemon.
+func newAgentCommand() *cobra.Command {
+	flags := &daemonFlags{}
+
+	cmd := &cobra.Command{Use: "agent", Short: "Run the limactl-agent daemon", RunE: func(*cobra.Command, []string) error { return runDaemon(flags) }}
 
 	prov := &providerOptions{}
 	install := &cobra.Command{
@@ -181,7 +173,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 			}
 
 			if prov.enabled {
-				return prov.scaffoldProvider(flags.listen)
+				return prov.scaffoldProvider()
 			}
 
 			return nil

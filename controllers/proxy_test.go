@@ -17,84 +17,78 @@ limitations under the License.
 package controllers
 
 import (
-	"context"
+	"bufio"
 	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-
-	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
-	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
 var _ = Describe("ConnectProxy", func() {
-	var p *ConnectProxy
+	var socketPath string
 
-	BeforeEach(func(ctx context.Context) {
-		scheme := runtime.NewScheme()
-		utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-		utilruntime.Must(clusterv1.AddToScheme(scheme))
-		utilruntime.Must(infrav1alpha1.AddToScheme(scheme))
+	BeforeEach(func() {
+		tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("hello"))
+		}))
+		DeferCleanup(tlsSrv.Close)
 
-		k8s := fake.NewClientBuilder().
-			WithScheme(scheme).
-			WithStatusSubresource(&infrav1alpha1.LimaCluster{}, &infrav1alpha1.LimaMachine{}).
-			Build()
+		socketPath = filepath.Join(GinkgoT().TempDir(), "agent.sock")
 
-		cluster := &infrav1alpha1.LimaCluster{ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"}}
-		Expect(k8s.Create(ctx, cluster)).To(Succeed())
-		cluster.Status.LoadBalancerAddress = "192.168.105.2"
-		Expect(k8s.Status().Update(ctx, cluster)).To(Succeed())
-
-		machine := &infrav1alpha1.LimaMachine{ObjectMeta: metav1.ObjectMeta{Name: "test-machine", Namespace: "default"}}
-		Expect(k8s.Create(ctx, machine)).To(Succeed())
-		machine.Status.Addresses = []clusterv1.MachineAddress{
-			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.10"},
-			{Type: clusterv1.MachineInternalIP, Address: "192.168.105.11"},
-		}
-		Expect(k8s.Status().Update(ctx, machine)).To(Succeed())
-
-		p = &ConnectProxy{Client: k8s}
-	})
-
-	It("passes IP targets through", func(ctx context.Context) {
-		addr, err := p.resolve(ctx, "192.168.1.5", "6443")
+		ln, err := net.Listen("unix", socketPath)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(addr).To(Equal("192.168.1.5:6443"))
-	})
+		DeferCleanup(func() { _ = ln.Close() })
 
-	It("resolves the load balancer hostname from LimaCluster status", func(ctx context.Context) {
-		for _, host := range []string{"lima-default-test-cluster-lb.local", "lima-default-test-cluster-lb"} {
-			addr, err := p.resolve(ctx, host, "6443")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(addr).To(Equal("192.168.105.2:6443"))
-		}
-	})
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
 
-	It("resolves machine hostnames from LimaMachine status", func(ctx context.Context) {
-		addr, err := p.resolve(ctx, "lima-default-test-machine.local", "6443")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(addr).To(Equal("192.168.105.10:6443"))
-	})
+				go func() {
+					defer func() { _ = conn.Close() }()
 
-	It("rejects unknown hosts", func(ctx context.Context) {
-		_, err := p.resolve(ctx, "no-such-instance.local", "6443")
-		Expect(err).To(HaveOccurred())
+					reader := bufio.NewReader(conn)
+
+					request, err := http.ReadRequest(reader)
+					if err != nil {
+						return
+					}
+
+					if request.Method != http.MethodConnect {
+						_, _ = conn.Write([]byte("HTTP/1.1 405 Method Not Allowed\r\n\r\n"))
+
+						return
+					}
+
+					_, _ = conn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+
+					secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{tlsSrv.TLS.Certificates[0]}})
+					if err := secure.Handshake(); err != nil {
+						return
+					}
+
+					if _, err := http.ReadRequest(bufio.NewReader(secure)); err != nil {
+						return
+					}
+
+					_, _ = secure.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"))
+				}()
+			}
+		}()
 	})
 
 	It("rejects non-CONNECT requests", func() {
-		srv := httptest.NewServer(p.handler())
+		srv := httptest.NewServer((&ConnectProxy{}).handler(socketPath))
 		DeferCleanup(srv.Close)
 
 		resp, err := http.Get(srv.URL)
@@ -103,18 +97,8 @@ var _ = Describe("ConnectProxy", func() {
 		Expect(resp.StatusCode).To(Equal(http.StatusMethodNotAllowed))
 	})
 
-	It("tunnels CONNECT to the address from status", func(ctx context.Context) {
-		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte("hello"))
-		}))
-		DeferCleanup(upstream.Close)
-
-		cluster := &infrav1alpha1.LimaCluster{}
-		Expect(p.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "test-cluster"}, cluster)).To(Succeed())
-		cluster.Status.LoadBalancerAddress = "127.0.0.1"
-		Expect(p.Client.Status().Update(ctx, cluster)).To(Succeed())
-
-		srv := httptest.NewServer(p.handler())
+	It("tunnels CONNECT through the agent socket", func() {
+		srv := httptest.NewServer((&ConnectProxy{}).handler(socketPath))
 		DeferCleanup(srv.Close)
 
 		proxyURL, err := url.Parse(srv.URL)
@@ -126,12 +110,7 @@ var _ = Describe("ConnectProxy", func() {
 			DisableKeepAlives: true,
 		}}
 
-		u, err := url.Parse(upstream.URL)
-		Expect(err).NotTo(HaveOccurred())
-		_, port, err := net.SplitHostPort(u.Host)
-		Expect(err).NotTo(HaveOccurred())
-
-		resp, err := client.Get("https://lima-default-test-cluster-lb.local:" + port + "/")
+		resp, err := client.Get("https://example.local:6443/")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { _ = resp.Body.Close() })
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
@@ -140,4 +119,31 @@ var _ = Describe("ConnectProxy", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(body)).To(Equal("hello"))
 	})
+
+	It("reports a missing agent socket", func() {
+		srv := httptest.NewServer((&ConnectProxy{}).handler(filepath.Join(GinkgoT().TempDir(), "absent.sock")))
+		DeferCleanup(srv.Close)
+
+		proxyURL, err := url.Parse(srv.URL)
+		Expect(err).NotTo(HaveOccurred())
+
+		client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
+		_, err = client.Get("https://example.local:6443/")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("Bad Gateway"))
+	})
 })
+
+func TestProxyDefaults(t *testing.T) {
+	if DefaultProxyAddr != ":9785" {
+		t.Errorf("DefaultProxyAddr = %q, want :9785", DefaultProxyAddr)
+	}
+
+	if !strings.HasPrefix(DefaultProxyURL, "http://") || !strings.Contains(DefaultProxyURL, ":9785") {
+		t.Errorf("DefaultProxyURL = %q, want an http URL on :9785", DefaultProxyURL)
+	}
+
+	if AgentSocketPath != "/var/run/lima-agent/agent.sock" {
+		t.Errorf("AgentSocketPath = %q, want /var/run/lima-agent/agent.sock", AgentSocketPath)
+	}
+}

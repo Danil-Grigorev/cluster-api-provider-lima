@@ -1,5 +1,8 @@
-// limactl-agent is a host-side HTTP API that manages Lima instances on
-// behalf of an in-cluster controller, using Lima's Go packages.
+// The agent is a host-side HTTP API that manages Lima instances on
+// behalf of an in-cluster controller, using Lima's Go packages. It is
+// the limactl-agent implementation, moved into the controller binary
+// and served from the manager (see agent_autostart.go for the
+// `agent` subcommand).
 //
 // API:
 //
@@ -9,17 +12,16 @@
 //	POST   /v1/instances/{name}/prepare       -> create+download cache+delete, no boot (body limactl.StartRequest)
 //	DELETE /v1/instances/{name}                -> delete
 //	GET    /v1/host                            -> Lima built-in defaults derived from the host
+//	CONNECT <host:port>                        -> tunnel to a Lima instance's leased address
 //
 // Start, prepare and delete are asynchronous: they return 202 and run in
 // the background, one operation per instance at a time.
 //
-// Usage:
-//
-//	limactl-agent             run the daemon in the foreground
-//	limactl-agent install     register the daemon with the host service manager;
-//	                         bakes the resolved limactl path into the unit;
-//	                         --provider also scaffolds the provider CR
-//	limactl-agent uninstall   remove the registration from the host service manager
+// The agent listens only on a Unix domain socket at a fixed path
+// (defaultSocketPath); the manager pod mounts that socket and the
+// controller-runtime CONNECT proxy forwards to it over the socket.
+// Lima execution stays on the host, where limactl, qemu and the Lima
+// state live.
 package main
 
 import (
@@ -30,7 +32,9 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -38,6 +42,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,7 +60,6 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/usrlocal"
 	"github.com/lima-vm/lima/v2/pkg/yqutil"
 	"github.com/pbnjay/memory"
-	"github.com/spf13/cobra"
 
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
@@ -92,16 +96,10 @@ type agent struct {
 	ops map[string]*trackedOp // last operation per instance
 }
 
-func main() {
-	flags := &daemonFlags{}
-
-	cmd := newRootCommand(flags)
-	cmd.RunE = func(*cobra.Command, []string) error { return runDaemon(flags) }
-
-	if err := cmd.Execute(); err != nil {
-		os.Exit(1)
-	}
-}
+// defaultSocketPath is the fixed Unix socket path the agent listens on.
+// It is a plain system location, like /var/run/docker.sock, so no
+// configuration is needed on either side of the mount.
+const defaultSocketPath = "/tmp/lima-agent/agent.sock"
 
 // removeStaleSocket removes a socket path left by a dead agent, but
 // leaves a live listener untouched.
@@ -129,17 +127,22 @@ func runDaemon(flags *daemonFlags) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
-	removeStaleSocket(flags.listen)
+	if err := os.MkdirAll(filepath.Dir(defaultSocketPath), 0o755); err != nil {
+		log.Fatal(err)
+	}
 
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", flags.listen)
+	removeStaleSocket(defaultSocketPath)
+
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", defaultSocketPath)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	if err := os.Chmod(flags.listen, 0o600); err != nil {
+	if err := os.Chmod(defaultSocketPath, 0o666); err != nil {
 		log.Fatal(err)
 	}
-	defer func() { _ = os.Remove(flags.listen) }()
+
+	defer removeStaleSocket(defaultSocketPath)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
@@ -149,6 +152,7 @@ func runDaemon(flags *daemonFlags) error {
 	mux.HandleFunc("DELETE /v1/instances/{name}", a.del)
 	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
 	mux.HandleFunc("GET /v1/host", a.host)
+	mux.HandleFunc("CONNECT /", a.connect)
 
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
@@ -177,6 +181,139 @@ func runDaemon(flags *daemonFlags) error {
 // host returns the Lima built-in defaults derived from this host.
 func (a *agent) host(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, hostDefaults())
+}
+
+// connect tunnels a CONNECT request to the leased address of a Lima
+// instance, so clients without a route to the VM networks can reach
+// the workload API through the agent. The manager pod forwards
+// CONNECT requests here over the Unix socket.
+func (a *agent) connect(w http.ResponseWriter, r *http.Request) {
+	target := r.Host
+	if target == "" {
+		target = r.URL.Host
+	}
+
+	if _, _, err := net.SplitHostPort(target); err != nil {
+		http.Error(w, "invalid CONNECT target", http.StatusBadRequest)
+
+		return
+	}
+
+	upstreamAddr, err := resolveConnectTarget(r.Context(), target)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+
+		return
+	}
+
+	upstream, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(r.Context(), "tcp", upstreamAddr)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+
+		return
+	}
+
+	defer func() { _ = upstream.Close() }()
+
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
+
+		return
+	}
+
+	conn, rw, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		return
+	}
+
+	if err := rw.Flush(); err != nil {
+		return
+	}
+
+	go func() {
+		_, _ = io.Copy(upstream, conn)
+		_ = upstream.Close()
+		_ = conn.Close()
+	}()
+
+	_, _ = io.Copy(conn, upstream)
+}
+
+// resolveConnectTarget maps a CONNECT target to a dialable address:
+// IP literals pass through, instance names and hostnames resolve via
+// Lima's store.
+func resolveConnectTarget(ctx context.Context, target string) (string, error) {
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		return "", err
+	}
+
+	if net.ParseIP(host) != nil {
+		return target, nil
+	}
+
+	inst, err := findInstance(ctx, host)
+	if err != nil {
+		return "", err
+	}
+
+	ips, err := resolveNetworkIPs(ctx, inst)
+	if err != nil {
+		return "", err
+	}
+
+	ip, ok := pickNetworkIP(ips)
+	if !ok {
+		return "", fmt.Errorf("instance %q has no resolved network address", inst.Name)
+	}
+
+	return net.JoinHostPort(ip, port), nil
+}
+
+// findInstance looks up an instance by name or by its Lima hostname,
+// optionally suffixed with .local, skipping instances that fail to
+// inspect.
+func findInstance(ctx context.Context, name string) (*limatype.Instance, error) {
+	name = strings.TrimSuffix(name, ".local")
+
+	names, err := store.Instances()
+	if err != nil {
+		return nil, err
+	}
+
+	for _, n := range names {
+		inst, err := store.Inspect(ctx, n)
+		if err != nil {
+			continue
+		}
+
+		if inst.Name == name || inst.Hostname == name {
+			return inst, nil
+		}
+	}
+
+	return nil, fmt.Errorf("no instance named %q", name)
+}
+
+// pickNetworkIP chooses a host-routable address for the instance.
+func pickNetworkIP(ips map[string]string) (string, bool) {
+	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
+		return ip, true
+	}
+
+	keys := slices.Sorted(maps.Keys(ips))
+	if len(keys) == 0 {
+		return "", false
+	}
+
+	return ips[keys[0]], true
 }
 
 // hostDefaults mirrors Lima's built-in defaults (pkg/limayaml): CPU count

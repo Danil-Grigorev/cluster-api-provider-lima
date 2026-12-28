@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the limactl-agent binary from the GitHub release assets.
+# Install the manager binary (the agent is its `agent` subcommand) from the GitHub release assets.
 #
 # Usage:
 #   curl -sSL https://raw.githubusercontent.com/Danil-Grigorev/cluster-api-provider-lima/main/install.sh | sh
@@ -30,7 +30,7 @@ darwin | linux) ;;
 	;;
 esac
 
-asset="limactl-agent-${os}-${arch}"
+asset="manager-${os}-${arch}"
 version="${1:-${INSTALL_VERSION:-}}"
 if [ -n "$version" ]; then
 	base="https://github.com/$REPO/releases/download/$version"
@@ -64,15 +64,15 @@ if curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt" 2>/dev/null; then
 	fi
 fi
 
-if install -m 0755 "$tmp/$asset" "$INSTALL_DIR/limactl-agent" 2>/dev/null; then
+if install -m 0755 "$tmp/$asset" "$INSTALL_DIR/manager" 2>/dev/null; then
 	:
 else
-	sudo install -m 0755 "$tmp/$asset" "$INSTALL_DIR/limactl-agent"
+	sudo install -m 0755 "$tmp/$asset" "$INSTALL_DIR/manager"
 fi
 
-echo "install.sh: installed $INSTALL_DIR/limactl-agent"
+echo "install.sh: installed $INSTALL_DIR/manager"
 case ":$PATH:" in
 *":$INSTALL_DIR:"*) ;;
 *) echo "install.sh: note: $INSTALL_DIR is not in your PATH" ;;
 esac
-echo "Next: run 'limactl-agent install' to register autostart, or 'limactl-agent install --provider' to also scaffold the provider CR."
+echo "Next: run 'manager agent install' to register autostart, or 'manager agent install --provider' to also scaffold the provider CR."

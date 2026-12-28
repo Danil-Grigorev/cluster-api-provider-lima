@@ -77,7 +77,7 @@ func init() {
 	utilruntime.Must(err)
 }
 
-// WorkloadKubeconfigReconciler adds a proxy-url to lima agent for controller
+// WorkloadKubeconfigReconciler adds a proxy-url for in-cluster clients
 // and a -no-proxy sibling keeps the plain kubeconfig for clients that
 // have a route (local usage)
 type WorkloadKubeconfigReconciler struct {

@@ -116,8 +116,8 @@ jobs:
         
       - name: Install limactl-agent (autostart)
         run: |
-          go build -o bin/limactl-agent ./cmd/limactl-agent
-          bin/limactl-agent install --listen 0.0.0.0:9785
+          go build -o bin/manager .
+          bin/manager agent install
 
       - name: Deploy (kind cluster, image, controller)
         run: make deploy

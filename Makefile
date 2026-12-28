@@ -11,11 +11,11 @@ BUILD_LDFLAGS ?= -w
 RUN_NAME ?= capi-e2e
 
 # Lima's Go packages stamp instances with pkg/version.Version, which is only
-# filled in at link time. Without this the limactl-agent creates instances whose
+# filled in at link time. Without this the agent creates instances whose
 # lima-version file is "<unknown>" (limactl then warns on every command), so
 # embed the lima module version the agent is built against.
 LIMA_MODULE_VERSION := $(shell go list -m -f '{{.Version}}' github.com/lima-vm/lima/v2)
-# Provider version stamped into the agent (doubles as the manifest bundle OCI
+# Provider version stamped into the manager (doubles as the manifest bundle OCI
 # tag in the scaffolded CR): tagged dev builds carry the real tag, untagged
 # trees fall back to latest, the moving bundle tag.
 AGENT_VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo latest)
@@ -61,11 +61,9 @@ CAPI_OP_NAMESPACE ?= capi-operator-system
 CAPI_OP_TIMEOUT ?= 5m
 CAIO_SET ?= core.cluster-api.enabled=true,bootstrap.kubeadm.enabled=true,controlPlane.kubeadm.enabled=true
 
-# limactl-agent (host-side) settings. The agent serves only its Unix
-# domain socket; the kind node bind-mounts it and the manager pod
-# mounts it from there (see deploy/kind-config.yaml).
-LIMA_AGENT_SOCKET ?= $(HOME)/agent.sock
-LIMA_AGENT_LISTEN ?= $(LIMA_AGENT_SOCKET)
+# The agent serves only its Unix domain socket at a fixed path
+# (defaultSocketPath in agent.go); the kind node bind-mounts it and
+# the manager pod mounts it from there (see deploy/kind-config.yaml).
 LIMA_AGENT_LOG ?= $(BIN_DIR)/limactl-agent.log
 
 GITHUB_ACTOR ?= $(shell gh api user -q .login 2>/dev/null | grep -E '^[A-Za-z0-9-]+$$' | head -1)
@@ -118,58 +116,52 @@ envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
 
 .PHONY: e2e
 e2e: ## Fast dev-loop test against the deployed controller; fails fast with diagnostics and cleans up.
-	LIMA_AGENT_LOG=$(LIMA_AGENT_LOG) LIMA_AGENT_SOCKET=$(LIMA_AGENT_SOCKET) \
 	RUN_NAME=$(RUN_NAME) GITHUB_ACTOR=$(GITHUB_ACTOR) GITHUB_TOKEN=$(GITHUB_TOKEN) \
 		go test -tags=e2e ./test/e2e -count=1 -timeout 40m -v -ginkgo.v
 
 ##@ Build
 
 .PHONY: build
-build: generate ## Build manager binary.
-	go build -ldflags="$(BUILD_LDFLAGS)" -o $(BIN_DIR)/manager main.go
-
-.PHONY: build-agent
-build-agent: ## Build the host-side limactl-agent binary.
-	go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/limactl-agent ./cmd/limactl-agent
+build: generate ## Build manager binary (the agent is its `agent` subcommand).
+	go build -ldflags="$(AGENT_LDFLAGS)" -o $(BIN_DIR)/manager .
 
 .PHONY: docker-build
 docker-build: ## Build the manager container image.
 	docker build -t $(IMG) .
 
 .PHONY: run
-run: agent-start ## Run the manager against the cluster in ~/.kube/config (requires the host limactl-agent).
-	LIMA_AGENT_SOCKET=$(LIMA_AGENT_SOCKET) \
-	go run -ldflags="$(BUILD_LDFLAGS)" ./main.go
+run: agent-start ## Run the manager against the cluster in ~/.kube/config (requires the host agent).
+	go run -ldflags="$(BUILD_LDFLAGS)" .
 
 ##@ limactl-agent (host side)
 
 .PHONY: agent-start
-agent-start: build-agent ## Start the host-side limactl-agent in the background (idempotent).
-	@if curl -sf --unix-socket $(LIMA_AGENT_SOCKET) http://agent/healthz >/dev/null 2>&1; then \
-		echo "limactl-agent already running on $(LIMA_AGENT_SOCKET)"; \
+agent-start: build ## Start the host-side agent in the background (idempotent).
+	@if curl -sf --unix-socket /tmp/lima-agent/agent.sock http://agent/healthz >/dev/null 2>&1; then \
+		echo "limactl-agent already running on /tmp/lima-agent/agent.sock"; \
 	else \
 		echo "starting limactl-agent (log: $(LIMA_AGENT_LOG))"; \
-		nohup $(BIN_DIR)/limactl-agent --listen $(LIMA_AGENT_LISTEN) \
+		nohup $(BIN_DIR)/manager agent \
 			> $(LIMA_AGENT_LOG) 2>&1 & \
 		for i in $$(seq 1 30); do \
-			curl -sf --unix-socket $(LIMA_AGENT_SOCKET) http://agent/healthz >/dev/null 2>&1 && break; \
+			curl -sf --unix-socket /tmp/lima-agent/agent.sock http://agent/healthz >/dev/null 2>&1 && break; \
 			sleep 0.5; \
 		done; \
-		curl -sf --unix-socket $(LIMA_AGENT_SOCKET) http://agent/healthz >/dev/null 2>&1 \
+		curl -sf --unix-socket /tmp/lima-agent/agent.sock http://agent/healthz >/dev/null 2>&1 \
 			|| { echo "limactl-agent failed to start; see $(LIMA_AGENT_LOG)"; cat $(LIMA_AGENT_LOG) 2>/dev/null; exit 1; }; \
-		echo "limactl-agent is up on $(LIMA_AGENT_SOCKET)"; \
+		echo "limactl-agent is up on /tmp/lima-agent/agent.sock"; \
 	fi
 
 .PHONY: agent-stop
 agent-stop: ## Stop the host-side limactl-agent.
-	-pkill -f "bin/limactl-agent" 2>/dev/null || true
+	-pkill -f "bin/manager agent" 2>/dev/null || true
 	@echo "limactl-agent stopped"
 
 ##@ Release
 
 .PHONY: kind-cluster
 kind-cluster: agent-start ## Create a kind cluster for development (agent must start first: the socket must exist for extraMounts).
-	@CFG=$$(mktemp); sed "s|__LIMA_AGENT_SOCKET__|$(LIMA_AGENT_SOCKET)|" deploy/kind-config.yaml > $$CFG; kind create cluster --name=cluster-api-provider-lima --config=$$CFG; rc=$$?; rm -f $$CFG; exit $$rc
+	kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
 
 .PHONY: kind-delete
 kind-delete: ## Delete the kind cluster used for development.

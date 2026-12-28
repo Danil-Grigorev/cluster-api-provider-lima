@@ -10,9 +10,6 @@ spec:
   deployment:
     containers:
       - name: manager
-        env:
-          - name: LIMA_AGENT_SOCKET
-            value: {{ .PodSocket }}
         volumeMounts:
           - name: agent-socket
             mountPath: {{ .PodSocket }}

@@ -1,5 +1,5 @@
 # Release: one tag produces all three artifacts — the controller image,
-# the manifest bundle (OCI), and the limactl-agent binaries (GitHub
+# the manifest bundle (OCI), and the manager binaries (GitHub
 # release). The manifest bundle and metadata are generated into _out/ by
 # `make release-bundle`, the same path CI and local runs use. The agent
 # binaries build on a macOS runner because the darwin target needs cgo
@@ -90,7 +90,7 @@ jobs:
             echo
             echo "- Controller image: \`ghcr.io/${{ steps.version.outputs.repo_lc }}:${{ steps.version.outputs.version }}\`"
             echo "- Manifest bundle: \`ghcr.io/${{ steps.version.outputs.repo_lc }}-provider-manifests:${{ steps.version.outputs.version }}\`"
-            echo "- limactl-agent: GitHub release assets with checksums.txt"
+            echo "- manager (agent subcommand): GitHub release assets with checksums.txt"
           } >> "$GITHUB_STEP_SUMMARY"
 
   agent:
@@ -116,7 +116,7 @@ jobs:
         id: version
         run: echo "lima_module_version=$(go list -m -f '{{.Version}}' github.com/lima-vm/lima/v2)" >> "$GITHUB_OUTPUT"
 
-      - name: Release limactl-agent binaries
+      - name: Release manager binaries
         uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"

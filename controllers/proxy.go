@@ -17,6 +17,7 @@ limitations under the License.
 package controllers
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -26,31 +27,29 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
-
-	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
-	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
-// DefaultProxyAddr is the loopback address the CONNECT proxy listens on.
-const DefaultProxyAddr = "127.0.0.1:9785"
+// DefaultProxyAddr is the address the CONNECT proxy listens on inside
+// the manager pod. It is not loopback: other pods reach it through the
+// controller-manager Service, so the pod needs no hostNetwork.
+const DefaultProxyAddr = ":9785"
 
-// DefaultProxyURL is the proxy URL stamped into workload kubeconfigs.
-const DefaultProxyURL = "http://127.0.0.1:9785"
+// DefaultProxyURL is the proxy URL stamped into workload kubeconfigs,
+// reachable from any pod in the management cluster via the Service.
+const DefaultProxyURL = "http://controller-manager.cali-system.svc.cluster.local:9785"
 
-// ConnectProxy is a CONNECT-only HTTP proxy that tunnels to Lima
-// instances by the addresses recorded in LimaCluster and LimaMachine
-// status, so clients that cannot route to the VM networks can reach
-// the workload API server through the controller pod.
+// AgentSocketPath is the fixed in-pod path of the agent's Unix socket,
+// mounted from the host socket. The agent server owns the proxy logic;
+// this process only forwards CONNECT requests to it.
+const AgentSocketPath = "/var/run/lima-agent/agent.sock"
+
+// ConnectProxy forwards CONNECT requests from other pods to the agent
+// over its Unix socket, where the agent tunnels them to Lima instances.
 type ConnectProxy struct {
-	Client client.Client
-	Addr   string
+	Addr       string
+	SocketPath string
 }
-
-// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters,verbs=get;list;watch
-// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachines,verbs=get;list;watch
 
 // Start serves the CONNECT proxy until ctx is done.
 func (p *ConnectProxy) Start(ctx context.Context) error {
@@ -59,12 +58,17 @@ func (p *ConnectProxy) Start(ctx context.Context) error {
 		addr = DefaultProxyAddr
 	}
 
+	socketPath := p.SocketPath
+	if socketPath == "" {
+		socketPath = AgentSocketPath
+	}
+
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
 
-	srv := &http.Server{Handler: p.handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: p.handler(socketPath), ReadHeaderTimeout: 10 * time.Second}
 
 	go func() {
 		<-ctx.Done()
@@ -75,7 +79,7 @@ func (p *ConnectProxy) Start(ctx context.Context) error {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	log.FromContext(ctx).Info("starting CONNECT proxy", "addr", addr)
+	log.FromContext(ctx).Info("starting CONNECT proxy", "addr", addr, "agent-socket", socketPath)
 
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -84,45 +88,54 @@ func (p *ConnectProxy) Start(ctx context.Context) error {
 	return nil
 }
 
-func (p *ConnectProxy) handler() http.Handler {
+func (p *ConnectProxy) handler(socketPath string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodConnect {
 			http.Error(w, "CONNECT only", http.StatusMethodNotAllowed)
+
 			return
 		}
 
-		p.connect(w, r)
+		p.forward(w, r, socketPath)
 	})
 }
 
-func (p *ConnectProxy) connect(w http.ResponseWriter, r *http.Request) {
-	target := r.Host
-	if target == "" {
-		target = r.URL.Host
-	}
-
-	host, port, err := net.SplitHostPort(target)
-	if err != nil {
-		http.Error(w, "invalid CONNECT target", http.StatusBadRequest)
-		return
-	}
-
-	upstreamAddr, err := p.resolve(r.Context(), host, port)
+// forward relays one CONNECT request to the agent over the Unix socket
+// and, once the agent accepts the tunnel, copies bytes both ways.
+func (p *ConnectProxy) forward(w http.ResponseWriter, r *http.Request, socketPath string) {
+	upstream, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(r.Context(), "unix", socketPath)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
+
 		return
 	}
 
-	upstream, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(r.Context(), "tcp", upstreamAddr)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
 	defer func() { _ = upstream.Close() }()
+
+	if _, err := fmt.Fprintf(upstream, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", r.Host, r.Host); err != nil {
+		return
+	}
+
+	reader := bufio.NewReader(upstream)
+
+	status, err := reader.ReadString('\n')
+	if err != nil || !strings.Contains(status, " 200 ") {
+		http.Error(w, "agent refused the CONNECT request", http.StatusBadGateway)
+
+		return
+	}
+
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil || line == "\r\n" {
+			break
+		}
+	}
 
 	hijacker, ok := w.(http.Hijacker)
 	if !ok {
 		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
+
 		return
 	}
 
@@ -130,6 +143,7 @@ func (p *ConnectProxy) connect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+
 	defer func() { _ = conn.Close() }()
 
 	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
@@ -146,70 +160,5 @@ func (p *ConnectProxy) connect(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 	}()
 
-	_, _ = io.Copy(conn, upstream)
-}
-
-// resolve maps a CONNECT host to a dialable address: IP literals pass
-// through, load balancer hostnames use LimaCluster status, and machine
-// hostnames use LimaMachine status.
-func (p *ConnectProxy) resolve(ctx context.Context, host, port string) (string, error) {
-	if net.ParseIP(host) != nil {
-		return net.JoinHostPort(host, port), nil
-	}
-
-	name := strings.TrimSuffix(host, ".local")
-
-	if addr, ok, err := p.lbAddress(ctx, name); err != nil {
-		return "", err
-	} else if ok {
-		return net.JoinHostPort(addr, port), nil
-	}
-
-	if addr, ok, err := p.machineAddress(ctx, name); err != nil {
-		return "", err
-	} else if ok {
-		return net.JoinHostPort(addr, port), nil
-	}
-
-	return "", fmt.Errorf("no Lima instance %q in status", host)
-}
-
-// lbAddress returns the load balancer address recorded in the status of
-// the LimaCluster whose load balancer hostname is name.
-func (p *ConnectProxy) lbAddress(ctx context.Context, name string) (addr string, ok bool, err error) {
-	clusters := &infrav1alpha1.LimaClusterList{}
-	if err := p.Client.List(ctx, clusters); err != nil {
-		return "", false, err
-	}
-
-	for _, cluster := range clusters.Items {
-		if strings.TrimSuffix(lbHostname(LBInstanceName(&cluster)), ".local") == name && cluster.Status.LoadBalancerAddress != "" {
-			return cluster.Status.LoadBalancerAddress, true, nil
-		}
-	}
-
-	return "", false, nil
-}
-
-// machineAddress returns the first internal address recorded in the
-// status of the LimaMachine whose hostname is name.
-func (p *ConnectProxy) machineAddress(ctx context.Context, name string) (addr string, ok bool, err error) {
-	machines := &infrav1alpha1.LimaMachineList{}
-	if err := p.Client.List(ctx, machines); err != nil {
-		return "", false, err
-	}
-
-	for _, machine := range machines.Items {
-		if hostname.FromInstName(InstanceName(&machine)) != name {
-			continue
-		}
-
-		for _, addr := range machine.Status.Addresses {
-			if addr.Type == clusterv1.MachineInternalIP {
-				return addr.Address, true, nil
-			}
-		}
-	}
-
-	return "", false, nil
+	_, _ = io.Copy(conn, reader)
 }

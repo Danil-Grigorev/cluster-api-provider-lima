@@ -23,10 +23,16 @@ import (
 )
 
 func TestDaemonFlagsArgs(t *testing.T) {
-	flags := &daemonFlags{listen: "/home/user/agent.sock", limactlPath: "limactl", opTimeout: 15 * time.Minute}
+	flags := &daemonFlags{limactlPath: "limactl", opTimeout: 15 * time.Minute}
 
-	want := []string{"--listen", "/home/user/agent.sock", "--limactl", "limactl", "--op-timeout", "15m0s"}
+	want := []string{"--limactl", "limactl", "--op-timeout", "15m0s"}
 	if got := flags.args(); !slices.Equal(got, want) {
 		t.Errorf("args() = %v, want %v", got, want)
+	}
+}
+
+func TestDefaultSocketPath(t *testing.T) {
+	if defaultSocketPath != "/tmp/lima-agent/agent.sock" {
+		t.Errorf("defaultSocketPath = %q, want /tmp/lima-agent/agent.sock", defaultSocketPath)
 	}
 }

@@ -32,9 +32,6 @@ spec:
         args:
         - --leader-elect
         - --metrics-bind-address=127.0.0.1:8080
-        env:
-        - name: LIMA_AGENT_SOCKET
-          value: /agent.sock
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager
@@ -50,12 +47,12 @@ spec:
           readOnlyRootFilesystem: true
         volumeMounts:
         - name: agent-socket
-          mountPath: /agent.sock
+          mountPath: /var/run/lima-agent
       volumes:
       - name: agent-socket
         hostPath:
-          path: /mnt/agent.sock
-          type: Socket
+          path: /mnt/lima-agent
+          type: DirectoryOrCreate
       securityContext:
         runAsNonRoot: true
       serviceAccountName: controller-manager

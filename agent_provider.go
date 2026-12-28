@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,8 +27,7 @@ const (
 	providerOCIRepo     = "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests"
 	defaultNamespace    = "cali-system"
 	providerFieldOwner  = "limactl-agent"
-	agentSocketPodPath  = "/agent.sock"
-	agentSocketNodePath = "/mnt/agent.sock"
+	agentSocketNodePath = "/mnt/lima-agent"
 )
 
 // version is the provider version stamped at link time; it doubles as the
@@ -54,8 +55,8 @@ func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
 
 // scaffoldProvider renders the InfrastructureProvider template and applies it
 // through the Kubernetes API, always wiring the agent over its Unix socket.
-func (p *providerOptions) scaffoldProvider(socketPath string) error {
-	probeAgentSocket(socketPath)
+func (p *providerOptions) scaffoldProvider() error {
+	probeAgentSocket(defaultSocketPath)
 
 	data := struct {
 		PodSocket  string
@@ -64,7 +65,7 @@ func (p *providerOptions) scaffoldProvider(socketPath string) error {
 		OCIRef     string
 		Namespace  string
 	}{
-		PodSocket:  agentSocketPodPath,
+		PodSocket:  controllers.AgentSocketPath,
 		NodeSocket: agentSocketNodePath,
 		Version:    version,
 		OCIRef:     fmt.Sprintf("%s:%s", providerOCIRepo, version),
