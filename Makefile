@@ -137,7 +137,6 @@ docker-build: ## Build the manager container image.
 
 .PHONY: run
 run: agent-start ## Run the manager against the cluster in ~/.kube/config (requires the host limactl-agent).
-	LIMA_AGENT_SOCKET=$(LIMA_AGENT_SOCKET) \
 	go run -ldflags="$(BUILD_LDFLAGS)" ./main.go
 
 ##@ limactl-agent (host side)

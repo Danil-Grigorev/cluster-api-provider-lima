@@ -17,7 +17,6 @@ limitations under the License.
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 
@@ -49,6 +48,10 @@ import (
 var (
 	scheme   = runtime.NewScheme()
 	setupLog = ctrl.Log.WithName("setup")
+	// agentSocketPath is the fixed pod-side path of the limactl-agent Unix socket,
+	// mounted from the kind node (see deploy/kind-config.yaml and config/manager/manager.yaml).
+	agentSocketPath = "/mnt/lima-agent/agent.sock"
+
 	// secretCacheSelector restricts the secret cache to secrets labeled with the cluster name.
 	secretCacheSelector labels.Selector
 )
@@ -92,14 +95,7 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 
-	limaAgentSocket := os.Getenv("LIMA_AGENT_SOCKET")
-	if limaAgentSocket == "" {
-		setupLog.Error(errors.New("no limactl-agent socket configured"),
-			"the manager requires LIMA_AGENT_SOCKET to be set")
-		os.Exit(1)
-	}
-
-	limaClient := adapter.NewSocket(limaAgentSocket)
+	limaClient := adapter.NewSocket(agentSocketPath)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
@@ -212,7 +208,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupLog.Info("starting manager", "limactl-agent-socket", limaAgentSocket)
+	setupLog.Info("starting manager", "limactl-agent-socket", agentSocketPath)
 
 	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "problem running manager")

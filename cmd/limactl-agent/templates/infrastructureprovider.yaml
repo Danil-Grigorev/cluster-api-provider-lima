@@ -10,9 +10,6 @@ spec:
   deployment:
     containers:
       - name: manager
-        env:
-          - name: LIMA_AGENT_SOCKET
-            value: /mnt/lima-agent/agent.sock
         volumeMounts:
           - name: agent-socket
             mountPath: /mnt/lima-agent

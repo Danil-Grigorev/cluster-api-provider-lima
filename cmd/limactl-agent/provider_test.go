@@ -63,8 +63,6 @@ func TestRenderManifests(t *testing.T) {
 		"oci: ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
 		"namespace: cali-system",
 		"name: manager",
-		"- name: LIMA_AGENT_SOCKET",
-		"value: /mnt/lima-agent/agent.sock",
 		"mountPath: /mnt/lima-agent",
 		"name: agent-socket",
 		"hostPath:",

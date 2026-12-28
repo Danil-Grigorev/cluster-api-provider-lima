@@ -32,9 +32,6 @@ spec:
         args:
         - --leader-elect
         - --metrics-bind-address=127.0.0.1:8080
-        env:
-        - name: LIMA_AGENT_SOCKET
-          value: /mnt/lima-agent/agent.sock
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager

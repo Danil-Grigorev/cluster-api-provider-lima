@@ -47,7 +47,7 @@ type providerOptions struct {
 
 // bindProviderFlags binds the --provider scaffolding flags onto cmd.
 func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
-	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent socket env")
+	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent socket mount")
 	cmd.Flags().StringVar(&p.namespace, "namespace", defaultNamespace, "namespace for the provider objects")
 }
 
