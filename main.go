@@ -92,14 +92,14 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 
-	limaAgentEndpoint := os.Getenv("LIMA_AGENT_ENDPOINT")
-	if limaAgentEndpoint == "" {
-		setupLog.Error(errors.New("no limactl-agent endpoint configured"),
-			"the manager requires LIMA_AGENT_ENDPOINT to be set")
+	limaAgentSocket := os.Getenv("LIMA_AGENT_SOCKET")
+	if limaAgentSocket == "" {
+		setupLog.Error(errors.New("no limactl-agent socket configured"),
+			"the manager requires LIMA_AGENT_SOCKET to be set")
 		os.Exit(1)
 	}
 
-	limaClient := adapter.New(limaAgentEndpoint)
+	limaClient := adapter.NewSocket(limaAgentSocket)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
@@ -186,8 +186,7 @@ func main() {
 	}
 
 	if err = (&controllers.WorkloadKubeconfigReconciler{
-		Client:   mgr.GetClient(),
-		ProxyURL: limaAgentEndpoint,
+		Client: mgr.GetClient(),
 	}).SetupWithManager(ctx, mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkloadKubeconfig")
 		os.Exit(1)
@@ -204,7 +203,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupLog.Info("starting manager", "limactl-agent-endpoint", limaAgentEndpoint)
+	setupLog.Info("starting manager", "limactl-agent-socket", limaAgentSocket)
 
 	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "problem running manager")

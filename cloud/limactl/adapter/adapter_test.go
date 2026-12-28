@@ -19,8 +19,10 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -205,5 +207,20 @@ var _ = Describe("Adapter", func() {
 		d, err := a.HostDefaults(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(d).To(Equal(&limactl.HostDefaults{CPUs: 4, MemoryBytes: 4 * 1024 * 1024 * 1024, Arch: "arm64", OS: "darwin"}))
+	})
+
+	It("talks to the agent over a Unix socket", func() {
+		f := &fakeAgent{instances: map[string]map[string]any{}, opRunning: map[string]bool{}}
+		socketPath := filepath.Join(GinkgoT().TempDir(), "agent.sock")
+		ln, err := net.Listen("unix", socketPath)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = ln.Close() })
+		go func() { _ = http.Serve(ln, f.handler()) }()
+
+		a := NewSocket(socketPath)
+		Expect(a.Start(ctx, "vm3", limactl.StartRequest{Template: "default"})).To(Succeed())
+		st, err := a.GetStatus(ctx, "vm3")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limactl.IsRunning(st.Instance)).To(BeTrue())
 	})
 })

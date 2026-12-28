@@ -10,9 +10,6 @@
 //	DELETE /v1/instances/{name}                -> delete
 //	GET    /v1/host                            -> Lima built-in defaults derived from the host
 //
-// The listener doubles as an HTTP CONNECT proxy: CONNECT requests are
-// tunneled to the network addresses of known Lima instances, so clients
-// without a route to them can reach the instances over the host.
 // Start, prepare and delete are asynchronous: they return 202 and run in
 // the background, one operation per instance at a time.
 //
@@ -34,7 +31,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -42,14 +38,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	gproxy "github.com/elazarl/goproxy"
 	"github.com/lima-vm/lima/v2/pkg/instance"
 	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
 	"github.com/lima-vm/lima/v2/pkg/limatmpl"
@@ -98,89 +92,6 @@ type agent struct {
 	ops map[string]*trackedOp // last operation per instance
 }
 
-// newTunnelProxy returns a proxy that tunnels CONNECT requests only to
-// network addresses of known Lima instances.
-func (a *agent) newTunnelProxy() *gproxy.ProxyHttpServer {
-	p := gproxy.NewProxyHttpServer()
-	p.Logger = log.New(os.Stderr, "", log.LstdFlags)
-	p.OnRequest().HandleConnectFunc(func(target string, ctx *gproxy.ProxyCtx) (*gproxy.ConnectAction, string) {
-		host, err := resolveConnectTarget(ctx.Req.Context(), target)
-		if err != nil {
-			return gproxy.RejectConnect, target
-		}
-
-		return gproxy.OkConnect, host
-	})
-
-	return p
-}
-
-// resolveConnectTarget maps a CONNECT target to a tunneled address.
-func resolveConnectTarget(ctx context.Context, target string) (string, error) {
-	host, port, err := net.SplitHostPort(target)
-	if err != nil {
-		return "", err
-	}
-
-	if net.ParseIP(host) != nil {
-		return target, nil
-	}
-
-	inst, err := findInstance(ctx, host)
-	if err != nil {
-		return "", err
-	}
-
-	ips, err := resolveNetworkIPs(ctx, inst)
-	if err != nil {
-		return "", err
-	}
-
-	ip, ok := pickNetworkIP(ips)
-	if !ok {
-		return "", fmt.Errorf("instance %q has no resolved network address", inst.Name)
-	}
-
-	return net.JoinHostPort(ip, port), nil
-}
-
-// findInstance looks up an instance by name or by its Lima hostname,
-// optionally suffixed with .local, skipping instances that fail to inspect.
-func findInstance(ctx context.Context, name string) (*limatype.Instance, error) {
-	name = strings.TrimSuffix(name, ".local")
-
-	names, err := store.Instances()
-	if err != nil {
-		return nil, err
-	}
-
-	for _, n := range names {
-		inst, err := store.Inspect(ctx, n)
-		if err != nil {
-			continue
-		}
-
-		if inst.Name == name || inst.Hostname == name {
-			return inst, nil
-		}
-	}
-
-	return nil, fmt.Errorf("no instance named %q", name)
-}
-
-// pickNetworkIP chooses a host-routable address for the instance.
-func pickNetworkIP(ips map[string]string) (string, bool) {
-	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
-		return ip, true
-	}
-
-	for _, name := range slices.Sorted(maps.Keys(ips)) {
-		return ips[name], true
-	}
-
-	return "", false
-}
-
 func main() {
 	flags := &daemonFlags{}
 
@@ -190,6 +101,17 @@ func main() {
 	if err := cmd.Execute(); err != nil {
 		os.Exit(1)
 	}
+}
+
+// removeStaleSocket removes a socket path left by a dead agent, but
+// leaves a live listener untouched.
+func removeStaleSocket(path string) {
+	conn, err := (&net.Dialer{}).Dial("unix", path)
+	if err == nil {
+		_ = conn.Close()
+		return
+	}
+	_ = os.Remove(path)
 }
 
 func runDaemon(flags *daemonFlags) error {
@@ -206,10 +128,16 @@ func runDaemon(flags *daemonFlags) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", flags.listen)
+	removeStaleSocket(flags.listen)
+
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", flags.listen)
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := os.Chmod(flags.listen, 0o600); err != nil {
+		log.Fatal(err)
+	}
+	defer os.Remove(flags.listen)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
@@ -220,18 +148,7 @@ func runDaemon(flags *daemonFlags) error {
 	mux.HandleFunc("PUT /v1/instances/{name}/lb-config", a.lbConfig)
 	mux.HandleFunc("GET /v1/host", a.host)
 
-	// CONNECT proxies API server requests via ha-proxy endpoint of the LB VM
-	tunnel := a.newTunnelProxy()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodConnect {
-			tunnel.ServeHTTP(w, r)
-			return
-		}
-
-		mux.ServeHTTP(w, r)
-	})
-
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 
 	go func() {
 		<-ctx.Done()

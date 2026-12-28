@@ -96,9 +96,18 @@ type daemonFlags struct {
 }
 
 func bindDaemonFlags(fs *pflag.FlagSet, d *daemonFlags) {
-	fs.StringVar(&d.listen, "listen", "0.0.0.0:9785", "TCP address to listen on")
+	fs.StringVar(&d.listen, "listen", defaultSocketPath(), "Unix domain socket path to listen on")
 	fs.StringVar(&d.limactlPath, "limactl", "limactl", "path to limactl")
 	fs.DurationVar(&d.opTimeout, "op-timeout", 15*time.Minute, "timeout for a single limactl operation")
+}
+
+// defaultSocketPath is the agent socket under the user's home directory.
+func defaultSocketPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "agent.sock"
+	}
+	return filepath.Join(home, "agent.sock")
 }
 
 // args renders the daemon flags as command line arguments for the service unit.

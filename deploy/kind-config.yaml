@@ -1,9 +1,10 @@
-# kind cluster for development (same on macOS and Linux).
-# The in-cluster controller reaches the host-side lima-agent over HTTP:
-#   macOS (Docker Desktop): http://host.docker.internal:9785
-#   Linux (kind bridge):    http://172.18.0.1:9785  (the kind network's
-#                           gateway IP — verify with `docker network inspect kind`)
+# kind cluster for development. Template: the Makefile substitutes
+# __LIMA_AGENT_SOCKET__ with the host socket path ($HOME by default),
+# which kind config cannot expand itself.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
 - role: control-plane
+  extraMounts:
+  - hostPath: __LIMA_AGENT_SOCKET__
+    containerPath: /mnt/agent.sock

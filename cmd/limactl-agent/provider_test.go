@@ -46,15 +46,17 @@ func writeKubeconfig(t *testing.T, content string) {
 
 func TestRenderManifests(t *testing.T) {
 	out, err := renderManifest(struct {
-		Endpoint  string
-		Version   string
-		OCIRef    string
-		Namespace string
+		PodSocket  string
+		NodeSocket string
+		Version    string
+		OCIRef     string
+		Namespace  string
 	}{
-		Endpoint:  "http://localhost:9785",
-		Version:   "v0.2.0",
-		OCIRef:    "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
-		Namespace: "cali-system",
+		PodSocket:  "/agent.sock",
+		NodeSocket: "/mnt/agent.sock",
+		Version:    "v0.2.0",
+		OCIRef:     "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
+		Namespace:  "cali-system",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -65,12 +67,20 @@ func TestRenderManifests(t *testing.T) {
 		"oci: ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
 		"namespace: cali-system",
 		"name: manager",
-		"- name: LIMA_AGENT_ENDPOINT",
-		"value: http://localhost:9785",
+		"- name: LIMA_AGENT_SOCKET",
+		"value: /agent.sock",
+		"mountPath: /agent.sock",
+		"name: agent-socket",
+		"hostPath:",
+		"path: /mnt/agent.sock",
+		"type: Socket",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered manifests missing %q", want)
 		}
+	}
+	if strings.Contains(out, "LIMA_AGENT_ENDPOINT") {
+		t.Errorf("rendered manifests must not use the TCP endpoint: %s", out)
 	}
 }
 

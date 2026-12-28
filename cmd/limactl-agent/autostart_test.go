@@ -23,10 +23,9 @@ import (
 )
 
 func TestDaemonFlagsArgs(t *testing.T) {
-	flags := &daemonFlags{listen: "127.0.0.1:9785", limactlPath: "limactl", opTimeout: 15 * time.Minute}
+	flags := &daemonFlags{listen: "/home/user/agent.sock", limactlPath: "limactl", opTimeout: 15 * time.Minute}
 
-	want := []string{"--listen", "127.0.0.1:9785", "--limactl", "limactl", "--op-timeout", "15m0s"}
-
+	want := []string{"--listen", "/home/user/agent.sock", "--limactl", "limactl", "--op-timeout", "15m0s"}
 	if got := flags.args(); !slices.Equal(got, want) {
 		t.Errorf("args() = %v, want %v", got, want)
 	}

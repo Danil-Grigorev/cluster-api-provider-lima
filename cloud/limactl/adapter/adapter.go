@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -48,6 +49,22 @@ func New(endpoint string) *Adapter {
 	return &Adapter{
 		http: &http.Client{Timeout: 30 * time.Second},
 		base: strings.TrimRight(endpoint, "/"),
+	}
+}
+
+// NewSocket returns an Adapter that dials the agent over the Unix
+// domain socket at the given path. The base URL is a placeholder: only
+// the request path is used, the transport always dials the socket.
+func NewSocket(socketPath string) *Adapter {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		},
+	}
+	return &Adapter{
+		http: &http.Client{Timeout: 30 * time.Second, Transport: transport},
+		base: "http://agent",
 	}
 }
 

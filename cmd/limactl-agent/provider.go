@@ -1,19 +1,16 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"text/template"
 	"time"
 
-	"github.com/AlecAivazis/survey/v2"
 	"github.com/spf13/cobra"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,9 +22,11 @@ import (
 )
 
 const (
-	providerOCIRepo    = "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests"
-	defaultNamespace   = "cali-system"
-	providerFieldOwner = "limactl-agent"
+	providerOCIRepo     = "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests"
+	defaultNamespace    = "cali-system"
+	providerFieldOwner  = "limactl-agent"
+	agentSocketPodPath  = "/agent.sock"
+	agentSocketNodePath = "/mnt/agent.sock"
 )
 
 // version is the provider version stamped at link time; it doubles as the
@@ -44,60 +43,32 @@ var providerTmpl = template.Must(template.New("infrastructureprovider").Parse(pr
 // providerOptions holds the limactl-agent install --provider flags.
 type providerOptions struct {
 	enabled   bool
-	host      string
-	port      string
 	namespace string
 }
 
 // bindProviderFlags binds the --provider scaffolding flags onto cmd.
 func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
-	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent endpoint env")
-	cmd.Flags().StringVar(&p.host, "host", "", "host of the running limactl-agent (default: derived from --listen)")
-	cmd.Flags().StringVar(&p.port, "port", "", "port of the running limactl-agent (default: derived from --listen)")
+	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent socket env")
 	cmd.Flags().StringVar(&p.namespace, "namespace", defaultNamespace, "namespace for the provider objects")
 }
 
 // scaffoldProvider renders the InfrastructureProvider template and applies it
-// through the Kubernetes API. The endpoint defaults to the agent's listen
-// address, prompting for any missing value on a TTY.
-func (p *providerOptions) scaffoldProvider(listen string) error {
-	interactive := isInteractive()
-
-	listenHost, listenPort, _ := net.SplitHostPort(listen)
-
-	host := p.host
-	if host == "" {
-		host = cmp.Or(concreteHost(listenHost), "localhost")
-	}
-
-	if interactive && p.host == "" {
-		host = ask("limactl-agent host", host)
-	}
-
-	port := p.port
-	if port == "" {
-		port = cmp.Or(listenPort, "9785")
-	}
-
-	if interactive && p.port == "" {
-		port = ask("limactl-agent port", port)
-	}
-
-	namespace := p.namespace
-
-	endpoint := "http://" + net.JoinHostPort(host, port)
-	probeAgent(endpoint)
+// through the Kubernetes API, always wiring the agent over its Unix socket.
+func (p *providerOptions) scaffoldProvider(socketPath string) error {
+	probeAgentSocket(socketPath)
 
 	data := struct {
-		Endpoint  string
-		Version   string
-		OCIRef    string
-		Namespace string
+		PodSocket  string
+		NodeSocket string
+		Version    string
+		OCIRef     string
+		Namespace  string
 	}{
-		Endpoint:  endpoint,
-		Version:   version,
-		OCIRef:    fmt.Sprintf("%s:%s", providerOCIRepo, version),
-		Namespace: namespace,
+		PodSocket:  agentSocketPodPath,
+		NodeSocket: agentSocketNodePath,
+		Version:    version,
+		OCIRef:     fmt.Sprintf("%s:%s", providerOCIRepo, version),
+		Namespace:  p.namespace,
 	}
 
 	manifests, err := renderManifest(data)
@@ -110,7 +81,7 @@ func (p *providerOptions) scaffoldProvider(listen string) error {
 		return err
 	}
 
-	if err := applyManifest(context.Background(), k8sClient, namespace, manifests); err != nil {
+	if err := applyManifest(context.Background(), k8sClient, p.namespace, manifests); err != nil {
 		return err
 	}
 
@@ -177,33 +148,28 @@ func renderManifest(data any) (string, error) {
 	return out.String(), nil
 }
 
-// concreteHost returns the host when it names a real interface, or "" when
-// the listen address binds a wildcard.
-func concreteHost(host string) string {
-	switch host {
-	case "", "0.0.0.0", "::", "*":
-		return ""
-	}
-
-	return host
-}
-
-// probeAgent warns when the agent endpoint does not answer, but proceeds:
+// probeAgentSocket warns when the agent socket does not answer, but proceeds:
 // the agent may simply start later.
-func probeAgent(endpoint string) {
+func probeAgentSocket(socketPath string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/healthz", http.NoBody)
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent/healthz", http.NoBody)
 	if err != nil {
-		warnAgent(endpoint, err)
+		warnAgent(socketPath, err)
 
 		return
 	}
 
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := (&http.Client{Transport: transport}).Do(req)
 	if err != nil {
-		warnAgent(endpoint, err)
+		warnAgent(socketPath, err)
 
 		return
 	}
@@ -211,31 +177,11 @@ func probeAgent(endpoint string) {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		warnAgent(endpoint, fmt.Errorf("unexpected status %s", resp.Status))
+		warnAgent(socketPath, fmt.Errorf("unexpected status %s", resp.Status))
 	}
 }
 
-// warnAgent reports an unreachable agent endpoint without failing the install.
-func warnAgent(endpoint string, err error) {
-	fmt.Printf("Warning: the limactl-agent at %s is not answering (%v); proceeding anyway.\n", endpoint, err)
-}
-
-// isInteractive reports whether stdin is a terminal.
-func isInteractive() bool {
-	info, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-
-	return info.Mode()&os.ModeCharDevice != 0
-}
-
-// ask prompts for a value on a TTY, falling back to the default.
-func ask(label, def string) string {
-	var value string
-	if err := survey.AskOne(&survey.Input{Message: label, Default: def}, &value); err != nil {
-		return def
-	}
-
-	return cmp.Or(value, def)
+// warnAgent reports an unreachable agent socket without failing the install.
+func warnAgent(socketPath string, err error) {
+	fmt.Printf("Warning: the limactl-agent socket at %s is not answering (%v); proceeding anyway.\n", socketPath, err)
 }
