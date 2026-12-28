@@ -18,39 +18,39 @@ func writeFakeBin(t *testing.T, dir, name string) string {
 	return path
 }
 
-func TestResolveLimactlPathExplicit(t *testing.T) {
+func TestResolveBinaryExplicit(t *testing.T) {
 	dir := t.TempDir()
 	want := writeFakeBin(t, dir, "my-limactl")
 
-	if got := resolveLimactlPath(want); got != want {
-		t.Errorf("resolveLimactlPath(%q) = %q, want %q", want, got, want)
+	if got := resolveBinary(want); got != want {
+		t.Errorf("resolveBinary(%q) = %q, want %q", want, got, want)
 	}
 
 	missing := filepath.Join(dir, "no-such-limactl")
-	if got := resolveLimactlPath(missing); got != "" {
-		t.Errorf("resolveLimactlPath(%q) = %q, want empty", missing, got)
+	if got := resolveBinary(missing); got != "" {
+		t.Errorf("resolveBinary(%q) = %q, want empty", missing, got)
 	}
 }
 
-func TestResolveLimactlPathDefaultUsesPath(t *testing.T) {
+func TestResolveBinaryDefaultUsesPath(t *testing.T) {
 	dir := t.TempDir()
 	want := writeFakeBin(t, dir, "limactl")
 	t.Setenv("PATH", dir)
 
-	if got := resolveLimactlPath("limactl"); got != want {
-		t.Errorf("resolveLimactlPath(%q) = %q, want %q", "limactl", got, want)
+	if got := resolveBinary("limactl"); got != want {
+		t.Errorf("resolveBinary(%q) = %q, want %q", "limactl", got, want)
 	}
 }
 
-func TestResolveLimactlPathDefaultNotFound(t *testing.T) {
+func TestResolveBinaryDefaultNotFound(t *testing.T) {
 	t.Setenv("PATH", "")
 
-	if got := resolveLimactlPath("limactl"); got != "" {
-		t.Errorf("resolveLimactlPath(\"limactl\") = %q, want empty", got)
+	if got := resolveBinary("limactl"); got != "" {
+		t.Errorf("resolveBinary(\"limactl\") = %q, want empty", got)
 	}
 }
 
-func TestResolveQemuPathOnPath(t *testing.T) {
+func TestResolveQemuBinaryOnPath(t *testing.T) {
 	name := "qemu-system-x86_64"
 	if runtime.GOARCH == "arm64" {
 		name = "qemu-system-aarch64"
@@ -60,15 +60,15 @@ func TestResolveQemuPathOnPath(t *testing.T) {
 	want := writeFakeBin(t, dir, name)
 	t.Setenv("PATH", dir)
 
-	if got := resolveQemuPath(); got != want {
-		t.Errorf("resolveQemuPath = %q, want %q", got, want)
+	if got := resolveBinary(qemuBinary()); got != want {
+		t.Errorf("resolveBinary(qemuBinary()) = %q, want %q", got, want)
 	}
 }
 
-func TestResolveQemuPathNotFound(t *testing.T) {
+func TestResolveQemuBinaryNotFound(t *testing.T) {
 	t.Setenv("PATH", "")
 
-	if got := resolveQemuPath(); got != "" {
-		t.Errorf("resolveQemuPath = %q, want empty", got)
+	if got := resolveBinary(qemuBinary()); got != "" {
+		t.Errorf("resolveBinary(qemuBinary()) = %q, want empty", got)
 	}
 }

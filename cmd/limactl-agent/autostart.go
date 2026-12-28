@@ -106,8 +106,8 @@ func (d *daemonFlags) args() []string {
 	return []string{"--listen", d.listen, "--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
 }
 
-// resolveLimactlPath locates the limactl executable, returning "" when absent.
-func resolveLimactlPath(name string) string {
+// resolveBinary locates the named executable on PATH, returning "" when absent.
+func resolveBinary(name string) string {
 	path, err := exec.LookPath(name)
 	if err != nil {
 		return ""
@@ -116,20 +116,23 @@ func resolveLimactlPath(name string) string {
 	return path
 }
 
-// resolveQemuPath locates the qemu system emulator for the host arch,
-// returning "" when absent.
-func resolveQemuPath() string {
-	name := "qemu-system-x86_64"
+// qemuBinary is the qemu system emulator binary name for the host arch.
+func qemuBinary() string {
 	if runtime.GOARCH == "arm64" {
-		name = "qemu-system-aarch64"
+		return "qemu-system-aarch64"
 	}
 
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return ""
+	return "qemu-system-x86_64"
+}
+
+// unitBasePath is the PATH a service unit gets when the unit sets none:
+// the launchd default on macOS, a standard system PATH on Linux.
+func unitBasePath() string {
+	if runtime.GOOS == "darwin" {
+		return "/usr/bin:/bin:/usr/sbin:/sbin"
 	}
 
-	return path
+	return "/usr/local/bin:/usr/bin:/bin"
 }
 
 // newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
@@ -147,7 +150,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 				return fmt.Errorf("resolving the agent binary: %w", err)
 			}
 
-			if limactlPath := resolveLimactlPath(flags.limactlPath); limactlPath != "" {
+			if limactlPath := resolveBinary(flags.limactlPath); limactlPath != "" {
 				log.Printf("using limactl: %s", limactlPath)
 				flags.limactlPath = limactlPath
 			} else {
@@ -156,9 +159,9 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 
 			envVars := map[string]string{}
 
-			if qemuPath := resolveQemuPath(); qemuPath != "" {
+			if qemuPath := resolveBinary(qemuBinary()); qemuPath != "" {
 				log.Printf("using qemu: %s", qemuPath)
-				envVars["PATH"] = filepath.Dir(qemuPath) + ":" + os.Getenv("PATH")
+				envVars["PATH"] = filepath.Dir(qemuPath) + ":" + unitBasePath()
 			} else {
 				log.Printf("warning: qemu not found on PATH; qemu VMs will fail to start, install qemu (for example: brew install qemu) or set vmType: vz in your LimaVMTemplate")
 			}
@@ -168,7 +171,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 			}
 
 			if prov.enabled {
-				return prov.scaffoldProvider()
+				return prov.scaffoldProvider(flags.listen)
 			}
 
 			return nil

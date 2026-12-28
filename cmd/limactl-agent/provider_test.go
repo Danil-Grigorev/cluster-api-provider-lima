@@ -45,7 +45,7 @@ func writeKubeconfig(t *testing.T, content string) {
 }
 
 func TestRenderManifests(t *testing.T) {
-	out, err := renderManifests(struct {
+	out, err := renderManifest(struct {
 		Endpoint  string
 		Version   string
 		OCIRef    string

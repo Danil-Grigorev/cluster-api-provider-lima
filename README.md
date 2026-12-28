@@ -45,11 +45,15 @@ The released manager runs with `hostNetwork: true`, so
 `http://localhost:9785` reaches the host agent. The bundle keeps a working
 default (`http://host.docker.internal:9785`), so a hand-written CR without
 env wiring still starts; `limactl-agent install --provider` always overrides
-it with the chosen host:port. Upgrade = bump `spec.version`.
+it with an endpoint derived from the agent's `--listen` address (or the
+chosen host:port). Upgrade = bump `spec.version`. The scaffolded CR pins
+`spec.version` and the OCI bundle tag to the same value: released binaries
+stamp the release tag, dev builds stamp the current git tag, falling back to
+the moving `latest` bundle tag when the tree is untagged.
 
 At install time the agent discovers `limactl` (baked into the service unit as
 `--limactl`) and looks for the host-arch `qemu-system-*` binary; when found,
-its directory is prepended to the service unit's `PATH` environment so the
+its directory is prepended to the service unit's default `PATH` so the
 launchd-started daemon can spawn qemu VMs. Both are best-effort: when either
 is missing a warning is logged and the install proceeds. The `vz` driver
 needs no external binary. Without `qemu-system-*`, qemu VMs fail to start —

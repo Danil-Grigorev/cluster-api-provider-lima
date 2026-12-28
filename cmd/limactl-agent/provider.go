@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -29,11 +30,16 @@ const (
 	providerFieldOwner = "limactl-agent"
 )
 
-// version is the provider version stamped at link time; dev builds default to latest.
+// version is the provider version stamped at link time; it doubles as the
+// manifest bundle OCI tag. Untagged dev builds fall back to latest, the
+// moving bundle tag.
 var version = "latest"
 
 //go:embed templates/infrastructureprovider.yaml
 var providerTemplate string
+
+// providerTmpl is the parsed embedded InfrastructureProvider template.
+var providerTmpl = template.Must(template.New("infrastructureprovider").Parse(providerTemplate))
 
 // providerOptions holds the limactl-agent install --provider flags.
 type providerOptions struct {
@@ -46,32 +52,40 @@ type providerOptions struct {
 // bindProviderFlags binds the --provider scaffolding flags onto cmd.
 func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
 	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent endpoint env")
-	cmd.Flags().StringVar(&p.host, "host", "", "host of the running limactl-agent (default: localhost)")
-	cmd.Flags().StringVar(&p.port, "port", "", "port of the running limactl-agent (default: 9785)")
+	cmd.Flags().StringVar(&p.host, "host", "", "host of the running limactl-agent (default: derived from --listen)")
+	cmd.Flags().StringVar(&p.port, "port", "", "port of the running limactl-agent (default: derived from --listen)")
 	cmd.Flags().StringVar(&p.namespace, "namespace", defaultNamespace, "namespace for the provider objects")
 }
 
 // scaffoldProvider renders the InfrastructureProvider template and applies it
-// through the Kubernetes API, prompting for any missing value on a TTY.
-func (p *providerOptions) scaffoldProvider() error {
+// through the Kubernetes API. The endpoint defaults to the agent's listen
+// address, prompting for any missing value on a TTY.
+func (p *providerOptions) scaffoldProvider(listen string) error {
 	interactive := isInteractive()
 
-	host := cmp.Or(p.host, "localhost")
+	listenHost, listenPort, _ := net.SplitHostPort(listen)
+
+	host := p.host
+	if host == "" {
+		host = cmp.Or(concreteHost(listenHost), "localhost")
+	}
+
 	if interactive && p.host == "" {
 		host = ask("limactl-agent host", host)
 	}
 
-	port := cmp.Or(p.port, "9785")
+	port := p.port
+	if port == "" {
+		port = cmp.Or(listenPort, "9785")
+	}
+
 	if interactive && p.port == "" {
 		port = ask("limactl-agent port", port)
 	}
 
-	namespace := cmp.Or(p.namespace, defaultNamespace)
-	if interactive && p.namespace == "" {
-		namespace = ask("namespace", namespace)
-	}
+	namespace := p.namespace
 
-	endpoint := fmt.Sprintf("http://%s:%s", host, port)
+	endpoint := "http://" + net.JoinHostPort(host, port)
 	probeAgent(endpoint)
 
 	data := struct {
@@ -86,7 +100,7 @@ func (p *providerOptions) scaffoldProvider() error {
 		Namespace: namespace,
 	}
 
-	manifests, err := renderManifests(data)
+	manifests, err := renderManifest(data)
 	if err != nil {
 		return err
 	}
@@ -96,7 +110,7 @@ func (p *providerOptions) scaffoldProvider() error {
 		return err
 	}
 
-	if err := applyManifests(context.Background(), k8sClient, namespace, manifests); err != nil {
+	if err := applyManifest(context.Background(), k8sClient, namespace, manifests); err != nil {
 		return err
 	}
 
@@ -126,9 +140,9 @@ func newKubeClient() (client.Client, error) {
 	return k8sClient, nil
 }
 
-// applyManifests ensures the namespace exists and applies the rendered
+// applyManifest ensures the namespace exists and applies the rendered
 // InfrastructureProvider manifest to it.
-func applyManifests(ctx context.Context, k8sClient client.Client, namespace, manifests string) error {
+func applyManifest(ctx context.Context, k8sClient client.Client, namespace, manifests string) error {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
 	if err := k8sClient.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("creating the %s namespace: %w", namespace, err)
@@ -153,19 +167,25 @@ func applyManifests(ctx context.Context, k8sClient client.Client, namespace, man
 	return nil
 }
 
-// renderManifests renders the embedded InfrastructureProvider template.
-func renderManifests(data any) (string, error) {
-	tmpl, err := template.New("manifests").Parse(providerTemplate)
-	if err != nil {
-		return "", fmt.Errorf("parsing the provider templates: %w", err)
-	}
-
+// renderManifest renders the embedded InfrastructureProvider template.
+func renderManifest(data any) (string, error) {
 	out := &strings.Builder{}
-	if err := tmpl.Execute(out, data); err != nil {
-		return "", fmt.Errorf("rendering the provider templates: %w", err)
+	if err := providerTmpl.Execute(out, data); err != nil {
+		return "", fmt.Errorf("rendering the provider template: %w", err)
 	}
 
 	return out.String(), nil
+}
+
+// concreteHost returns the host when it names a real interface, or "" when
+// the listen address binds a wildcard.
+func concreteHost(host string) string {
+	switch host {
+	case "", "0.0.0.0", "::", "*":
+		return ""
+	}
+
+	return host
 }
 
 // probeAgent warns when the agent endpoint does not answer, but proceeds:

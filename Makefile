@@ -15,7 +15,11 @@ RUN_NAME ?= capi-e2e
 # lima-version file is "<unknown>" (limactl then warns on every command), so
 # embed the lima module version the agent is built against.
 LIMA_MODULE_VERSION := $(shell go list -m -f '{{.Version}}' github.com/lima-vm/lima/v2)
-AGENT_LDFLAGS ?= $(BUILD_LDFLAGS) -X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_MODULE_VERSION)
+# Provider version stamped into the agent (doubles as the manifest bundle OCI
+# tag in the scaffolded CR): tagged dev builds carry the real tag, untagged
+# trees fall back to latest, the moving bundle tag.
+AGENT_VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo latest)
+AGENT_LDFLAGS ?= $(BUILD_LDFLAGS) -X main.version=$(AGENT_VERSION) -X github.com/lima-vm/lima/v2/pkg/version.Version=$(LIMA_MODULE_VERSION)
 
 # Setting SHELL to bash allows bash commands to be executed via recipes.
 SHELL := /usr/bin/env bash -o nounset -o pipefail -c
