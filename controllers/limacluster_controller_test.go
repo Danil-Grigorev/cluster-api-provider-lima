@@ -24,13 +24,16 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -73,7 +76,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 		limacluster.Name = name
 		limacluster.Namespace = namespace
 		limacluster.Labels = map[string]string{clusterv1.ClusterNameLabel: cluster.Name}
-		limacluster.Spec.VMType = ptr.To("vz")
+		limacluster.Spec.VMType = new("vz")
 		limacluster.OwnerReferences = []metav1.OwnerReference{
 			{
 				APIVersion: clusterv1.GroupVersion.String(),
@@ -90,7 +93,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 			WithStatusSubresource(limacluster, &infrav1alpha1.LimaMachine{}).
 			Build()
 		lima = &fakeLimaClient{}
-		r = &LimaClusterReconciler{Client: k8s, Scheme: scheme, Lima: NewLimaClient(lima), AddressCache: NewAddressCache()}
+		r = &LimaClusterReconciler{Client: k8s, Scheme: scheme, Lima: NewLimaClient(lima)}
 	})
 
 	It("creates the load balancer instance with the host-access network", func(ctx context.Context) {
@@ -148,8 +151,9 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(lima.lbConfig).To(ContainSubstring("server test-machine 192.168.105.10:6443 weight 1 check check-ssl verify none"))
 		Expect(lima.lbConfig).NotTo(ContainSubstring("test-worker"))
 
-		_, ok := r.AddressCache.Get("lima-default-test-machine")
-		Expect(ok).To(BeFalse())
+		svc := &corev1.Service{}
+		err = r.Get(ctx, client.ObjectKey{Namespace: "cali-system", Name: "lima-default-test-machine"}, svc)
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
 	})
 
 	It("publishes the guest DNS name as the endpoint", func(ctx context.Context) {
@@ -176,9 +180,10 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(*limacluster.Status.Initialization.Provisioned).To(BeTrue())
 		Expect(limacluster.Status.LoadBalancerAddress).To(Equal("192.168.104.2"))
 
-		addr, ok := r.AddressCache.Get("lima-" + lbInstanceName)
-		Expect(ok).To(BeTrue())
-		Expect(addr).To(Equal("192.168.104.2"))
+		slice := &discoveryv1.EndpointSlice{}
+		Expect(r.Get(ctx, client.ObjectKey{Namespace: "cali-system", Name: "lima-" + lbInstanceName}, slice)).To(Succeed())
+		Expect(slice.Endpoints).To(HaveLen(1))
+		Expect(slice.Endpoints[0].Addresses).To(Equal([]string{"192.168.104.2"}))
 	})
 
 	It("keeps a user-set endpoint host and completes the port", func(ctx context.Context) {
@@ -204,7 +209,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 
 	It("deletes the load balancer instance and drops the finalizer once it is gone", func(ctx context.Context) {
 		lima.status = &limactl.InstanceStatus{}
-		limacluster.DeletionTimestamp = ptr.To(metav1.NewTime(time.Now()))
+		limacluster.DeletionTimestamp = new(metav1.NewTime(time.Now()))
 
 		_, err := r.Reconcile(ctx, limacluster)
 		Expect(err).NotTo(HaveOccurred())
@@ -215,7 +220,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 	It("drops the finalizer when the load balancer is already gone", func(ctx context.Context) {
 		lima.deleteErr = limactl.ErrNotFound
 		lima.status = &limactl.InstanceStatus{}
-		limacluster.DeletionTimestamp = ptr.To(metav1.NewTime(time.Now()))
+		limacluster.DeletionTimestamp = new(metav1.NewTime(time.Now()))
 
 		_, err := r.Reconcile(ctx, limacluster)
 		Expect(err).NotTo(HaveOccurred())
@@ -224,7 +229,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 	})
 
 	It("skips reconciliation while the cluster is paused", func(ctx context.Context) {
-		cluster.Spec.Paused = ptr.To(true)
+		cluster.Spec.Paused = new(true)
 		Expect(r.Client.Update(ctx, cluster)).To(Succeed())
 
 		_, err := r.Reconcile(ctx, limacluster)
@@ -261,7 +266,7 @@ var _ = Describe("lbAddress", func() {
 })
 
 func expectedLBNetworks() []limatype.Network {
-	return []limatype.Network{{Lima: limactl.UserV2NetworkName}, {VZNAT: ptr.To(true)}}
+	return []limatype.Network{{Lima: limactl.UserV2NetworkName}, {VZNAT: new(true)}}
 }
 
 var _ = Describe("renderHaproxyConfig", func() {

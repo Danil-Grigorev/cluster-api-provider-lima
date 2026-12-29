@@ -23,7 +23,6 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -120,7 +119,7 @@ var _ = Describe("examples/cluster.yaml", func() {
 		waitClusterReady(ctx, availableTimeout)
 
 		By("reaching the workload API from the host over the .local endpoint")
-		waitNoProxyAccess(ctx)
+		waitWorkloadAPIAccess(ctx)
 
 		By("scaling the workers to two and back down to one")
 		scaleWorkersAndWait(ctx, 2)
@@ -217,8 +216,8 @@ func workloadClient(ctx SpecContext) client.Client {
 func workloadRestConfig(ctx SpecContext) *rest.Config {
 	secret := &corev1.Secret{}
 	Eventually(func() error {
-		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig) + "-no-proxy"}, secret)
-	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the proxy-free kubeconfig secret is missing")
+		return k8s.Get(ctx, client.ObjectKey{Namespace: namespace, Name: clusterName + "-" + string(capiutilsecret.Kubeconfig)}, secret)
+	}).WithContext(ctx).WithTimeout(availableTimeout).WithPolling(pollInterval).Should(Succeed(), "the workload kubeconfig secret is missing")
 
 	f, err := os.CreateTemp("", "workload-kubeconfig-*")
 	Expect(err).To(Succeed(), "creating a temp kubeconfig file")
@@ -238,9 +237,9 @@ func workloadKubeconfigClient(restConfig *rest.Config) client.Client {
 	return workload
 }
 
-func waitNoProxyAccess(ctx SpecContext) {
+func waitWorkloadAPIAccess(ctx SpecContext) {
 	restConfig := workloadRestConfig(ctx)
-	Expect(restConfig.Proxy).To(BeNil(), "the proxy-free kubeconfig must not carry a proxy URL")
+	Expect(restConfig.Proxy).To(BeNil(), "the kubeconfig must not carry a proxy URL")
 	Expect(restConfig.Host).To(ContainSubstring(".local"), "the endpoint must be the load balancer's .local address")
 
 	workload := workloadKubeconfigClient(restConfig)
@@ -257,7 +256,7 @@ func scaleControlPlaneAndWait(ctx SpecContext, replicas int32) {
 		Namespace: namespace,
 	})
 	clusterBase := cluster.DeepCopy()
-	cluster.Spec.Topology.ControlPlane.Replicas = ptr.To(replicas)
+	cluster.Spec.Topology.ControlPlane.Replicas = new(replicas)
 	Expect(k8s.Patch(ctx, cluster, client.MergeFrom(clusterBase))).To(Succeed(), "scaling the control plane")
 
 	kcp := framework.GetKubeadmControlPlaneByCluster(ctx, framework.GetKubeadmControlPlaneByClusterInput{

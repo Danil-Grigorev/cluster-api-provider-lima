@@ -47,13 +47,14 @@ spec:
           readOnlyRootFilesystem: true
         volumeMounts:
         - name: agent-socket
-          mountPath: /tmp/lima-agent
+          mountPath: /tmp/lima-agent/agent.sock
       volumes:
       - name: agent-socket
         hostPath:
-          path: /tmp/lima-agent
-          type: DirectoryOrCreate
+          path: /tmp/lima-agent/agent.sock
+          type: Socket
       securityContext:
         runAsNonRoot: true
+        supplementalGroups: [0]
       serviceAccountName: controller-manager
       terminationGracePeriodSeconds: 10

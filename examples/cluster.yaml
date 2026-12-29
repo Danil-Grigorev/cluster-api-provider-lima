@@ -67,8 +67,7 @@ metadata:
   namespace: default
 spec:
   template:
-    spec:
-      vmType: qemu
+    spec: {}
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
 kind: LimaVMTemplate
@@ -80,7 +79,6 @@ spec:
     # Resolved from the contract object pointed at by the cluster's controlPlaneRef.
     kubernetesVersion: controlPlane.spec.version
   template:
-    vmType: qemu
     base:
     - template:fedora-45
     # Derived from lima's templates/k8s.yaml with the standalone
