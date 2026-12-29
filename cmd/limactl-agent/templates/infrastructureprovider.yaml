@@ -10,6 +10,13 @@ spec:
   deployment:
     containers:
       - name: manager
-        env:
-          - name: LIMA_AGENT_ENDPOINT
-            value: {{ .Endpoint }}
+        volumeMounts:
+          - name: agent-socket
+            mountPath: /tmp/lima-agent
+    template:
+      spec:
+        volumes:
+          - name: agent-socket
+            hostPath:
+              path: /tmp/lima-agent
+              type: DirectoryOrCreate

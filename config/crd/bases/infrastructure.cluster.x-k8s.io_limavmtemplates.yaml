@@ -23,10 +23,7 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          LimaVMTemplate is the Schema for the limavmtemplates API: a reusable,
-          declarative Lima instance template referenced by LimaMachine and
-          LimaMachineTemplate.
+        description: LimaVMTemplate is the Schema for the limavmtemplates API.
         properties:
           apiVersion:
             description: |-
@@ -51,15 +48,11 @@ spec:
               paramMappings:
                 additionalProperties:
                   type: string
-                description: |-
-                  ParamMappings maps a param name to a path in the cluster's contract
-                  objects, e.g. "cluster.name" or "controlPlane.spec.version".
+                description: ParamMappings maps a param name to a path in the cluster
+                  contract objects, e.g. "cluster.name".
                 type: object
               template:
-                description: |-
-                  Template is the declarative Lima instance template. It is
-                  converted to a Lima template on the host and used to create
-                  instances referencing this resource.
+                description: Template is the declarative Lima instance template.
                 properties:
                   arch:
                     description: Arch is the guest architecture.
@@ -68,8 +61,7 @@ spec:
                     - aarch64
                     type: string
                   base:
-                    description: |-
-                      Base lists the template locators this template extends,
+                    description: Base lists the template locators this template extends,
                       e.g. "template:ubuntu-24.04" or a URL.
                     items:
                       type: string
@@ -113,9 +105,8 @@ spec:
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   mountInotify:
-                    description: |-
-                      MountInotify enables inotify-based propagation of host-side
-                      changes to guest mounts.
+                    description: MountInotify enables inotify-based propagation of
+                      host-side changes to guest mounts.
                     type: boolean
                   mounts:
                     description: Mounts lists the guest mounts.

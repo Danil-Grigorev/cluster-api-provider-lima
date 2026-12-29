@@ -34,26 +34,21 @@ import (
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 )
 
-// nodeOperatingSystem is the operating system of Lima guests, which is
-// always linux regardless of the host OS.
+// nodeOperatingSystem is the operating system of Lima guests, always linux.
 const nodeOperatingSystem = "linux"
 
-// LimaMachineTemplateReconciler derives the capacity and node info of
-// LimaMachineTemplate resources so the cluster autoscaler can scale machine
-// deployments from zero and place pods on the right node type.
+// LimaMachineTemplateReconciler derives the capacity and node info of LimaMachineTemplate resources.
 type LimaMachineTemplateReconciler struct {
 	// client.Client reads and writes Kubernetes objects for the reconciler.
 	client.Client
-	// Lima reports the host-side Lima defaults used when a template
-	// leaves a resource or the architecture unset.
+	// Lima reports the host-side Lima defaults used when a template leaves a resource or the architecture unset.
 	Lima *LimaClient
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachinetemplates,verbs=get;list;watch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachinetemplates/status,verbs=get;patch;update
 
-// Reconcile keeps the capacity and node info status of the template in sync
-// with its spec.
+// Reconcile keeps the capacity and node info status of the template in sync with its spec.
 func (r *LimaMachineTemplateReconciler) Reconcile(ctx context.Context, limamachinetemplate *infrav1alpha1.LimaMachineTemplate) (ctrl.Result, error) {
 	helper, err := patch.NewHelper(limamachinetemplate, r.Client)
 	if err != nil {
@@ -82,8 +77,7 @@ func (r *LimaMachineTemplateReconciler) Reconcile(ctx context.Context, limamachi
 	return ctrl.Result{}, nil
 }
 
-// templateCapacity computes the resource capacity of machines created from
-// the template: machine resources, then the VM template, then Lima defaults.
+// templateCapacity computes the resource capacity of machines created from the template.
 func templateCapacity(limamachinetemplate *infrav1alpha1.LimaMachineTemplate, vmTemplate *infrav1alpha1.LimaVMTemplate, defaults *limactl.HostDefaults) corev1.ResourceList {
 	resources := limamachinetemplate.Spec.Template.Spec.Resources
 
@@ -108,9 +102,7 @@ func templateCapacity(limamachinetemplate *infrav1alpha1.LimaMachineTemplate, vm
 	return capacity
 }
 
-// templateNodeInfo resolves the node info of machines created from the
-// template: the architecture comes from the referenced LimaVMTemplate,
-// defaulting to the host architecture like Lima does.
+// templateNodeInfo resolves the node info of machines created from the template.
 func templateNodeInfo(vmTemplate *infrav1alpha1.LimaVMTemplate, defaults *limactl.HostDefaults) infrav1alpha1.NodeInfo {
 	arch := infrav1alpha1.Architecture(defaults.Arch)
 	if vmTemplate.Spec.Template.Arch != nil {
@@ -127,9 +119,7 @@ func templateNodeInfo(vmTemplate *infrav1alpha1.LimaVMTemplate, defaults *limact
 	}
 }
 
-// vmTemplateFor returns the LimaVMTemplate referenced by the template. It
-// returns an empty template when there is no reference, and an error when the
-// reference cannot be resolved.
+// vmTemplateFor returns the LimaVMTemplate referenced by the template, or an empty template when there is no reference.
 func (r *LimaMachineTemplateReconciler) vmTemplateFor(ctx context.Context, limamachinetemplate *infrav1alpha1.LimaMachineTemplate) (*infrav1alpha1.LimaVMTemplate, error) {
 	ref := limamachinetemplate.Spec.Template.Spec.TemplateRef
 	if ref == nil {

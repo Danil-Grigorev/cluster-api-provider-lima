@@ -43,8 +43,7 @@ const (
 	// collectorNamespace is the namespace the crust-gather release is installed into.
 	collectorNamespace = "default"
 
-	// childReleaseName is the crust-gather release name of the workload
-	// cluster collection.
+	// childReleaseName is the crust-gather release name of the workload cluster collection.
 	childReleaseName = "crust-gather-child"
 )
 
@@ -61,8 +60,7 @@ type archiveConfig struct {
 	GitHubToken string `env:"GITHUB_TOKEN"`
 }
 
-// archivePlan parses the collection configuration and builds the archive
-// reference; it reports false when collection is disabled.
+// archivePlan parses the collection configuration and builds the archive reference.
 func archivePlan(prefix []string) (archiveConfig, string, bool) {
 	cfg, err := env.ParseAs[archiveConfig]()
 	Expect(err).NotTo(HaveOccurred(), "failed to parse collection configuration")
@@ -89,8 +87,7 @@ func archivePlan(prefix []string) (archiveConfig, string, bool) {
 	return cfg, reference, true
 }
 
-// ociAuthValues builds the chart values carrying the optional OCI push
-// credentials; without them the chart only gathers.
+// ociAuthValues builds the chart values carrying the optional OCI push credentials.
 func ociAuthValues(cfg archiveConfig) map[string]interface{} {
 	values := map[string]interface{}{}
 
@@ -105,8 +102,7 @@ func ociAuthValues(cfg archiveConfig) map[string]interface{} {
 	return values
 }
 
-// RunArchiveCollection collects the cluster state archive with crust-gather
-// and pushes it to the OCI reference built from the environment variables.
+// RunArchiveCollection collects the cluster state archive and pushes it to the OCI reference.
 func RunArchiveCollection(ctx context.Context, prefix ...string) {
 	log.Print("Collecting debug archive")
 
@@ -132,10 +128,7 @@ func RunArchiveCollection(ctx context.Context, prefix ...string) {
 	log.Printf("archive collected successfully: reference=%s", reference)
 }
 
-// RunChildArchiveCollection collects the workload cluster state by
-// installing crust-gather into the child cluster itself, through the
-// kubeconfig stored in its CAPI kubeconfig secret. It is a no-op when the
-// secret is absent.
+// RunChildArchiveCollection collects the workload cluster state by installing crust-gather into the child cluster.
 func RunChildArchiveCollection(ctx context.Context, clusterNamespace, clusterName string) {
 	log.Print("Collecting workload debug archive")
 
@@ -180,8 +173,7 @@ func RunChildArchiveCollection(ctx context.Context, clusterNamespace, clusterNam
 	log.Printf("workload cluster archive collected successfully: reference=%s", childReference)
 }
 
-// writeTempKubeconfig writes the kubeconfig bytes into a temporary file and
-// returns its path.
+// writeTempKubeconfig writes the kubeconfig bytes into a temporary file and returns its path.
 func writeTempKubeconfig(kubeconfig []byte) (string, error) {
 	f, err := os.CreateTemp("", "lima-workload-kubeconfig-*")
 	if err != nil {
@@ -198,9 +190,7 @@ func writeTempKubeconfig(kubeconfig []byte) (string, error) {
 	return f.Name(), nil
 }
 
-// installCrustGatherChart installs the crust-gather chart into the cluster
-// of the kubeconfig as a one-shot job, after removing any release left over
-// from a previous run.
+// installCrustGatherChart installs the crust-gather chart as a one-shot job, removing any leftover release first.
 func installCrustGatherChart(ctx context.Context, kubeconfigPath, releaseName string, values map[string]interface{}) error {
 	helmEnv := helmcli.New()
 	helmEnv.SetNamespace(collectorNamespace)
@@ -256,8 +246,7 @@ func installCrustGatherChart(ctx context.Context, kubeconfigPath, releaseName st
 	return nil
 }
 
-// newClusterClient builds the controller-runtime client and the clientset
-// for the kubeconfig.
+// newClusterClient builds the controller-runtime client and the clientset for the kubeconfig.
 func newClusterClient(kubeconfigPath string) (client.Client, kubernetes.Interface, error) {
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
@@ -288,8 +277,7 @@ type collectorLogSnapshot struct {
 	err  error
 }
 
-// startCrustGatherLogMonitor tails the crust-gather job pod logs in the
-// background so a failed collection can be reported with them.
+// startCrustGatherLogMonitor tails the crust-gather job pod logs in the background.
 func startCrustGatherLogMonitor(ctx context.Context, kubeconfigPath string) (*collectorLogMonitor, context.CancelFunc) {
 	crClient, clientset, err := newClusterClient(kubeconfigPath)
 	Expect(err).NotTo(HaveOccurred(), "failed to create controller-runtime client for crust-gather logs")
@@ -346,8 +334,7 @@ func (m *collectorLogMonitor) currentSnapshot() collectorLogSnapshot {
 	return snapshot
 }
 
-// Snapshot returns the last collected crust-gather pod logs, or the error
-// that prevented collecting them.
+// Snapshot returns the last collected crust-gather pod logs, or the error that prevented collecting them.
 func (m *collectorLogMonitor) Snapshot() string {
 	snapshot := m.currentSnapshot()
 
@@ -439,12 +426,10 @@ func formatJobInfo(job batchv1.Job) string {
 	)
 }
 
-// diagnosticsDir is the repository-root logs directory the CI workflow
-// uploads as an artifact; the test binary runs from test/e2e.
+// diagnosticsDir is the repository-root logs directory the CI workflow uploads as an artifact.
 const diagnosticsDir = "../../logs"
 
-// lbGuestSnapshotScript dumps the load balancer guest state: the config
-// mount, the rendered config, the HAProxy services, and the listeners.
+// lbGuestSnapshotScript dumps the load balancer guest state.
 const lbGuestSnapshotScript = `echo "=== mounts ==="; mount | grep -E "capl|9p" || true
 echo "=== /etc/capl ==="; ls -la /etc/capl/ || true
 echo "=== haproxy.cfg ==="; cat /etc/capl/haproxy.cfg || true
@@ -452,8 +437,7 @@ echo "=== services ==="; systemctl status haproxy haproxy-reload.timer --no-page
 echo "=== journals ==="; journalctl -u haproxy -u haproxy-reload.service --no-pager | tail -n 50 || true
 echo "=== listening ==="; ss -ltnp || true`
 
-// RunDiagnostics writes the host- and guest-side load balancer state into
-// the logs directory; it never fails the suite.
+// RunDiagnostics writes the host- and guest-side load balancer state into the logs directory.
 func RunDiagnostics(lbName string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -496,8 +480,7 @@ func hostLBConfigs() []byte {
 	return data
 }
 
-// runCommands returns the combined output of each command, each with a
-// 60s budget.
+// runCommands returns the combined output of each command.
 func runCommands(ctx context.Context, commands ...[]string) []byte {
 	data := []byte{}
 

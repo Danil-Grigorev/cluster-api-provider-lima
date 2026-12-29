@@ -19,8 +19,10 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -35,8 +37,6 @@ func TestAdapter(t *testing.T) {
 	RunSpecs(t, "adapter suite")
 }
 
-// fakeAgent mimics limactl-agent for testing: instances start out absent,
-// a start request flips them to Running after one poll, delete removes them.
 type fakeAgent struct {
 	mu            sync.Mutex
 	instances     map[string]map[string]any
@@ -52,7 +52,7 @@ func (f *fakeAgent) handler() http.Handler {
 
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		// Materialize an instance whose creation was reported as busy.
+
 		if f.pendingCreate == name {
 			f.instances[name] = map[string]any{
 				"name":   name,
@@ -142,8 +142,7 @@ func (f *fakeAgent) handler() http.Handler {
 	return mux
 }
 
-// newTestAdapter returns an Adapter wired to a fake agent. The agent
-// has no authentication: connecting to it is the only requirement.
+// newTestAdapter returns an Adapter wired to a fake agent.
 func newTestAdapter() (*Adapter, *fakeAgent, *httptest.Server) {
 	f := &fakeAgent{instances: map[string]map[string]any{}, opRunning: map[string]bool{}}
 	srv := httptest.NewServer(f.handler())
@@ -169,8 +168,6 @@ var _ = Describe("Adapter", func() {
 	})
 
 	It("returns ErrBusy when an operation is already in flight", func() {
-		// Simulate an operation already in flight: the first Start must
-		// return ErrBusy instead of blocking or failing the reconcile.
 		f.busyOnce = true
 		f.opRunning["vm1"] = true
 
@@ -182,7 +179,6 @@ var _ = Describe("Adapter", func() {
 		})
 		Expect(err).To(MatchError(limactl.ErrBusy), "Start while an operation is in flight must return ErrBusy, got: %v", err)
 
-		// Once the agent is free, Start is accepted and the instance shows up.
 		Expect(a.Start(ctx, "vm1", limactl.StartRequest{Template: "default"})).To(Succeed(), "Start must be accepted once the agent is free")
 		st, err := a.GetStatus(ctx, "vm1")
 		Expect(err).NotTo(HaveOccurred(), "GetStatus must succeed after a successful Start: %v", err)
@@ -193,8 +189,6 @@ var _ = Describe("Adapter", func() {
 		Expect(a.Start(ctx, "vm2", limactl.StartRequest{Template: "default"})).To(Succeed(), "Start of vm2 must be accepted by the fake agent")
 		Expect(a.Delete(ctx, "vm2")).To(Succeed(), "Delete must be accepted for an existing instance")
 
-		// Deleting an already gone instance reports ErrNotFound so the
-		// controller can treat it as the instance already being gone.
 		Expect(a.Delete(ctx, "vm2")).To(MatchError(limactl.ErrNotFound), "Delete of a missing instance must report ErrNotFound")
 		st, err := a.GetStatus(ctx, "vm2")
 		Expect(err).NotTo(HaveOccurred(), "GetStatus of a missing instance must succeed: %v", err)
@@ -205,5 +199,21 @@ var _ = Describe("Adapter", func() {
 		d, err := a.HostDefaults(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(d).To(Equal(&limactl.HostDefaults{CPUs: 4, MemoryBytes: 4 * 1024 * 1024 * 1024, Arch: "arm64", OS: "darwin"}))
+	})
+
+	It("talks to the agent over a Unix socket", func() {
+		f := &fakeAgent{instances: map[string]map[string]any{}, opRunning: map[string]bool{}}
+		socketPath := filepath.Join(GinkgoT().TempDir(), "agent.sock")
+		ln, err := net.Listen("unix", socketPath)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = ln.Close() })
+
+		go func() { _ = http.Serve(ln, f.handler()) }()
+
+		a := NewSocket(socketPath)
+		Expect(a.Start(ctx, "vm3", limactl.StartRequest{Template: "default"})).To(Succeed())
+		st, err := a.GetStatus(ctx, "vm3")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limactl.IsRunning(st.Instance)).To(BeTrue())
 	})
 })

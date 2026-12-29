@@ -25,68 +25,46 @@ import (
 
 // Condition types and reasons reported on LimaMachine.
 const (
-	// ReadyCondition reports whether the Lima instance is running and
-	// reachable. It uses the same type as the CAPI Ready condition so
-	// that the core Machine controller can mirror it onto the Machine.
+	// ReadyCondition reports whether the Lima instance is running and reachable.
 	ReadyCondition = "Ready"
 
-	// ReasonRunning reports the Ready condition as True: the Lima
-	// instance is running.
+	// ReasonRunning reports the Ready condition as True: the instance is running.
 	ReasonRunning = "Running"
 
-	// ReasonCreating reports the Ready condition as False while the
-	// Lima instance is being created or started: a host-side operation
-	// is in flight and the instance is not ready yet.
+	// ReasonCreating reports the Ready condition as False while the instance is being created.
 	ReasonCreating = "Creating"
 
-	// ReasonNotRunning reports the Ready condition as False because the
-	// Lima instance exists but is not running.
+	// ReasonNotRunning reports the Ready condition as False because the instance exists but is not running.
 	ReasonNotRunning = "NotRunning"
 
-	// ReasonOperationFailed reports the Ready condition as False because
-	// the last host-side operation failed; the condition message carries
-	// the reported error.
+	// ReasonOperationFailed reports the Ready condition as False because the last operation failed.
 	ReasonOperationFailed = "OperationFailed"
 
-	// ReasonWaitingForControlPlaneInitialized reports the Ready condition
-	// as False while the control plane is not initialized yet and the
-	// bootstrap data is not available.
+	// ReasonWaitingForControlPlaneInitialized reports the Ready condition as False until the control plane is initialized.
 	ReasonWaitingForControlPlaneInitialized = "WaitingForControlPlaneInitialized"
 
-	// ReasonWaitingForBootstrapData reports the Ready condition as False
-	// because the bootstrap provider controller has not set the bootstrap
-	// data yet.
+	// ReasonWaitingForBootstrapData reports the Ready condition as False because the bootstrap data is not set yet.
 	ReasonWaitingForBootstrapData = "WaitingForBootstrapData"
 
-	// ReasonTemplateNotCached reports the Ready condition as False
-	// because the referenced LimaVMTemplate has not been cached on the
-	// host yet; instance creation waits for its Ready condition.
+	// ReasonTemplateNotCached reports the Ready condition as False because the referenced LimaVMTemplate is not cached.
 	ReasonTemplateNotCached = "TemplateNotCached"
 
-	// ReasonWaitingForAddresses reports the Ready condition as False
-	// because the running instance has not leased a network address yet.
+	// ReasonWaitingForAddresses reports the Ready condition as False because the instance has no address yet.
 	ReasonWaitingForAddresses = "WaitingForAddresses"
 )
 
 // LimaMachineSpec defines the desired state of a LimaMachine.
 type LimaMachineSpec struct {
-	// Image is the Lima instance template locator to start the
-	// instance from: a built-in template name (e.g. "default",
-	// "debian"), a path to a Lima yaml file or a URL. Mutually
-	// exclusive with TemplateRef.
+	// Image is the Lima template locator: a built-in name, a file path or a URL. Mutually exclusive with TemplateRef.
 	// +optional
 	// +kubebuilder:default:=default
 	Image string `json:"image,omitempty"`
 
-	// TemplateRef references a LimaVMTemplate carrying the declarative
-	// Lima instance template. It is converted to a Lima template on the
-	// host and used to create the instance. Mutually exclusive with a
-	// non-default Image.
+	// TemplateRef references a LimaVMTemplate carrying the declarative Lima template. Mutually exclusive with a non-default Image.
 	// +optional
 	TemplateRef *corev1.ObjectReference `json:"templateRef,omitempty"`
-	// ProviderID is the provider ID of the Lima instance, in the format
-	// "lima://<instance-name>". It is set by the provider once the
-	// instance has been created.
+
+	// ProviderID is the provider ID of the Lima instance, "lima://<instance-name>".
 	// +optional
 	ProviderID string `json:"providerID,omitempty"`
 
@@ -115,8 +93,7 @@ type LimaMachineResources struct {
 
 // LimaMachineStatus defines the observed state of LimaMachine.
 type LimaMachineStatus struct {
-	// Initialization contains attributes describing the initialization
-	// of the LimaMachine.
+	// Initialization contains the initialization attributes of the LimaMachine.
 	// +optional
 	Initialization LimaMachineInitializationStatus `json:"initialization,omitempty,omitzero"`
 
@@ -126,18 +103,14 @@ type LimaMachineStatus struct {
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// Addresses contains the addresses of the Lima instance, resolved
-	// from the Lima networks it is attached to. The Machine controller
-	// mirrors them onto the Machine status.
+	// Addresses contains the addresses of the Lima instance.
 	// +optional
 	Addresses []clusterv1.MachineAddress `json:"addresses,omitempty"`
 }
 
-// LimaMachineInitializationStatus defines the initialization attributes
-// of a LimaMachine.
+// LimaMachineInitializationStatus defines the initialization attributes of a LimaMachine.
 type LimaMachineInitializationStatus struct {
-	// Provisioned is true when the Lima instance has been provisioned,
-	// i.e. it is running and reachable.
+	// Provisioned is true when the Lima instance is running and reachable.
 	// +optional
 	Provisioned *bool `json:"provisioned,omitempty"`
 }
@@ -149,8 +122,7 @@ type LimaMachineInitializationStatus struct {
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`,description="Ready"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=`.metadata.creationTimestamp`
 
-// LimaMachine is the Schema for the limamachines API: a single Lima VM
-// provisioned by the provider.
+// LimaMachine is the Schema for the limamachines API.
 type LimaMachine struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -169,15 +141,12 @@ type LimaMachineList struct {
 	Items           []LimaMachine `json:"items"`
 }
 
-// GetConditions returns the list of conditions observed on the
-// LimaMachine. It implements the conditions.Getter interface of
-// sigs.k8s.io/cluster-api/util/conditions.
+// GetConditions returns the conditions observed on the LimaMachine.
 func (limamachine *LimaMachine) GetConditions() []metav1.Condition {
 	return limamachine.Status.Conditions
 }
 
-// SetConditions sets the conditions on the LimaMachine. It implements
-// the conditions.Setter interface of sigs.k8s.io/cluster-api/util/conditions.
+// SetConditions sets the conditions on the LimaMachine.
 func (limamachine *LimaMachine) SetConditions(conditions []metav1.Condition) {
 	limamachine.Status.Conditions = conditions
 }

@@ -22,8 +22,6 @@ import (
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 )
 
-// Wire-protocol types shared by limactl-agent (cmd/limactl-agent) and its clients (cloud/limactl/adapter).
-
 // Operation states reported by limactl-agent.
 const (
 	OperationRunning   = "Running"
@@ -47,13 +45,10 @@ func (o *Operation) Failed() bool {
 
 // StartRequest is the body of POST /v1/instances/{name}/start.
 type StartRequest struct {
-	// Template is the Lima template locator to start from: a built-in
-	// template name, a URL, or a file path. Mutually exclusive with
-	// TemplateYAML.
+	// Template is the Lima template locator: a built-in name, a URL, or a file path. Mutually exclusive with TemplateYAML.
 	Template string `json:"template,omitempty"`
 
-	// TemplateYAML is the full inline Lima template YAML, used as-is
-	// for the instance's template. Mutually exclusive with Template.
+	// TemplateYAML is the full inline Lima template YAML. Mutually exclusive with Template.
 	TemplateYAML string `json:"templateYaml,omitempty"`
 	// CPUs is the number of guest CPUs; zero means "use the template default".
 	CPUs int64 `json:"cpus,omitempty,omitzero"`
@@ -64,17 +59,14 @@ type StartRequest struct {
 
 	// Networks declares the Lima networks to attach the instance to.
 	Networks []limatype.Network `json:"networks,omitempty"`
-	// Provision is appended to the template's provision entries and
-	// baked into the instance's config drive at creation time.
+	// Provision is appended to the template's provision entries at creation time.
 	Provision []Provision `json:"provision,omitempty"`
 
-	// Flavor selects the guest provisioning profile applied at creation.
-	// The zero value means no extra provisioning.
+	// Flavor selects the guest provisioning profile; the zero value applies none.
 	Flavor Flavor `json:"flavor,omitempty"`
 }
 
-// Flavor selects the guest provisioning profile applied at
-// instance creation. The zero value applies no extra provisioning.
+// Flavor selects the guest provisioning profile applied at instance creation.
 type Flavor string
 
 const (
@@ -84,8 +76,7 @@ const (
 	FlavorLB Flavor = "LB"
 )
 
-// Provision declares guest-side work baked into the instance's config drive:
-// either a file written to path ("data" mode) or a shell script to run ("system" mode).
+// Provision declares guest-side work baked into the instance's config drive.
 type Provision struct {
 	// Mode is the provision mode; "data" or "system".
 	Mode string `json:"mode"`
@@ -106,26 +97,21 @@ type InstanceStatus struct {
 	// Instance is the Lima instance observed on the host.
 	Instance *limatype.Instance `json:"instance,omitempty"`
 
-	// Operation is the most recent start or delete operation issued for
-	// the instance, which runs asynchronously.
+	// Operation is the most recent operation issued for the instance.
 	Operation *Operation `json:"operation,omitempty"`
 
-	// NetworkIPs maps the name of each Lima network the instance is
-	// attached to the IP leased to it on that network.
+	// NetworkIPs maps each Lima network name to the IP leased to the instance on it.
 	NetworkIPs map[string]string `json:"networkIPs,omitempty"`
 
 	// HostVMType is the VM type Lima picks by default on the host.
 	HostVMType string `json:"hostVMType"`
 }
 
-// HostDefaults is the response of GET /v1/host: the Lima built-in
-// defaults derived from the host, used when a template leaves a
-// resource or the architecture unset.
+// HostDefaults is the response of GET /v1/host: Lima built-in defaults derived from the host.
 type HostDefaults struct {
 	// CPUs is Lima's default CPU count: min(host CPUs, 4).
 	CPUs int64 `json:"cpus"`
-	// MemoryBytes is Lima's default memory in bytes: min(half the host
-	// memory, 4GiB).
+	// MemoryBytes is Lima's default memory in bytes: min(half the host memory, 4GiB).
 	MemoryBytes int64 `json:"memoryBytes"`
 	// Arch is the host architecture, e.g. "arm64" or "amd64".
 	Arch string `json:"arch"`

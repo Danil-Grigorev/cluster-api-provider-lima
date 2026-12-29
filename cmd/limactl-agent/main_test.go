@@ -62,9 +62,6 @@ func hostArch() string {
 	return runtime.GOARCH
 }
 
-// newTestLimaHome creates a LIMA_HOME with a valid instance ("good")
-// and a broken one ("broken", invalid YAML), and points the test at it.
-// The "missing" instance is deliberately absent.
 func newTestLimaHome() {
 	t := GinkgoT()
 	limaHome := t.TempDir()
@@ -222,25 +219,6 @@ var _ = Describe("managed network leases", func() {
 	It("reports no address when the lease file is absent", func() {
 		cfg := networks.Config{Paths: networks.Paths{VarRun: GinkgoT().TempDir()}}
 		_, ok := managedNetworkIP(cfg, "shared", mac)
-		Expect(ok).To(BeFalse())
-	})
-})
-
-var _ = Describe("pickNetworkIP", func() {
-	It("prefers the vzNAT address", func() {
-		ip, ok := pickNetworkIP(map[string]string{"lima": "192.168.5.2", limactl.VZNATNetworkName: "192.168.105.2"})
-		Expect(ok).To(BeTrue())
-		Expect(ip).To(Equal("192.168.105.2"))
-	})
-
-	It("falls back to a named network when vzNAT is absent", func() {
-		ip, ok := pickNetworkIP(map[string]string{"shared": "192.168.105.2"})
-		Expect(ok).To(BeTrue())
-		Expect(ip).To(Equal("192.168.105.2"))
-	})
-
-	It("reports no address for an empty network set", func() {
-		_, ok := pickNetworkIP(map[string]string{})
 		Expect(ok).To(BeFalse())
 	})
 })

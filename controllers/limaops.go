@@ -39,8 +39,7 @@ func NewLimaClient(client limactl.Client) *LimaClient {
 	return &LimaClient{client: client}
 }
 
-// reconcileDeleteInstance deletes the named Lima instance and drops finalizer on obj
-// once the instance is really gone; busy deletes requeue.
+// reconcileDeleteInstance deletes the named Lima instance and drops the finalizer once the instance is gone.
 func (l *LimaClient) reconcileDeleteInstance(ctx context.Context, name, finalizer string, obj client.Object) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	log.Info("Deleting Lima instance", "instance", name)
@@ -56,7 +55,7 @@ func (l *LimaClient) reconcileDeleteInstance(ctx context.Context, name, finalize
 			return ctrl.Result{}, err
 		}
 	}
-	// Only drop the finalizer once the instance is really gone, otherwise a host-side delete failure orphans the VM.
+
 	st, err := l.GetStatus(ctx, name)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -72,10 +71,7 @@ func (l *LimaClient) reconcileDeleteInstance(ctx context.Context, name, finalize
 	return ctrl.Result{}, nil
 }
 
-// Status fetches the instance status, logging failures. A running instance
-// is authoritative even while operation bookkeeping is still in flight or
-// settled with an error; not-yet-running instances requeue via
-// limactl.ErrBusy and surface failed operations as errors.
+// Status fetches the instance status, logging failures.
 func (l *LimaClient) Status(ctx context.Context, name string) (*limactl.InstanceStatus, error) {
 	log := log.FromContext(ctx)
 
@@ -116,8 +112,7 @@ func (l *LimaClient) Start(ctx context.Context, name string, req limactl.StartRe
 	return err
 }
 
-// Prepare asynchronously pre-caches the instance's base images on the
-// host; busy prepares return limactl.ErrBusy.
+// Prepare asynchronously pre-caches the instance's base images on the host.
 func (l *LimaClient) Prepare(ctx context.Context, name string, req limactl.StartRequest) error {
 	log := log.FromContext(ctx)
 	err := l.client.Prepare(ctx, name, req)

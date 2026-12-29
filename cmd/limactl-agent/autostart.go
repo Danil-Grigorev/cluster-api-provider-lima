@@ -31,15 +31,12 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// launchdLabel is the LaunchAgent job name of limactl-agent on macOS.
+// launchdLabel is the LaunchAgent job name of the agent on macOS.
 const launchdLabel = "com.github.cluster-api-provider-lima.agent"
 
-// systemdServiceName is the systemd user unit name of limactl-agent on Linux.
+// systemdServiceName is the systemd user unit name of the agent on Linux.
 const systemdServiceName = "limactl-agent"
 
-// autostartManager registers limactl-agent with the host service manager
-// (launchd on macOS, systemd on Linux) so that it starts at login and is
-// restarted on failure.
 type autostartManager struct{}
 
 // newAutostartManager returns the host service manager.
@@ -66,8 +63,7 @@ func (autostartManager) Install(bin string, args []string, envVars map[string]st
 	return svc.Start()
 }
 
-// Uninstall stops, disables and removes the agent registration. It is a
-// no-op when the registration is already absent.
+// Uninstall stops, disables and removes the agent registration.
 func (autostartManager) Uninstall() error {
 	path, err := agentServicePath()
 	if err != nil {
@@ -88,22 +84,20 @@ func (autostartManager) Uninstall() error {
 	return svc.Uninstall()
 }
 
-// daemonFlags holds the limactl-agent command line flags.
 type daemonFlags struct {
-	listen      string
 	limactlPath string
 	opTimeout   time.Duration
 }
 
+// bindDaemonFlags binds the daemon flags onto the flag set.
 func bindDaemonFlags(fs *pflag.FlagSet, d *daemonFlags) {
-	fs.StringVar(&d.listen, "listen", "0.0.0.0:9785", "TCP address to listen on")
 	fs.StringVar(&d.limactlPath, "limactl", "limactl", "path to limactl")
 	fs.DurationVar(&d.opTimeout, "op-timeout", 15*time.Minute, "timeout for a single limactl operation")
 }
 
-// args renders the daemon flags as command line arguments for the service unit.
+// args renders the daemon flags as command line arguments.
 func (d *daemonFlags) args() []string {
-	return []string{"--listen", d.listen, "--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
+	return []string{"--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
 }
 
 // resolveBinary locates the named executable on PATH, returning "" when absent.
@@ -125,8 +119,7 @@ func qemuBinary() string {
 	return "qemu-system-x86_64"
 }
 
-// unitBasePath is the PATH a service unit gets when the unit sets none:
-// the launchd default on macOS, a standard system PATH on Linux.
+// unitBasePath is the PATH a service unit gets when the unit sets none.
 func unitBasePath() string {
 	if runtime.GOOS == "darwin" {
 		return "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -135,7 +128,7 @@ func unitBasePath() string {
 	return "/usr/local/bin:/usr/bin:/bin"
 }
 
-// newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
+// newRootCommand builds the limactl-agent CLI.
 func newRootCommand(flags *daemonFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "limactl-agent"}
 
@@ -171,7 +164,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 			}
 
 			if prov.enabled {
-				return prov.scaffoldProvider(flags.listen)
+				return prov.scaffoldProvider()
 			}
 
 			return nil
@@ -195,9 +188,6 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 	return cmd
 }
 
-// agentDaemon is the service.Interface handed to kardianos/service. The agent
-// is only registered with the host service manager, never run through the
-// library, so the callbacks are never invoked.
 type agentDaemon struct{}
 
 // Start satisfies service.Interface.
@@ -206,8 +196,7 @@ func (agentDaemon) Start(service.Service) error { return nil }
 // Stop satisfies service.Interface.
 func (agentDaemon) Stop(service.Service) error { return nil }
 
-// newAgentService builds the host service registration. KeepAlive defaults to
-// true so the service restarts on failure; RunAtLoad starts it at login.
+// newAgentService builds the host service registration.
 func newAgentService(bin string, args []string, envVars map[string]string) (service.Service, error) {
 	name := systemdServiceName
 	if runtime.GOOS == "darwin" {
@@ -243,8 +232,7 @@ func agentServicePath() (string, error) {
 	return filepath.Join(home, ".config", "systemd", "user", systemdServiceName+".service"), nil
 }
 
-// dropRegistration stops and removes an existing service registration,
-// tolerating its absence.
+// dropRegistration stops and removes an existing service registration.
 func dropRegistration(svc service.Service, path string) {
 	if _, err := os.Stat(path); err != nil {
 		return

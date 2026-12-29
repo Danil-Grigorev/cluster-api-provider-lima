@@ -20,14 +20,12 @@ import (
 	_ "embed"
 )
 
-// dnsProvisionScript routes .local lookups through the guest's interface
-// DNS instead of mDNS multicast, which does not cross VMs.
-//
+// dnsProvisionScript routes .local lookups through the instance DNS.
+
 //go:embed scripts/dns-provision.sh
 var dnsProvisionScript string
 
-// DNSProvision returns the guest provisioning entry that routes .local
-// lookups through the instance DNS.
+// DNSProvision returns the guest provisioning entry that routes .local lookups through the instance DNS.
 func DNSProvision() Provision {
 	return Provision{Mode: "system", Script: dnsProvisionScript}
 }

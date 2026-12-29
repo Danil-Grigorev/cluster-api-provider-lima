@@ -61,21 +61,12 @@ CAPI_OP_NAMESPACE ?= capi-operator-system
 CAPI_OP_TIMEOUT ?= 5m
 CAIO_SET ?= core.cluster-api.enabled=true,bootstrap.kubeadm.enabled=true,controlPlane.kubeadm.enabled=true
 
-# limactl-agent (host-side) settings.
-# CALI host agent port (c=99→9, a=97→7, l=108→8, i=105→5)
-LIMA_AGENT_PORT ?= 9785
+# limactl-agent (host-side) settings. The agent serves only its Unix
+# domain socket at a fixed path (limactl.DefaultSocketPath); the kind node
+# bind-mounts it and the manager pod mounts it from there (see
+# deploy/kind-config.yaml).
+LIMA_AGENT_SOCKET ?= /tmp/lima-agent/agent.sock
 LIMA_AGENT_LOG ?= $(BIN_DIR)/limactl-agent.log
-
-# Where the agent listens and how the in-cluster controller reaches it.
-# Docker Desktop (macOS/Windows) resolves host.docker.internal from pods;
-# Linux runners do not, so pods reach the host via the kind network's
-# gateway IP and the agent must listen on a non-loopback interface.
-KIND_NETWORK ?= kind
-ifeq ($(shell uname -s),Linux)
-LIMA_AGENT_LISTEN ?= 0.0.0.0:$(LIMA_AGENT_PORT)
-else
-LIMA_AGENT_LISTEN ?= 127.0.0.1:$(LIMA_AGENT_PORT)
-endif
 
 GITHUB_ACTOR ?= $(shell gh api user -q .login 2>/dev/null | grep -E '^[A-Za-z0-9-]+$$' | head -1)
 # To configure run: gh auth refresh -s write:packages
@@ -127,7 +118,6 @@ envtest: $(SETUP_ENVTEST) ## Run tests against a local API server (envtest).
 
 .PHONY: e2e
 e2e: ## Fast dev-loop test against the deployed controller; fails fast with diagnostics and cleans up.
-	LIMA_AGENT_LOG=$(LIMA_AGENT_LOG) LIMA_AGENT_PORT=$(LIMA_AGENT_PORT) \
 	RUN_NAME=$(RUN_NAME) GITHUB_ACTOR=$(GITHUB_ACTOR) GITHUB_TOKEN=$(GITHUB_TOKEN) \
 		go test -tags=e2e ./test/e2e -count=1 -timeout 40m -v -ginkgo.v
 
@@ -147,26 +137,25 @@ docker-build: ## Build the manager container image.
 
 .PHONY: run
 run: agent-start ## Run the manager against the cluster in ~/.kube/config (requires the host limactl-agent).
-	LIMA_AGENT_ENDPOINT=http://127.0.0.1:$(LIMA_AGENT_PORT) \
 	go run -ldflags="$(BUILD_LDFLAGS)" ./main.go
 
 ##@ limactl-agent (host side)
 
 .PHONY: agent-start
 agent-start: build-agent ## Start the host-side limactl-agent in the background (idempotent).
-	@if curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1; then \
-		echo "limactl-agent already running on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
+	@if curl -sf --unix-socket $(LIMA_AGENT_SOCKET) http://agent/healthz >/dev/null 2>&1; then \
+		echo "limactl-agent already running on $(LIMA_AGENT_SOCKET)"; \
 	else \
 		echo "starting limactl-agent (log: $(LIMA_AGENT_LOG))"; \
-		nohup $(BIN_DIR)/limactl-agent --listen $(LIMA_AGENT_LISTEN) \
+		nohup $(BIN_DIR)/limactl-agent \
 			> $(LIMA_AGENT_LOG) 2>&1 & \
 		for i in $$(seq 1 30); do \
-			curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 && break; \
+			curl -sf --unix-socket $(LIMA_AGENT_SOCKET) http://agent/healthz >/dev/null 2>&1 && break; \
 			sleep 0.5; \
 		done; \
-		curl -sf http://127.0.0.1:$(LIMA_AGENT_PORT)/healthz >/dev/null 2>&1 \
+		curl -sf --unix-socket $(LIMA_AGENT_SOCKET) http://agent/healthz >/dev/null 2>&1 \
 			|| { echo "limactl-agent failed to start; see $(LIMA_AGENT_LOG)"; cat $(LIMA_AGENT_LOG) 2>/dev/null; exit 1; }; \
-		echo "limactl-agent is up on 127.0.0.1:$(LIMA_AGENT_PORT)"; \
+		echo "limactl-agent is up on $(LIMA_AGENT_SOCKET)"; \
 	fi
 
 .PHONY: agent-stop
@@ -177,7 +166,7 @@ agent-stop: ## Stop the host-side limactl-agent.
 ##@ Release
 
 .PHONY: kind-cluster
-kind-cluster: ## Create a kind cluster for development.
+kind-cluster: agent-start ## Create a kind cluster for development (agent must start first: the socket must exist for extraMounts).
 	kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
 
 .PHONY: kind-delete
@@ -214,19 +203,6 @@ kind-load: ## Load the manager image into the kind cluster.
 deploy-controller: $(KUSTOMIZE)
 	kubectl create namespace cali-system --dry-run=client -o yaml | kubectl apply -f -
 	$(KUSTOMIZE) build config/default | kubectl apply --server-side -f -
-ifeq ($(shell uname -s),Linux)
-	@# Linux: override the host.docker.internal default with the kind
-	@# network gateway so pods can reach the host limactl-agent. Prefer
-	@# the IPv4 gateway; bracket the IPv6 gateway if that is all
-	@# the network has.
-	GW=$$(docker network inspect $(KIND_NETWORK) \
-		-f '{{range .IPAM.Config}}{{.Gateway}}{{"\n"}}{{end}}' | grep -v ':' | head -1); \
-	[ -n "$$GW" ] || GW=$$(docker network inspect $(KIND_NETWORK) \
-		-f '{{(index .IPAM.Config 0).Gateway}}'); \
-	case $$GW in *:*) GW="[$$GW]";; esac; \
-	kubectl -n cali-system set env deploy/controller-manager \
-		LIMA_AGENT_ENDPOINT=http://$$GW:$(LIMA_AGENT_PORT)
-endif
 
 .PHONY: capi-operator
 capi-operator: ## Install cert-manager and the Cluster API operator.
@@ -250,7 +226,7 @@ wait-capi: ## Wait until the Cluster API operator has installed the CAPI CRDs.
 	done
 
 .PHONY: deploy
-deploy: manifests kind-cluster capi-operator wait-capi docker-build kind-load deploy-controller ## Full dev loop: kind cluster, CAPI operator, image, controller. Start the host agent separately with `make agent-start` or `limactl-agent install`.
+deploy: manifests kind-cluster capi-operator wait-capi docker-build kind-load deploy-controller ## Full dev loop: kind cluster, CAPI operator, image, controller (kind-cluster starts the host agent first).
 
 ##@ Dependencies
 

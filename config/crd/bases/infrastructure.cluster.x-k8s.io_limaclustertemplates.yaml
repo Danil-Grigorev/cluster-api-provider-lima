@@ -56,15 +56,12 @@ spec:
                     description: Standard object's metadata.
                     type: object
                   spec:
-                    description: |-
-                      Spec is the cluster specification used to provision the cluster's
-                      infrastructure.
+                    description: Spec is the cluster specification used to provision
+                      the cluster's infrastructure.
                     properties:
                       controlPlaneEndpoint:
-                        description: |-
-                          ControlPlaneEndpoint is the endpoint used to communicate with
-                          the control plane. The core Cluster controller sets it up
-                          to Cluster.spec.controlPlaneEndpoint, if it is unset.
+                        description: ControlPlaneEndpoint is the endpoint used to
+                          communicate with the control plane.
                         minProperties: 1
                         properties:
                           host:
@@ -82,8 +79,7 @@ spec:
                             type: integer
                         type: object
                       vmType:
-                        description: |-
-                          VMType is the virtualization backend of the cluster's load
+                        description: VMType is the virtualization backend of the load
                           balancer instance; defaults to the host's default.
                         enum:
                         - qemu

@@ -14,8 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package loadbalancer contains loadbalancer related constants and
-// configuration.
+// Package loadbalancer contains the load balancer config template and its data types.
 package loadbalancer
 
 import (
@@ -79,7 +78,7 @@ func Config(data *ConfigData, configTemplate string) (config string, err error) 
 	if err != nil {
 		return "", err
 	}
-	// execute the template
+
 	var buff bytes.Buffer
 
 	err = t.Execute(&buff, data)

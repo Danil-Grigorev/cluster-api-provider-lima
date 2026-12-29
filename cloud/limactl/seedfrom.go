@@ -31,15 +31,13 @@ const callerConfigPath = "/etc/lima-cai/user-cloud-config.yaml"
 // applyScriptPath is the guest path of the apply script.
 const applyScriptPath = "/usr/local/sbin/lima-cai-apply-cloud-config"
 
-// applyScript merges the caller's cloud-config into a NoCloud seed,
-// reboots once, and on the post-handoff boot signals completion.
-//
+// applyScript merges the caller's cloud-config into a NoCloud seed and signals completion after the handoff reboot.
+
 //go:embed scripts/apply-cloud-config.sh
 var applyScript string
 
-// triggerScript runs the apply script after cloud-final and defers Lima's
-// boot-completion signal until after the handoff reboot.
-//
+// triggerScript runs the apply script after cloud-final and defers Lima's boot-completion signal.
+
 //go:embed scripts/reboot-trigger.sh
 var triggerScript string
 
@@ -52,8 +50,7 @@ func ValidateBootstrapFormat(data string) error {
 	return nil
 }
 
-// BuildSeedfromProvisions packages a cloud-config bootstrap document with
-// lima built in.
+// BuildSeedfromProvisions packages a cloud-config bootstrap document with Lima provisions.
 func BuildSeedfromProvisions(data string) []Provision {
 	return []Provision{
 		{

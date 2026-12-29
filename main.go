@@ -17,7 +17,6 @@ limitations under the License.
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 
@@ -40,6 +39,7 @@ import (
 	"github.com/spf13/cobra"
 
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/controllers"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -92,14 +92,7 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 
-	limaAgentEndpoint := os.Getenv("LIMA_AGENT_ENDPOINT")
-	if limaAgentEndpoint == "" {
-		setupLog.Error(errors.New("no limactl-agent endpoint configured"),
-			"the manager requires LIMA_AGENT_ENDPOINT to be set")
-		os.Exit(1)
-	}
-
-	limaClient := adapter.New(limaAgentEndpoint)
+	limaClient := adapter.NewSocket(limactl.DefaultSocketPath)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
@@ -158,10 +151,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	addressCache := controllers.NewAddressCache()
+
 	if err = (&controllers.LimaClusterReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Lima:   controllers.NewLimaClient(limaClient),
+		Client:       mgr.GetClient(),
+		Scheme:       mgr.GetScheme(),
+		Lima:         controllers.NewLimaClient(limaClient),
+		AddressCache: addressCache,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaCluster")
 		os.Exit(1)
@@ -187,9 +183,14 @@ func main() {
 
 	if err = (&controllers.WorkloadKubeconfigReconciler{
 		Client:   mgr.GetClient(),
-		ProxyURL: limaAgentEndpoint,
+		ProxyURL: controllers.DefaultProxyURL,
 	}).SetupWithManager(ctx, mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkloadKubeconfig")
+		os.Exit(1)
+	}
+
+	if err := mgr.Add(&controllers.ConnectProxy{Addresses: addressCache}); err != nil {
+		setupLog.Error(err, "unable to add CONNECT proxy")
 		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder
@@ -204,7 +205,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	setupLog.Info("starting manager", "limactl-agent-endpoint", limaAgentEndpoint)
+	setupLog.Info("starting manager", "limactl-agent-socket", limactl.DefaultSocketPath)
 
 	if err := mgr.Start(ctx); err != nil {
 		setupLog.Error(err, "problem running manager")

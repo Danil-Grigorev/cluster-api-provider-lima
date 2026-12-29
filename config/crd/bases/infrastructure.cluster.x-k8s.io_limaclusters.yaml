@@ -28,9 +28,7 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          LimaCluster is the Schema for the limaclusters API, a minimal
-          infrastructure cluster object.
+        description: LimaCluster is the Schema for the limaclusters API.
         properties:
           apiVersion:
             description: |-
@@ -53,10 +51,8 @@ spec:
             description: LimaClusterSpec defines the desired state of LimaCluster.
             properties:
               controlPlaneEndpoint:
-                description: |-
-                  ControlPlaneEndpoint is the endpoint used to communicate with
-                  the control plane. The core Cluster controller sets it up
-                  to Cluster.spec.controlPlaneEndpoint, if it is unset.
+                description: ControlPlaneEndpoint is the endpoint used to communicate
+                  with the control plane.
                 minProperties: 1
                 properties:
                   host:
@@ -72,9 +68,8 @@ spec:
                     type: integer
                 type: object
               vmType:
-                description: |-
-                  VMType is the virtualization backend of the cluster's load
-                  balancer instance; defaults to the host's default.
+                description: VMType is the virtualization backend of the load balancer
+                  instance; defaults to the host's default.
                 enum:
                 - qemu
                 - vz
@@ -145,8 +140,7 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               initialization:
-                description: |-
-                  Initialization contains attributes describing the initialization
+                description: Initialization contains the initialization attributes
                   of the LimaCluster.
                 properties:
                   provisioned:
@@ -154,6 +148,10 @@ spec:
                       provisioned.
                     type: boolean
                 type: object
+              loadBalancerAddress:
+                description: LoadBalancerAddress is the host-routable address of the
+                  load balancer instance.
+                type: string
             type: object
         type: object
     served: true

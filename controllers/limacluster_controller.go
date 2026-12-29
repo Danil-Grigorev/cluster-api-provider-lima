@@ -21,7 +21,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
@@ -50,11 +52,10 @@ import (
 // ClusterFinalizer keeps the LimaCluster until its host resources are gone.
 const ClusterFinalizer = "limacluster.infrastructure.cluster.x-k8s.io"
 
-// lbPort is the default control plane endpoint port.
+// lbPort is the control plane port the load balancer serves.
 const lbPort = 6443
 
-// lbDiskGiB is the guest disk size of the load balancer instance in GiB;
-// the ubuntu-lts base image defaults to 100GiB, which HAProxy does not need.
+// lbDiskGiB is the disk size of the load balancer instance in GiB.
 const lbDiskGiB = 5
 
 // LimaClusterReconciler reconciles a LimaCluster object.
@@ -62,6 +63,8 @@ type LimaClusterReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 	Lima   *LimaClient
+	// AddressCache records the addresses the CONNECT proxy tunnels to.
+	AddressCache *AddressCache
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters,verbs=get;list;watch;create;update;patch;delete
@@ -92,7 +95,6 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		}
 	}()
 
-	// Fetch the Cluster.
 	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, limacluster.ObjectMeta)
 	if errors.Is(err, util.ErrNoCluster) {
 		if !limacluster.DeletionTimestamp.IsZero() {
@@ -120,23 +122,21 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 	}
 
 	lbName := LBInstanceName(limacluster)
-	// Render the load balancer config from the cluster's machines.
-	config, err := r.lbConfig(ctx, cluster)
+
+	machines, err := r.clusterMachines(ctx, cluster)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
-	// Write the load balancer config to the instance's host-side mount directory.
+	config, err := r.lbConfig(machines)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
 	if err := r.Lima.WriteLBConfig(ctx, lbName, config); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	if limacluster.Spec.ControlPlaneEndpoint.Host != "" && limacluster.Spec.ControlPlaneEndpoint.Port != 0 {
-		setClusterReadyCondition(limacluster, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "The load balancer instance is running")
-		return ctrl.Result{}, nil
-	}
-
-	// Check the load balancer status; busy operations requeue via limactl.ErrBusy.
 	st, err := r.Lima.Status(ctx, lbName)
 	if errors.Is(err, limactl.ErrBusy) {
 		setClusterReadyCondition(limacluster, metav1.ConditionFalse, infrav1alpha1.ReasonCreating, fmt.Sprintf("Lima %q operation is in progress", st.Operation.Action))
@@ -145,7 +145,6 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		return ctrl.Result{}, err
 	}
 
-	// Create the load balancer instance if it does not exist yet.
 	if st.Instance == nil {
 		return r.createInstance(ctx, limacluster, st.HostVMType)
 	}
@@ -155,7 +154,6 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
-	// Wait for the load balancer to hold an address on each of its networks.
 	networks := lbNetworks(limacluster.Spec.VMType, st.HostVMType)
 	for _, nw := range networks {
 		name := cmp.Or(nw.Lima, limactl.VZNATNetworkName)
@@ -169,17 +167,25 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 		return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 	}
 
-	// Publish the endpoint on the LimaCluster.
+	if addr, ok := lbAddress(st.NetworkIPs); ok {
+		limacluster.Status.LoadBalancerAddress = addr
+		r.AddressCache.Set(hostname.FromInstName(lbName), addr)
+	}
+
+	if limacluster.Spec.ControlPlaneEndpoint.Host != "" && limacluster.Spec.ControlPlaneEndpoint.Port != 0 {
+		setClusterReadyCondition(limacluster, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "The load balancer instance is running")
+		return ctrl.Result{}, nil
+	}
+
 	publishControlPlaneEndpoint(limacluster, lbHostname(lbName))
 	log.Info("Published the control plane endpoint", "host", limacluster.Spec.ControlPlaneEndpoint.Host, "port", limacluster.Spec.ControlPlaneEndpoint.Port)
 
-	// The cluster is ready once the load balancer serves the endpoint.
 	setClusterReadyCondition(limacluster, metav1.ConditionTrue, infrav1alpha1.ReasonRunning, "The load balancer instance is running")
 
 	return ctrl.Result{}, nil
 }
 
-// createInstance provisions the load balancer instance backing the cluster.
+// createInstance creates the load balancer instance.
 func (r *LimaClusterReconciler) createInstance(ctx context.Context, limacluster *infrav1alpha1.LimaCluster, hostVMType string) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 	lbName := LBInstanceName(limacluster)
@@ -212,8 +218,8 @@ func LBInstanceName(limacluster *infrav1alpha1.LimaCluster) string {
 	return limactl.SanitizeInstanceName(limacluster.Namespace, limacluster.Name+"-lb")
 }
 
-// lbConfig renders the HAProxy config fronting the cluster's kube-apiservers.
-func (r *LimaClusterReconciler) lbConfig(ctx context.Context, cluster *clusterv1.Cluster) (string, error) {
+// clusterMachines lists the control plane machines of the cluster.
+func (r *LimaClusterReconciler) clusterMachines(ctx context.Context, cluster *clusterv1.Cluster) (*infrav1alpha1.LimaMachineList, error) {
 	machines := &infrav1alpha1.LimaMachineList{}
 	if err := r.List(ctx, machines,
 		client.InNamespace(cluster.Namespace),
@@ -222,9 +228,14 @@ func (r *LimaClusterReconciler) lbConfig(ctx context.Context, cluster *clusterv1
 			clusterv1.MachineControlPlaneLabel: "",
 		},
 	); err != nil {
-		return "", fmt.Errorf("failed to list the cluster machines: %w", err)
+		return nil, fmt.Errorf("failed to list the cluster machines: %w", err)
 	}
 
+	return machines, nil
+}
+
+// lbConfig renders the load balancer config from the cluster machines.
+func (r *LimaClusterReconciler) lbConfig(machines *infrav1alpha1.LimaMachineList) (string, error) {
 	backends := []lbBackend{}
 
 	for _, limamachine := range machines.Items {
@@ -243,13 +254,12 @@ func (r *LimaClusterReconciler) lbConfig(ctx context.Context, cluster *clusterv1
 	return renderHaproxyConfig(backends)
 }
 
-// lbBackend is one kube-apiserver backend of the load balancer.
 type lbBackend struct {
 	Name    string
 	Address string
 }
 
-// renderHaproxyConfig renders the HAProxy config fronting the backends on :6443.
+// renderHaproxyConfig renders the HAProxy config from the backends.
 func renderHaproxyConfig(backends []lbBackend) (string, error) {
 	data := &loadbalancer.ConfigData{
 		FrontendControlPlanePort: strconv.Itoa(lbPort),
@@ -266,7 +276,7 @@ func renderHaproxyConfig(backends []lbBackend) (string, error) {
 	return loadbalancer.Config(data, loadbalancer.DefaultTemplate)
 }
 
-// lbTemplateYAML renders the built-in load balancer instance template.
+// lbTemplateYAML builds the load balancer Lima template.
 func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 	return marshalLimaTemplate(&infrav1alpha1.LimaTemplate{
 		Base:   []string{"template:_images/ubuntu-lts"},
@@ -281,8 +291,7 @@ func lbTemplateYAML(limacluster *infrav1alpha1.LimaCluster) ([]byte, error) {
 	}, nil)
 }
 
-// lbNetworks returns the Lima networks of the load balancer instance,
-// resolving an unset vmType to hostVMType.
+// lbNetworks returns the networks to attach the load balancer to.
 func lbNetworks(vmType *string, hostVMType string) []limatype.Network {
 	effective := cmp.Or(vmType, new(hostVMType))
 
@@ -300,23 +309,31 @@ func lbNetworks(vmType *string, hostVMType string) []limatype.Network {
 	return networks
 }
 
-// lbHostname returns the load balancer's guest DNS name.
+// lbAddress picks the address to publish for the load balancer.
+func lbAddress(ips map[string]string) (string, bool) {
+	if ip, ok := ips[limactl.VZNATNetworkName]; ok {
+		return ip, true
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(ips)) {
+		return ips[name], true
+	}
+
+	return "", false
+}
+
+// lbHostname returns the mDNS hostname of the load balancer instance.
 func lbHostname(lbName string) string {
 	return hostname.FromInstName(lbName) + ".local"
 }
 
-// publishControlPlaneEndpoint publishes the endpoint on the LimaCluster, keeping user-set values.
+// publishControlPlaneEndpoint publishes the control plane endpoint on the LimaCluster.
 func publishControlPlaneEndpoint(limacluster *infrav1alpha1.LimaCluster, host string) {
-	if limacluster.Spec.ControlPlaneEndpoint.Host == "" {
-		limacluster.Spec.ControlPlaneEndpoint.Host = host
-	}
-
-	if limacluster.Spec.ControlPlaneEndpoint.Port == 0 {
-		limacluster.Spec.ControlPlaneEndpoint.Port = lbPort
-	}
+	limacluster.Spec.ControlPlaneEndpoint.Host = cmp.Or(limacluster.Spec.ControlPlaneEndpoint.Host, host)
+	limacluster.Spec.ControlPlaneEndpoint.Port = cmp.Or(limacluster.Spec.ControlPlaneEndpoint.Port, lbPort)
 }
 
-// setClusterReadyCondition sets the Ready condition and mirrors it into Status.Initialization.Provisioned.
+// setClusterReadyCondition sets the Ready condition on the LimaCluster.
 func setClusterReadyCondition(limacluster *infrav1alpha1.LimaCluster, status metav1.ConditionStatus, reason, message string) {
 	conditions.Set(limacluster, metav1.Condition{
 		Type:    infrav1alpha1.ReadyCondition,
@@ -330,7 +347,7 @@ func setClusterReadyCondition(limacluster *infrav1alpha1.LimaCluster, status met
 	}
 }
 
-// reconcileDelete removes the load balancer instance and drops the finalizer once it is gone.
+// reconcileDelete removes the load balancer instance.
 func (r *LimaClusterReconciler) reconcileDelete(ctx context.Context, limacluster *infrav1alpha1.LimaCluster) (ctrl.Result, error) {
 	return r.Lima.reconcileDeleteInstance(ctx, LBInstanceName(limacluster), ClusterFinalizer, limacluster)
 }

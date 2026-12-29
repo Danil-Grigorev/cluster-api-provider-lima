@@ -1,19 +1,14 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/http"
-	"os"
 	"strings"
 	"text/template"
 	"time"
 
-	"github.com/AlecAivazis/survey/v2"
 	"github.com/spf13/cobra"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,82 +17,48 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
+
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
+	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
 )
 
+// Constants for the --provider install flag scaffolding.
 const (
 	providerOCIRepo    = "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests"
 	defaultNamespace   = "cali-system"
 	providerFieldOwner = "limactl-agent"
 )
 
-// version is the provider version stamped at link time; it doubles as the
-// manifest bundle OCI tag. Untagged dev builds fall back to latest, the
-// moving bundle tag.
 var version = "latest"
 
 //go:embed templates/infrastructureprovider.yaml
 var providerTemplate string
 
-// providerTmpl is the parsed embedded InfrastructureProvider template.
 var providerTmpl = template.Must(template.New("infrastructureprovider").Parse(providerTemplate))
 
-// providerOptions holds the limactl-agent install --provider flags.
 type providerOptions struct {
 	enabled   bool
-	host      string
-	port      string
 	namespace string
 }
 
-// bindProviderFlags binds the --provider scaffolding flags onto cmd.
+// bindProviderFlags binds the --provider install flags.
 func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
-	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent endpoint env")
-	cmd.Flags().StringVar(&p.host, "host", "", "host of the running limactl-agent (default: derived from --listen)")
-	cmd.Flags().StringVar(&p.port, "port", "", "port of the running limactl-agent (default: derived from --listen)")
+	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent socket mount")
 	cmd.Flags().StringVar(&p.namespace, "namespace", defaultNamespace, "namespace for the provider objects")
 }
 
-// scaffoldProvider renders the InfrastructureProvider template and applies it
-// through the Kubernetes API. The endpoint defaults to the agent's listen
-// address, prompting for any missing value on a TTY.
-func (p *providerOptions) scaffoldProvider(listen string) error {
-	interactive := isInteractive()
-
-	listenHost, listenPort, _ := net.SplitHostPort(listen)
-
-	host := p.host
-	if host == "" {
-		host = cmp.Or(concreteHost(listenHost), "localhost")
-	}
-
-	if interactive && p.host == "" {
-		host = ask("limactl-agent host", host)
-	}
-
-	port := p.port
-	if port == "" {
-		port = cmp.Or(listenPort, "9785")
-	}
-
-	if interactive && p.port == "" {
-		port = ask("limactl-agent port", port)
-	}
-
-	namespace := p.namespace
-
-	endpoint := "http://" + net.JoinHostPort(host, port)
-	probeAgent(endpoint)
+// scaffoldProvider applies the provider CR with the agent socket mount.
+func (p *providerOptions) scaffoldProvider() error {
+	probeAgentSocket()
 
 	data := struct {
-		Endpoint  string
 		Version   string
 		OCIRef    string
 		Namespace string
 	}{
-		Endpoint:  endpoint,
 		Version:   version,
 		OCIRef:    fmt.Sprintf("%s:%s", providerOCIRepo, version),
-		Namespace: namespace,
+		Namespace: p.namespace,
 	}
 
 	manifests, err := renderManifest(data)
@@ -110,7 +71,7 @@ func (p *providerOptions) scaffoldProvider(listen string) error {
 		return err
 	}
 
-	if err := applyManifest(context.Background(), k8sClient, namespace, manifests); err != nil {
+	if err := applyManifest(context.Background(), k8sClient, p.namespace, manifests); err != nil {
 		return err
 	}
 
@@ -120,7 +81,7 @@ func (p *providerOptions) scaffoldProvider(listen string) error {
 	return nil
 }
 
-// newKubeClient builds a controller-runtime client from the default kubeconfig.
+// newKubeClient builds a client from the default kubeconfig.
 func newKubeClient() (client.Client, error) {
 	cfg := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(), nil)
 
@@ -140,8 +101,7 @@ func newKubeClient() (client.Client, error) {
 	return k8sClient, nil
 }
 
-// applyManifest ensures the namespace exists and applies the rendered
-// InfrastructureProvider manifest to it.
+// applyManifest creates the namespace and applies the manifests.
 func applyManifest(ctx context.Context, k8sClient client.Client, namespace, manifests string) error {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
 	if err := k8sClient.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
@@ -167,7 +127,7 @@ func applyManifest(ctx context.Context, k8sClient client.Client, namespace, mani
 	return nil
 }
 
-// renderManifest renders the embedded InfrastructureProvider template.
+// renderManifest renders the provider template.
 func renderManifest(data any) (string, error) {
 	out := &strings.Builder{}
 	if err := providerTmpl.Execute(out, data); err != nil {
@@ -177,65 +137,17 @@ func renderManifest(data any) (string, error) {
 	return out.String(), nil
 }
 
-// concreteHost returns the host when it names a real interface, or "" when
-// the listen address binds a wildcard.
-func concreteHost(host string) string {
-	switch host {
-	case "", "0.0.0.0", "::", "*":
-		return ""
-	}
-
-	return host
-}
-
-// probeAgent warns when the agent endpoint does not answer, but proceeds:
-// the agent may simply start later.
-func probeAgent(endpoint string) {
+// probeAgentSocket warns when the agent socket is not answering.
+func probeAgentSocket() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/healthz", http.NoBody)
-	if err != nil {
-		warnAgent(endpoint, err)
-
-		return
-	}
-
-	resp, err := (&http.Client{}).Do(req)
-	if err != nil {
-		warnAgent(endpoint, err)
-
-		return
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		warnAgent(endpoint, fmt.Errorf("unexpected status %s", resp.Status))
+	if err := adapter.NewSocket(limactl.DefaultSocketPath).Healthz(ctx); err != nil {
+		warnAgent(err)
 	}
 }
 
-// warnAgent reports an unreachable agent endpoint without failing the install.
-func warnAgent(endpoint string, err error) {
-	fmt.Printf("Warning: the limactl-agent at %s is not answering (%v); proceeding anyway.\n", endpoint, err)
-}
-
-// isInteractive reports whether stdin is a terminal.
-func isInteractive() bool {
-	info, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-
-	return info.Mode()&os.ModeCharDevice != 0
-}
-
-// ask prompts for a value on a TTY, falling back to the default.
-func ask(label, def string) string {
-	var value string
-	if err := survey.AskOne(&survey.Input{Message: label, Default: def}, &value); err != nil {
-		return def
-	}
-
-	return cmp.Or(value, def)
+// warnAgent reports an unreachable agent socket.
+func warnAgent(err error) {
+	fmt.Printf("Warning: the limactl-agent socket at %s is not answering (%v); proceeding anyway.\n", limactl.DefaultSocketPath, err)
 }

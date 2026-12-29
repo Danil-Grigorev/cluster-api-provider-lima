@@ -32,12 +32,6 @@ spec:
         args:
         - --leader-elect
         - --metrics-bind-address=127.0.0.1:8080
-        env:
-        # lima-agent endpoint. macOS/Docker Desktop:
-        - name: LIMA_AGENT_ENDPOINT
-          value: http://host.docker.internal:9785
-          # Linux/kind: use the kind network's gateway instead:
-          # value: http://172.18.0.1:9785
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager
@@ -51,6 +45,14 @@ spec:
             drop:
             - ALL
           readOnlyRootFilesystem: true
+        volumeMounts:
+        - name: agent-socket
+          mountPath: /tmp/lima-agent
+      volumes:
+      - name: agent-socket
+        hostPath:
+          path: /tmp/lima-agent
+          type: DirectoryOrCreate
       securityContext:
         runAsNonRoot: true
       serviceAccountName: controller-manager

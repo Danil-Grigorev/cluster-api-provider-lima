@@ -43,8 +43,6 @@ var _ = Describe("LimaClusterReconciler", func() {
 		name      = "test-cluster"
 		namespace = "default"
 
-		// lbInstanceName is the load balancer instance name the
-		// reconciler derives from the LimaCluster.
 		lbInstanceName = "default-test-cluster-lb"
 	)
 
@@ -92,7 +90,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 			WithStatusSubresource(limacluster, &infrav1alpha1.LimaMachine{}).
 			Build()
 		lima = &fakeLimaClient{}
-		r = &LimaClusterReconciler{Client: k8s, Scheme: scheme, Lima: NewLimaClient(lima)}
+		r = &LimaClusterReconciler{Client: k8s, Scheme: scheme, Lima: NewLimaClient(lima), AddressCache: NewAddressCache()}
 	})
 
 	It("creates the load balancer instance with the host-access network", func(ctx context.Context) {
@@ -110,7 +108,6 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(conditions.IsTrue(limacluster, infrav1alpha1.ReadyCondition)).To(BeFalse())
 		Expect(conditions.GetReason(limacluster, infrav1alpha1.ReadyCondition)).To(Equal(infrav1alpha1.ReasonCreating))
 
-		// The config exists before boot, with no backends yet.
 		Expect(lima.lbConfig).To(ContainSubstring("frontend control-plane"))
 		Expect(lima.lbConfig).NotTo(ContainSubstring("  server "))
 	})
@@ -150,6 +147,9 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(lima.lbConfig).To(ContainSubstring("server test-machine 192.168.105.10:6443 weight 1 check check-ssl verify none"))
 		Expect(lima.lbConfig).NotTo(ContainSubstring("test-worker"))
+
+		_, ok := r.AddressCache.Get("lima-default-test-machine")
+		Expect(ok).To(BeFalse())
 	})
 
 	It("publishes the guest DNS name as the endpoint", func(ctx context.Context) {
@@ -174,6 +174,11 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(conditions.IsTrue(limacluster, infrav1alpha1.ReadyCondition)).To(BeTrue())
 		Expect(limacluster.Status.Initialization.Provisioned).NotTo(BeNil())
 		Expect(*limacluster.Status.Initialization.Provisioned).To(BeTrue())
+		Expect(limacluster.Status.LoadBalancerAddress).To(Equal("192.168.104.2"))
+
+		addr, ok := r.AddressCache.Get("lima-" + lbInstanceName)
+		Expect(ok).To(BeTrue())
+		Expect(addr).To(Equal("192.168.104.2"))
 	})
 
 	It("keeps a user-set endpoint host and completes the port", func(ctx context.Context) {
@@ -236,8 +241,25 @@ var _ = Describe("lbHostname", func() {
 	})
 })
 
-// expectedLBNetworks returns the networks the load balancer is started with;
-// the test cluster pins VMType to vz, so it rides user-v2 plus vzNAT.
+var _ = Describe("lbAddress", func() {
+	It("prefers the vzNAT address", func() {
+		ip, ok := lbAddress(map[string]string{"lima": "192.168.5.2", limactl.VZNATNetworkName: "192.168.105.2"})
+		Expect(ok).To(BeTrue())
+		Expect(ip).To(Equal("192.168.105.2"))
+	})
+
+	It("falls back to a named network when vzNAT is absent", func() {
+		ip, ok := lbAddress(map[string]string{"shared": "192.168.105.2"})
+		Expect(ok).To(BeTrue())
+		Expect(ip).To(Equal("192.168.105.2"))
+	})
+
+	It("reports no address for an empty network set", func() {
+		_, ok := lbAddress(map[string]string{})
+		Expect(ok).To(BeFalse())
+	})
+})
+
 func expectedLBNetworks() []limatype.Network {
 	return []limatype.Network{{Lima: limactl.UserV2NetworkName}, {VZNAT: ptr.To(true)}}
 }
