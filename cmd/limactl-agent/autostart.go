@@ -19,7 +19,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -44,8 +46,8 @@ type autostartManager struct{}
 func newAutostartManager() autostartManager { return autostartManager{} }
 
 // Install registers the agent with the host service manager and starts it.
-func (autostartManager) Install(bin string, args []string) error {
-	svc, err := newAgentService(bin, args)
+func (autostartManager) Install(bin string, args []string, envVars map[string]string) error {
+	svc, err := newAgentService(bin, args, envVars)
 	if err != nil {
 		return err
 	}
@@ -76,7 +78,7 @@ func (autostartManager) Uninstall() error {
 		return nil
 	}
 
-	svc, err := newAgentService("", nil)
+	svc, err := newAgentService("", nil, nil)
 	if err != nil {
 		return err
 	}
@@ -104,10 +106,40 @@ func (d *daemonFlags) args() []string {
 	return []string{"--listen", d.listen, "--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
 }
 
+// resolveBinary locates the named executable on PATH, returning "" when absent.
+func resolveBinary(name string) string {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return ""
+	}
+
+	return path
+}
+
+// qemuBinary is the qemu system emulator binary name for the host arch.
+func qemuBinary() string {
+	if runtime.GOARCH == "arm64" {
+		return "qemu-system-aarch64"
+	}
+
+	return "qemu-system-x86_64"
+}
+
+// unitBasePath is the PATH a service unit gets when the unit sets none:
+// the launchd default on macOS, a standard system PATH on Linux.
+func unitBasePath() string {
+	if runtime.GOOS == "darwin" {
+		return "/usr/bin:/bin:/usr/sbin:/sbin"
+	}
+
+	return "/usr/local/bin:/usr/bin:/bin"
+}
+
 // newRootCommand builds the limactl-agent CLI; bare invocation runs the daemon.
 func newRootCommand(flags *daemonFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "limactl-agent"}
 
+	prov := &providerOptions{}
 	install := &cobra.Command{
 		Use:   "install",
 		Short: "Register the agent with the host service manager",
@@ -118,7 +150,31 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 				return fmt.Errorf("resolving the agent binary: %w", err)
 			}
 
-			return newAutostartManager().Install(bin, flags.args())
+			if limactlPath := resolveBinary(flags.limactlPath); limactlPath != "" {
+				log.Printf("using limactl: %s", limactlPath)
+				flags.limactlPath = limactlPath
+			} else {
+				log.Printf("warning: limactl not found on PATH; the daemon will need --limactl passed manually")
+			}
+
+			envVars := map[string]string{}
+
+			if qemuPath := resolveBinary(qemuBinary()); qemuPath != "" {
+				log.Printf("using qemu: %s", qemuPath)
+				envVars["PATH"] = filepath.Dir(qemuPath) + ":" + unitBasePath()
+			} else {
+				log.Printf("warning: qemu not found on PATH; qemu VMs will fail to start, install qemu (for example: brew install qemu) or set vmType: vz in your LimaVMTemplate")
+			}
+
+			if err := newAutostartManager().Install(bin, flags.args(), envVars); err != nil {
+				return err
+			}
+
+			if prov.enabled {
+				return prov.scaffoldProvider(flags.listen)
+			}
+
+			return nil
 		},
 	}
 
@@ -133,6 +189,7 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 
 	bindDaemonFlags(cmd.Flags(), flags)
 	bindDaemonFlags(install.Flags(), flags)
+	bindProviderFlags(install, prov)
 	cmd.AddCommand(install, uninstall)
 
 	return cmd
@@ -151,7 +208,7 @@ func (agentDaemon) Stop(service.Service) error { return nil }
 
 // newAgentService builds the host service registration. KeepAlive defaults to
 // true so the service restarts on failure; RunAtLoad starts it at login.
-func newAgentService(bin string, args []string) (service.Service, error) {
+func newAgentService(bin string, args []string, envVars map[string]string) (service.Service, error) {
 	name := systemdServiceName
 	if runtime.GOOS == "darwin" {
 		name = launchdLabel
@@ -162,6 +219,7 @@ func newAgentService(bin string, args []string) (service.Service, error) {
 		Description: "Host-side agent for cluster-api-provider-lima",
 		Executable:  bin,
 		Arguments:   args,
+		EnvVars:     envVars,
 		Option: service.KeyValue{
 			"UserService": true,
 			"RunAtLoad":   true,

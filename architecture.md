@@ -4,43 +4,43 @@
 
 `cluster-api-provider-lima` (CALI) is a Cluster API infrastructure
 provider that provisions [Lima](https://lima-vm.io) virtual machines.
-The controller never talks to the infrastructure engine directly, it
-talks to a daemon-shaped component over a socket.
 
-**Lima has no daemon or API of its own.**
-`limactl` is a CLI that manages per-user instances through host-agent
-processes and config files under `~/.lima`. CALI fills the daemon gap
-with `limactl-agent`, a small host-side service that exposes exactly the
-operations the provider needs.
+**Lima has no daemon or API of its own.** `limactl` is a CLI managing
+per-user instances through host agents and files under `~/.lima`. CALI
+fills the daemon gap with `limactl-agent`, a small host-side service
+exposing exactly the operations the provider needs. The controller never
+talks to Lima directly.
 
 ```mermaid
 flowchart TB
     subgraph HOST["host"]
-        AGENT["limactl-agent<br/><i>the daemon: installed, running, exposed</i><br/>template allowlist · name validation"]
-        LIMACTL["limactl<br/><i>must be installed here — the engine under the agent,<br/>and the only thing the agent depends on</i>"]
-        VM["qemu / vz · host agents<br/>~/.lima"]
+        AGENT["limactl-agent"]
+        LIMACTL["limactl"]
+        VM["VM qemu/vz"]
         AGENT --> LIMACTL --> VM
     end
-
-    subgraph MGR["controller manager (kind cluster, host, or CI)"]
+    subgraph MGR["controller manager"]
         REC["reconcilers"]
-        ADAPTER["limactl.Client → adapter"]
+        ADAPTER["adapter"]
         REC --> ADAPTER
     end
-
-    ADAPTER -- "the ONLY integration point:<br/>LIMA_AGENT_ENDPOINT<br/>http://host.docker.internal:9785&nbsp;&nbsp;(macOS / Docker Desktop)<br/>http://172.18.0.1:9785&nbsp;&nbsp;(Linux, kind network gateway)" --> AGENT
+    ADAPTER -- socket --> AGENT
 ```
+
+The single integration point is `LIMA_AGENT_ENDPOINT`
+(`http://host.docker.internal:9785` on macOS/Docker Desktop,
+`http://172.18.0.1:9785` as the kind gateway on Linux).
 
 ## Components
 
 | Component | Location | Role |
 |---|---|---|
-| CRDs | `api/v1alpha1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate` (group `infrastructure.cluster.x-k8s.io`) |
-| Provider contract | `cloud/limactl` | `Client` interface, wire-protocol types (`StartRequest`, `InstanceStatus`, `Operation`, ...); instances are upstream `limatype.Instance` |
-| Adapter | `cloud/limactl/adapter` | The **only** `Client` implementation: translates interface calls into agent API requests |
-| limactl-agent | `cmd/limactl-agent` | Host-side daemon: reads instances in-process via Lima's `pkg/store`; runs `limactl` for start/delete and tracks async operations |
+| CRDs | `api/v1alpha1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate`, `LimaVMTemplate` |
+| Provider contract | `cloud/limactl` | `Client` interface, wire types; instances are upstream `limatype.Instance` |
+| Adapter | `cloud/limactl/adapter` | The only `Client` implementation |
+| limactl-agent | `cmd/limactl-agent` | Host daemon: reads instances via Lima's `pkg/store`; runs `limactl` for start/delete |
 | Reconcilers | `controllers` | Provision/delete Lima instances for `LimaMachine` objects |
-| Manifests | `config`, `deploy` | kustomize CRDs/RBAC/manager, kind development setup |
+| Manifests | `config`, `deploy` | kustomize CRDs/RBAC/manager, kind setup |
 
 ## The contract
 
@@ -52,180 +52,142 @@ type Client interface {
     Start(ctx, name, req StartRequest) error
     Prepare(ctx, name, req StartRequest) error
     Delete(ctx, name) error
-    Restart(ctx, name) error
-    Update(ctx, name, req StartRequest) error
     WriteLBConfig(ctx, name, config string) error
+    HostDefaults(ctx) (*HostDefaults, error)
 }
 ```
 
-- The **reconcilers depend only on this interface.** They never know
-  whether a VM lives behind a socket, and they never invoke `limactl`.
-- The **adapter** is the sole production implementation. Tests use fakes
-  against the same interface.
-- **Instance data is upstream's `limatype.Instance`** — the very struct
-  `limactl list --json` marshals (`github.com/lima-vm/lima/v2`). The
-  agent reads instances in-process through Lima's `pkg/store` (no
-  subprocess, no stdout re-parsing); broken instances are reported with
-  their errors in `Instance.Errors` instead of a lossy exit code.
-- The **agent and adapter share the wire types** defined in
-  `cloud/limactl` (`StartRequest`, `InstanceStatus`, `Operation`),
-  so there is exactly one definition of the protocol.
-  Start/restart/update/delete still shell out to the `limactl` binary on
-  the host.
+- The reconcilers depend only on this interface; they never invoke
+  `limactl`. The adapter is the sole production implementation; tests use
+  fakes.
+- Instance data is upstream's `limatype.Instance` — what
+  `limactl list --json` marshals. The agent reads instances in-process via
+  Lima's `pkg/store`; broken instances report their errors in
+  `Instance.Errors`.
+- Agent and adapter share the wire types (`StartRequest`,
+  `InstanceStatus`) from `cloud/limactl`.
+- `Prepare` creates an instance from the template, fills the host download
+  cache, then deletes it without booting (`limavmtemplate_controller`).
+- There is deliberately no local/exec implementation: two implementations
+  drift in semantics, and the controller must not depend on how it was
+  deployed.
 
-There is deliberately **no local/exec implementation**: two
-implementations of the same interface drift in semantics (blocking vs.
-async, error shapes, timeouts), and the controller's behavior must not
-depend on how it was deployed. The agent is the single way in.
-
-## Request flow (example: machine provisioning)
+## Request flow (machine provisioning)
 
 1. CAPI core creates a `LimaMachine` from a `LimaMachineTemplate`.
-2. `LimaMachineReconciler` calls `LimaClient.Start(ctx, name, StartRequest{...})`.
-3. The adapter `POST /v1/instances/{name}/start` with a `StartRequest`
-   (template, cpus, memory, disk).
-4. The agent validates (name regex, template allowlist, non-negative
-   resources), then launches `limactl start ...` asynchronously and
-   returns `202` with an `Operation`. At most one operation per instance;
-   a conflicting request gets `409`.
-5. The adapter polls `GET /v1/instances/{name}` until the instance is
-   `Running` or the operation fails (or `opTimeout`, default 15m,
-   elapses) — preserving the interface's "Start blocks until running"
-   semantics for the reconciler.
-6. The reconciler sets `status.providerID` to `lima://<instance-name>`
-   and a finalizer guards deletion.
+2. `LimaMachineReconciler` resolves the template (including `vmType`) into
+   YAML and calls `Lima.Start(ctx, name, StartRequest{...})`.
+3. The adapter `POST /v1/instances/{name}/start`; the agent launches
+   `limactl start ...` asynchronously and returns `202` plus an
+   `Operation`. One operation per instance; conflicts get `409` →
+   `ErrBusy`; delete preempts.
+4. The reconciler requeues and polls `GetStatus` until `Running` or the
+   operation fails (`opTimeout` default 15m guards `limactl` itself).
+5. The reconciler sets `status.providerID` to `lima://<instance-name>`; a
+   finalizer guards deletion.
+
+## Install and autostart
+
+`limactl-agent install` registers the daemon with the host service manager:
+launchd on macOS, a systemd user unit on Linux (`RunAtLoad`, restart on
+failure). It performs best-effort lookups at install time:
+
+- `limactl` via `LookPath`; if missing, a warning says `--limactl` must be
+  passed manually.
+- The qemu system emulator (`qemu-system-x86_64`/`aarch64`) likewise; if
+  found, its directory is **prepended to the unit's `PATH`**, because
+  service managers don't inherit the user's shell PATH. If missing, a
+  warning notes qemu VMs will fail to start — use `vmType: vz` in the
+  `LimaVMTemplate` instead (or install qemu, e.g. `brew install qemu`).
+
+`vmType` is validated (`qemu`/`vz` enum in `LimaVMTemplate`) and flows into
+the instance via `StartRequest.TemplateYAML`, rendered by Lima's own
+marshaller in `controllers.marshalLimaTemplate`.
 
 ## Deployment topologies
 
-All topologies use the same manager and the same adapter; only the
-endpoint differs.
+All topologies use the same manager and adapter; only the endpoint
+differs.
 
-### kind cluster on macOS (Docker Desktop) — primary dev setup
-
-```mermaid
-flowchart LR
-    POD["manager pod"] -- HTTP --> GD["host.docker.internal:9785"] --> AG["limactl-agent"] --> L["limactl"] --> VM["VM"]
-```
-
-`make deploy` automates the whole loop: kind cluster → build/load image
-→ start agent → apply manager. The agent must run as the normal user
-(Lima refuses root).
-
-### kind cluster on Linux
-
-Same kind config on both platforms. The difference: on Linux, kind pods
-can't reach the host's loopback, so the agent can't listen on
-`127.0.0.1`; it listens on an address visible from the kind network, and
-the controller uses the network's gateway IP instead of
-`host.docker.internal`.
+### kind cluster (macOS primary dev setup): the manager pod
+reaches the agent at `host.docker.internal:9785`. On Linux kind pods can't
+reach host loopback, so the agent listens where the kind network can
+see it and the manager uses the gateway IP (`172.18.0.1`) instead.
 
 ```mermaid
 flowchart LR
-    POD["manager pod"] -- HTTP --> GW["172.18.0.1:9785<br/><i>kind network gateway</i>"] --> AG["limactl-agent"] --> L["limactl"] --> VM["VM"]
+    POD["manager pod"] -- HTTP --> EP["endpoint"] --> AGENT["limactl-agent"] --> L["limactl"] --> VM["VM"]
 ```
+
+`make deploy` automates the whole loop: kind cluster → build/load image →
+start agent → apply manager. The agent runs as the normal user (Lima
+refuses root).
 
 ```sh
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
 bin/limactl-agent --listen 0.0.0.0:9785
 ```
 
-Caveats:
+Caveats: `172.18.0.1` is usual but not guaranteed (check `docker network
+inspect kind`). `0.0.0.0` exposes the unauthenticated agent to
+the LAN; binding `172.18.0.1:9785` limits exposure but requires the kind
+cluster to exist first. A host firewall may need to allow 9785 from the
+Docker network.
 
-- `172.18.0.1` is the usual gateway, not a guaranteed one — verify with
-  `docker network inspect kind` if the controller can't connect.
-- `0.0.0.0` exposes the agent — which has no authentication — to the
-  LAN. Listening on `172.18.0.1:9785` instead limits exposure to the
-  kind network, but the kind cluster must exist before the agent starts.
-- A host firewall (ufw, firewalld) may need to allow port 9785 from the
-  Docker network.
-
-### Manager on the host itself
-
-Identical to macOS — the manager runs on the host and reaches the
-agent over loopback (`http://127.0.0.1:9785`). `make run` starts the
-agent if needed.
+Manager on the host: identical, over loopback (`127.0.0.1:9785`). `make run`
+starts the agent if needed.
 
 ## Security model
 
-- The agent can start/destroy VMs and has **no authentication**, like
-  the Docker daemon socket: being able to connect to it is the only
-  requirement. It binds all interfaces (`0.0.0.0`) by default, so pass
-  `--listen` to restrict it on untrusted networks.
-- Instance names are validated (`^[a-z0-9][a-z0-9-]{0,62}$`) and only
-  **allowlisted templates** can create new instances. Arbitrary
-  `limactl` arguments are never accepted.
-- The agent runs as the normal user and refuses root.
+- No authentication, like the Docker daemon socket: being able to connect
+  is the only requirement. Binds `0.0.0.0` by default — pass `--listen` to
+  restrict it on untrusted networks.
+- Instance names are validated (`^[a-z0-9][a-z0-9-]{0,62}$`).
 
 ## Naming
 
-Lima instance names must match the agent's regex, so names are derived
-deterministically from the owning object: `<namespace>-<name>`,
-lowercased, sanitized, truncated to 63 chars with a hash suffix when
-longer (`cloud/limactl.SanitizeInstanceName`). The namespace prefix
-prevents collisions between clusters sharing one host. Provider IDs
-follow `lima://<instance-name>`.
+Names derive deterministically from the owning object: `<namespace>-<name>`,
+lowercased, sanitized, truncated to 63 chars with a hash suffix when longer
+(`cloud/limactl.SanitizeInstanceName`). Provider IDs follow
+`lima://<instance-name>`.
 
-## Async semantics
+## Cluster endpoint: HAProxy LB VM
 
-Agent operations (start/delete) are asynchronous by design: VM
-lifecycle operations take minutes. The agent tracks the last operation
-per instance in memory; the adapter's `wait` loop polls until settled.
-Operation history is not persisted — after an agent restart, clients
-re-derive state from `limactl list` (the instance record is the source
-of truth).
+Each CAPI cluster gets a dedicated HAProxy VM named `<cluster>-lb`,
+created/deleted with the `LimaCluster` (not a CAPI node; the `LB` flavor
+installs HAProxy in the guest). The controller renders the config from a Go
+template — backends are control-plane VM IPs on `:6443` — and writes
+it via `PUT /v1/instances/{name}/lb-config` into `/tmp/capl/<instance>`,
+mounted into the guest at `/etc/capl`. A guest systemd timer reloads
+HAProxy on config-checksum changes.
 
-## Cluster endpoint: HAProxy load balancer VM
-
-A CAPI cluster needs a single stable endpoint for its API server. We
-provide it with a dedicated HAProxy **VM** per cluster: image
-`kindest/haproxy`, config generated from a Go template (never a
-ConfigMap), backends = the control-plane VMs' IPs on `:6443`,
-re-rendered and reloaded whenever control-plane membership changes. The
-machine VMs themselves contain no LB component.
+The endpoint is a guest DNS name, `lima-<cluster>-lb.internal:6443`, so it
+matches the kubeadm SANs. Lima's `user-v2` network resolves
+`<hostname>.internal` VM-to-VM. Host-side clients don't resolve it: the
+workload kubeconfig's `proxy-url` points at limactl-agent, whose CONNECT
+proxy looks up the instance in Lima's store and tunnels to the leased
+address.
 
 ```mermaid
 flowchart LR
     subgraph host["host"]
-        AGENT["limactl-agent<br/><i>CONNECT proxy</i>"]
-        subgraph lbc["Lima VM: <cluster>-lb"]
-            HAP["haproxy<br/>frontend :6443, stats :8404<br/>httpchk GET /healthz"]
+        AGENT["limactl-agent"]
+        subgraph LB["<cluster>-lb"]
+            HAP["haproxy"]
         end
-        subgraph cp0["Lima VM: control plane 0"]
-            API0["kube-apiserver :6443"]
+        subgraph CP["control planes"]
+            API0[":6443"]
         end
-        subgraph cp1["Lima VM: control plane N"]
-            API1["kube-apiserver :6443"]
-        end
-        HAP -- "backend: <vm-ip>:6443" --> API0
-        HAP --> API1
+        HAP -- backend --> API0
     end
-    CLIENT["kubectl / CAPI controllers"] -- "kubeconfig proxy-url" --> AGENT
-    AGENT -- "CONNECT → LB VM" --> HAP
+    CLIENT["kubectl"] -- proxy-url --> AGENT
+    AGENT -- CONNECT --> HAP
 ```
 
-Design decisions:
+## Async semantics
 
-- **One LB VM per cluster**, named `<cluster>-lb`, owned by the
-  `LimaCluster` controller (created with the cluster, deleted with it).
-  It is not a CAPI node — it only runs HAProxy. The `LB` provisioning
-  flavor (`StartRequest.Flavor`) installs HAProxy in the guest.
-- **Config is generated by the controller**, rendered from a Go template
-  with the control-plane VM list as backends (`server <name> <vm-ip>:6443
-  weight 1 check`, `option httpchk GET /healthz`, stats frontend on
-  `:8404`). No ConfigMap involvement. The controller writes it via the
-  agent's `PUT /v1/instances/{name}/lb-config` into a host-side directory
-  (`/tmp/capl/<instance>`) that is mounted into the guest at `/etc/capl`.
-  A systemd timer in the guest reloads HAProxy when the config checksum
-  changes — inotify on the virtiofs mount fires spuriously, so reloads are
-  checksum-guarded rather than event-driven.
-- **Backends are Lima VM addresses**: the LB reaches each control plane
-  directly on `:6443` over the shared VM network.
-- **The endpoint is a guest DNS name, not an IP.** The controller publishes
-  `LimaCluster.Spec.ControlPlaneEndpoint` as the LB's guest DNS name
-  `lima-<cluster>-lb.internal` on port `6443`. Lima's `user-v2` network
-  registers each instance's hostname as `<hostname>.internal`, so the name
-  resolves VM-to-VM. Host-side clients do not resolve it themselves: the
-  workload kubeconfig's `proxy-url` points at limactl-agent, whose CONNECT
-  proxy strips `.internal`, looks the instance up in Lima's store and
-  tunnels to the LB's leased address. The name therefore matches the
-  kubeadm certificate SANs, and no host-routable LB address is needed.
+Agent operations are asynchronous: VM lifecycle takes minutes. The agent
+tracks the last operation per instance in memory; nothing is persisted —
+after a restart clients re-derive state from Lima's store. `ErrBusy`
+(requeue) replaces blocking. History lives in the controller's reconcile
+loop, which polls `GetStatus`.

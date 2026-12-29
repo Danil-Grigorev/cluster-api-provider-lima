@@ -45,7 +45,7 @@ jobs:
         run: go test ./... -coverprofile=cover.out -covermode=atomic
 
       - name: Upload coverage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cover-out
           path: cover.out
@@ -103,7 +103,7 @@ jobs:
         run: sudo sysctl -w kernel.io_uring_disabled=2
 
       - name: Cache Lima instance state
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/lima
           key: lima-${{ steps.lima.outputs.version }}
@@ -152,7 +152,7 @@ jobs:
           ls -la logs/
       - name: Upload logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-logs
           path: logs/
