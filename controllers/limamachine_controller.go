@@ -83,8 +83,7 @@ type LimaMachineReconciler struct {
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups=controlplane.cluster.x-k8s.io,resources=*,verbs=get;list;watch
 
-// Reconcile provisions the Lima instance backing the machine and keeps
-// its Ready condition in sync.
+// Reconcile provisions the Lima instance backing the machine and keeps its Ready condition in sync.
 func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infrav1alpha1.LimaMachine) (res ctrl.Result, err error) {
 	log := log.FromContext(ctx)
 
@@ -106,16 +105,12 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		}
 	}()
 
-	// Fetch the Machine.
 	machine, err := util.GetOwnerMachine(ctx, r.Client, limamachine.ObjectMeta)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
 	if machine == nil {
-		// Note: If ownerRef was not set, there is nothing to delete. Remove
-		// the finalizer so deletion can succeed; the deferred patch helper
-		// persists the change.
 		if !limamachine.DeletionTimestamp.IsZero() {
 			controllerutil.RemoveFinalizer(limamachine, MachineFinalizer)
 			return ctrl.Result{}, nil
@@ -126,7 +121,6 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		return ctrl.Result{}, nil
 	}
 
-	// Fetch the Cluster.
 	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, machine.ObjectMeta)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -145,7 +139,6 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		return ctrl.Result{}, nil
 	}
 
-	// Make sure bootstrap data is available and populated.
 	if machine.Spec.Bootstrap.DataSecretName == nil {
 		if !util.IsControlPlaneMachine(machine) && !conditions.IsTrue(cluster, clusterv1.ClusterControlPlaneInitializedCondition) {
 			log.Info("Waiting for the control plane to be initialized")
@@ -160,8 +153,6 @@ func (r *LimaMachineReconciler) Reconcile(ctx context.Context, limamachine *infr
 		return ctrl.Result{}, nil
 	}
 
-	// The referenced LimaVMTemplate must have its base image cache
-	// prepared on the host before the instance is created.
 	if limamachine.Spec.TemplateRef != nil {
 		vmTemplate := &infrav1alpha1.LimaVMTemplate{}
 		ref := limamachine.Spec.TemplateRef
@@ -274,9 +265,7 @@ func (r *LimaMachineReconciler) createInstance(ctx context.Context, machine *clu
 	return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 }
 
-// machineAddresses builds the Machine contract addresses from the
-// instance status: one InternalIP and internal DNS name
-// once an address is known.
+// machineAddresses builds the Machine contract addresses from the instance status.
 func machineAddresses(st *limactl.InstanceStatus) []clusterv1.MachineAddress {
 	if st.Instance == nil {
 		return nil
@@ -321,7 +310,6 @@ func (r *LimaMachineReconciler) reconcileNode(ctx context.Context, remoteClient 
 		return ctrl.Result{}, err
 	}
 
-	// spec.providerID is immutable once set
 	if node.Spec.ProviderID != "" {
 		return ctrl.Result{}, nil
 	}
@@ -347,8 +335,7 @@ func (r *LimaMachineReconciler) reconcileDelete(ctx context.Context, limamachine
 	return r.Lima.reconcileDeleteInstance(ctx, InstanceName(limamachine), MachineFinalizer, limamachine)
 }
 
-// setReadyCondition sets the Ready condition and mirrors it into
-// Status.Initialization.Provisioned, which the core Machine controller consumes.
+// setReadyCondition sets the Ready condition and mirrors it into Status.Initialization.Provisioned.
 func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.ConditionStatus, reason, message string) {
 	conditions.Set(limamachine, metav1.Condition{
 		Type:    infrav1alpha1.ReadyCondition,
@@ -362,8 +349,7 @@ func setReadyCondition(limamachine *infrav1alpha1.LimaMachine, status metav1.Con
 	}
 }
 
-// templateRefIndexField indexes LimaMachines under the effective
-// namespace/name of their spec.templateRef.
+// templateRefIndexField indexes LimaMachines under the namespace/name of their spec.templateRef.
 const templateRefIndexField = ".spec.templateRef"
 
 // SetupWithManager watches LimaMachines and their owner Machines.
@@ -401,8 +387,7 @@ func indexLimaMachineByTemplateRef(obj client.Object) []string {
 	}.String()}
 }
 
-// limaMachinesReferencingTemplate maps a LimaVMTemplate to the
-// spec.templateRef with reference to it.
+// limaMachinesReferencingTemplate maps a LimaVMTemplate to the LimaMachines referencing it.
 func (r *LimaMachineReconciler) limaMachinesReferencingTemplate(ctx context.Context, obj client.Object) []reconcile.Request {
 	var machines infrav1alpha1.LimaMachineList
 
@@ -478,7 +463,7 @@ func (r *LimaMachineReconciler) getBootstrapData(ctx context.Context, key client
 	return string(value), nil
 }
 
-// resolveTemplate resolves the declarative Lima template referenced by
+// resolveTemplate resolves the declarative Lima template referenced by spec.templateRef.
 func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine *infrav1alpha1.LimaMachine, cluster *clusterv1.Cluster) (templateYAML []byte, err error) {
 	ref := limamachine.Spec.TemplateRef
 	if ref == nil {
@@ -505,8 +490,7 @@ func (r *LimaMachineReconciler) resolveTemplate(ctx context.Context, limamachine
 	return templateYAML, nil
 }
 
-// resolveTemplateParams resolves the VM template params from the param
-// mappings against the cluster and its control plane contract object.
+// resolveTemplateParams resolves the VM template params from the param mappings.
 func (r *LimaMachineReconciler) resolveTemplateParams(ctx context.Context, cluster *clusterv1.Cluster, vmTemplate *infrav1alpha1.LimaVMTemplate) (map[string]string, error) {
 	params := map[string]string{}
 
@@ -560,8 +544,7 @@ func (r *LimaMachineReconciler) resolveTemplateParams(ctx context.Context, clust
 	return params, nil
 }
 
-// marshalLimaTemplate converts a declarative Lima template to Lima
-// template bytes via Lima's own marshaller.
+// marshalLimaTemplate converts a declarative Lima template to Lima template bytes.
 func marshalLimaTemplate(t *infrav1alpha1.LimaTemplate, params map[string]string) ([]byte, error) {
 	y := &limatype.LimaYAML{}
 	y.Param = params

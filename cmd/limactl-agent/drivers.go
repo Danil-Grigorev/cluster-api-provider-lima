@@ -3,6 +3,5 @@
 
 package main
 
-// Register the qemu driver on all platforms, mirroring cmd/limactl, so
-// pkg/store can inspect instance status the same way limactl does.
+// Register the qemu driver on all platforms so pkg/store can inspect instance status.
 import _ "github.com/lima-vm/lima/v2/pkg/driver/qemu"

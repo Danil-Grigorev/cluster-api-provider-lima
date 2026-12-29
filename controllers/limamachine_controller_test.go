@@ -117,8 +117,7 @@ var _ = Describe("LimaMachineReconciler", func() {
 		name         = "test-machine"
 		namespace    = "default"
 
-		// testBootstrapData is a minimal CAPI KubeadmConfig cloud-config
-		// document, as produced by the kubeadm bootstrap provider.
+		// testBootstrapData is a minimal CAPI KubeadmConfig cloud-config document.
 		testBootstrapData = `## template: jinja
 #cloud-config
 write_files:
@@ -149,9 +148,6 @@ runcmd:
 		utilruntime.Must(clusterv1.AddToScheme(scheme))
 		utilruntime.Must(infrav1alpha1.AddToScheme(scheme))
 
-		// The reconciler fetches the Cluster the owner Machine belongs
-		// to; simulate both the cluster and its name label on the owner
-		// Machine so reconciliation proceeds.
 		cluster = &clusterv1.Cluster{}
 		cluster.Name = "test-cluster"
 		cluster.Namespace = namespace
@@ -166,8 +162,6 @@ runcmd:
 		ownerMachine.Namespace = namespace
 		ownerMachine.UID = "11111111-1111-1111-1111-111111111111"
 		ownerMachine.Labels = map[string]string{clusterv1.ClusterNameLabel: cluster.Name}
-		// The reconciler waits for bootstrap data; simulate it being set
-		// so reconciliation proceeds past that gate.
 		ownerMachine.Spec.Bootstrap.DataSecretName = ptr.To("test-bootstrap")
 
 		machine = &infrav1alpha1.LimaMachine{}
@@ -184,9 +178,6 @@ runcmd:
 		controllerutil.AddFinalizer(machine, MachineFinalizer)
 
 		lima = &fakeLimaClient{}
-		// The reconciler reads the bootstrap data secret when creating the
-		// instance; simulate it with a minimal secret carrying a CAPI
-		// cloud-config bootstrap document under the "value" key.
 		bootstrapSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: *ownerMachine.Spec.Bootstrap.DataSecretName, Namespace: namespace},
 			Data:       map[string][]byte{"value": []byte(testBootstrapData)},
@@ -197,9 +188,6 @@ runcmd:
 			WithObjects(cluster, ownerMachine, machine, bootstrapSecret).
 			WithStatusSubresource(machine, &infrav1alpha1.LimaVMTemplate{}).
 			Build()
-		// The reconciler stamps providerID on the workload cluster Node;
-		// simulate the workload API server with a node under the name
-		// kubelet registers it with (the Lima guest hostname).
 		workloadClient = fake.NewClientBuilder().
 			WithScheme(scheme).
 			WithObjects(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName(machine)}}).
@@ -212,8 +200,7 @@ runcmd:
 		}
 	})
 
-	// setControlPlaneInitialized simulates the workload cluster control plane
-	// being initialized so the Node stamping path runs.
+	// setControlPlaneInitialized simulates the workload cluster control plane being initialized.
 	setControlPlaneInitialized := func(ctx context.Context) {
 		conditions.Set(cluster, metav1.Condition{
 			Type:               clusterv1.ClusterControlPlaneInitializedCondition,
@@ -225,10 +212,6 @@ runcmd:
 		Expect(r.Client.Update(ctx, cluster)).To(Succeed())
 	}
 
-	// The instance reports "Running" as soon as the VM process has
-	// started, while the agent's start operation may still be in
-	// flight. A running instance is authoritative, so Ready is claimed
-	// without waiting for the operation to settle.
 	It("marks ready while a start operation is still in flight once the instance reports running", func(ctx context.Context) {
 		setControlPlaneInitialized(ctx)
 
@@ -268,8 +251,6 @@ runcmd:
 	})
 
 	It("marks ready once the start operation succeeded and the instance is running", func(ctx context.Context) {
-		// The reconciler stamps the workload Node only after the control plane is
-		// initialized; simulate the condition so the stamping path runs.
 		setControlPlaneInitialized(ctx)
 
 		lima.status = &limactl.InstanceStatus{
@@ -299,7 +280,6 @@ runcmd:
 			{Type: clusterv1.MachineInternalDNS, Address: "lima-" + instanceName + ".internal"},
 		}))
 
-		// The workload cluster Node is stamped with the same providerID.
 		workloadNode := &corev1.Node{}
 		Expect(workloadClient.Get(ctx, client.ObjectKey{Name: nodeName(machine)}, workloadNode)).To(Succeed())
 		Expect(workloadNode.Spec.ProviderID).To(Equal(machine.Spec.ProviderID))
@@ -356,7 +336,6 @@ runcmd:
 		Expect(res.RequeueAfter).To(Equal(busyRetryDelay))
 		Expect(lima.startCalled).To(BeTrue())
 		Expect(lima.startReq.Networks).To(Equal([]limatype.Network{{Lima: limactl.UserV2NetworkName}}))
-		// The bootstrap cloud-config is handed off verbatim via the seedfrom provisions.
 		Expect(lima.startReq.Provision).To(HaveLen(4))
 		Expect(lima.startReq.Provision[0].Mode).To(Equal("data"))
 		Expect(lima.startReq.Provision[0].Path).To(Equal("/etc/lima-cai/user-cloud-config.yaml"))

@@ -56,9 +56,8 @@ spec:
                     description: Standard object's metadata.
                     type: object
                   spec:
-                    description: |-
-                      Spec is the cluster specification used to provision the cluster's
-                      infrastructure.
+                    description: Spec is the cluster specification used to provision
+                      the cluster's infrastructure.
                     properties:
                       controlPlaneEndpoint:
                         description: ControlPlaneEndpoint is the endpoint used to

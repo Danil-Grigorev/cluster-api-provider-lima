@@ -59,6 +59,7 @@ var lbProvisionScript string
 
 type operation string
 
+// Operations the agent tracks per instance.
 const (
 	opStart   operation = "start"
 	opPrepare operation = "prepare"
@@ -103,6 +104,7 @@ func removeStaleSocket(path string) {
 	_ = os.Remove(path)
 }
 
+// runDaemon runs the agent HTTP server on the Unix socket.
 func runDaemon(flags *daemonFlags) error {
 	path, err := exec.LookPath(flags.limactlPath)
 	if err != nil {
@@ -165,10 +167,12 @@ func runDaemon(flags *daemonFlags) error {
 	return nil
 }
 
+// host returns the Lima built-in defaults derived from the host.
 func (a *agent) host(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, hostDefaults())
 }
 
+// hostDefaults returns the Lima built-in defaults derived from this host.
 func hostDefaults() limactl.HostDefaults {
 	return limactl.HostDefaults{
 		CPUs:        min(int64(runtime.NumCPU()), 4),
@@ -178,6 +182,7 @@ func hostDefaults() limactl.HostDefaults {
 	}
 }
 
+// get returns the instance status, including any operation in flight.
 func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 
@@ -211,6 +216,7 @@ func (a *agent) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// start issues a start operation for the named instance.
 func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 
@@ -232,6 +238,7 @@ func (a *agent) start(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// prepare creates the instance, downloads its base images, and deletes it without booting.
 func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 
@@ -261,6 +268,7 @@ func (a *agent) prepare(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// lbConfig writes the load balancer config into the instance's host-side config directory.
 func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if name == "" || filepath.Base(name) != name {
@@ -289,6 +297,7 @@ func (a *agent) lbConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// createInstance materializes a new instance from a template.
 func (a *agent) createInstance(ctx context.Context, name string, req limactl.StartRequest) (*limatype.Instance, error) {
 	var tmpl *limatmpl.Template
 
@@ -370,6 +379,7 @@ func (a *agent) createInstance(ctx context.Context, name string, req limactl.Sta
 	return instance.Create(ctx, name, config, false)
 }
 
+// resolveNetworkIPs maps each Lima network of the instance to its leased IP.
 func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string]string, error) {
 	cfg, err := networks.LoadConfig()
 	if err != nil {
@@ -393,6 +403,7 @@ func resolveNetworkIPs(ctx context.Context, inst *limatype.Instance) (map[string
 	return ips, nil
 }
 
+// networkAddress resolves the name and leased address of one Lima network entry.
 func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Network, instMAC string) (name, ip string, ok bool) {
 	switch {
 	case nw.Lima != "":
@@ -406,6 +417,7 @@ func networkAddress(ctx context.Context, cfg networks.Config, nw limatype.Networ
 	return "", "", false
 }
 
+// networkIP resolves the IP leased to one of the instance's MAC addresses.
 func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC string) (string, bool) {
 	if isUsernet, err := cfg.Usernet(name); err == nil && !isUsernet {
 		mac := cmp.Or(nwMAC, instMAC)
@@ -430,6 +442,7 @@ func networkIP(ctx context.Context, cfg networks.Config, name, instMAC, nwMAC st
 	return "", false
 }
 
+// managedNetworkIP reads the dnsmasq lease file of the managed network.
 func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	leaseFile := filepath.Join(cfg.Paths.VarRun, fmt.Sprintf("%s_%s.leases", name, networks.LimaPrivilegedNet))
 
@@ -454,6 +467,7 @@ func managedNetworkIP(cfg networks.Config, name, mac string) (string, bool) {
 	return "", false
 }
 
+// macEqual compares two MAC addresses.
 func macEqual(a, b string) bool {
 	ha, err := parseMAC(a)
 	if err != nil {
@@ -465,6 +479,7 @@ func macEqual(a, b string) bool {
 	return err == nil && bytes.Equal(ha, hb)
 }
 
+// parseMAC parses a MAC address, zero-padding single-digit octets.
 func parseMAC(mac string) (net.HardwareAddr, error) {
 	hw, err := net.ParseMAC(mac)
 	if err == nil {
@@ -488,8 +503,10 @@ func parseMAC(mac string) (net.HardwareAddr, error) {
 	return net.ParseMAC(strings.Join(padded, ":"))
 }
 
+// dhcpdLeasesFile is the macOS system dhcpd leases file.
 const dhcpdLeasesFile = "/var/db/dhcpd_leases"
 
+// systemDHCPNetworkIP reads the IP leased to a MAC from the system dhcpd leases file.
 func systemDHCPNetworkIP(mac string) (string, bool) {
 	b, err := os.ReadFile(dhcpdLeasesFile)
 	if err != nil {
@@ -518,6 +535,7 @@ type dhcpRecord struct {
 	expiry string
 }
 
+// parseDHCPRecord parses one record of the dhcpd leases file.
 func parseDHCPRecord(record string) dhcpRecord {
 	rec := dhcpRecord{}
 
@@ -543,6 +561,7 @@ func parseDHCPRecord(record string) dhcpRecord {
 	return rec
 }
 
+// limactlStart shells out to limactl start for the named instance.
 func (a *agent) limactlStart(ctx context.Context, name string) error {
 	cmd := exec.CommandContext(ctx, a.binary, "start", "--timeout="+a.opTimeout.String(), name)
 	cmd.Stdout = os.Stdout
@@ -556,6 +575,7 @@ func (a *agent) limactlStart(ctx context.Context, name string) error {
 	return nil
 }
 
+// del issues a delete operation for the named instance.
 func (a *agent) del(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if _, err := store.Inspect(r.Context(), name); err != nil {
@@ -590,6 +610,7 @@ func (a *agent) del(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// launch runs an operation in the background, preempting an in-flight one when possible.
 func (a *agent) launch(w http.ResponseWriter, name string, op operation, run func(context.Context) error) {
 	a.mu.Lock()
 	prev := a.ops[name]
@@ -636,6 +657,7 @@ func (a *agent) launch(w http.ResponseWriter, name string, op operation, run fun
 	}()
 }
 
+// awaitPrev waits for a preempted operation to settle.
 func awaitPrev(ctx context.Context, prevDone <-chan struct{}) error {
 	if prevDone == nil {
 		return nil
@@ -649,6 +671,7 @@ func awaitPrev(ctx context.Context, prevDone <-chan struct{}) error {
 	}
 }
 
+// finish records the outcome of an operation.
 func (a *agent) finish(name string, tracked *trackedOp, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -667,12 +690,14 @@ func (a *agent) finish(name string, tracked *trackedOp, err error) {
 	log.Printf("%s %s succeeded", tracked.op.Action, name)
 }
 
+// writeJSON writes a JSON response.
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.MarshalWrite(w, v)
 }
 
+// writeErr writes a limactl-agent error response.
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, limactl.ErrorResponse{Error: msg})
 }

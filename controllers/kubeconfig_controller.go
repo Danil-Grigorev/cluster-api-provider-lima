@@ -41,8 +41,7 @@ import (
 	infrav1alpha1 "github.com/Danil-Grigorev/cluster-api-provider-lima/api/v1alpha1"
 )
 
-// noProxySecretSuffix is appended to the kubeconfig secret name to form the
-// proxy-free copy of it.
+// noProxySecretSuffix is appended to the kubeconfig secret name to form the proxy-free copy of it.
 const noProxySecretSuffix = "-no-proxy"
 
 // noProxyLabel marks the plain proxy-free kubeconfig secret copy.
@@ -51,8 +50,7 @@ const noProxyLabel = "no-proxy"
 var (
 	// workloadKubeconfigLabelSelector matches secrets carrying the cluster name label.
 	workloadKubeconfigLabelSelector predicate.Predicate
-	// workloadKubeconfigNameSelector matches only secrets named after a cluster
-	// kubeconfig secret (<cluster>-kubeconfig)
+	// workloadKubeconfigNameSelector matches only secrets named after a cluster kubeconfig secret.
 	workloadKubeconfigNameSelector = predicate.NewPredicateFuncs(func(obj client.Object) bool {
 		_, purpose, err := capiutilsecret.ParseSecretName(obj.GetName())
 		if err != nil {
@@ -77,9 +75,7 @@ func init() {
 	utilruntime.Must(err)
 }
 
-// WorkloadKubeconfigReconciler adds a proxy-url to lima agent for controller
-// and a -no-proxy sibling keeps the plain kubeconfig for clients that
-// have a route (local usage)
+// WorkloadKubeconfigReconciler patches the proxy-url into the workload cluster kubeconfig and keeps a plain -no-proxy sibling.
 type WorkloadKubeconfigReconciler struct {
 	client.Client
 	ProxyURL string
@@ -87,8 +83,7 @@ type WorkloadKubeconfigReconciler struct {
 
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;patch
 
-// Reconcile patches the proxy-url into the workload cluster kubeconfig and
-// syncs its plain -no-proxy sibling.
+// Reconcile patches the proxy-url into the workload cluster kubeconfig and syncs its plain -no-proxy sibling.
 func (r *WorkloadKubeconfigReconciler) Reconcile(ctx context.Context, s *corev1.Secret) (_ ctrl.Result, reterr error) {
 	log := log.FromContext(ctx)
 

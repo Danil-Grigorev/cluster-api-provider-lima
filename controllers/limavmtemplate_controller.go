@@ -34,13 +34,10 @@ import (
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl"
 )
 
-// cacheNameSuffix is appended to the LimaVMTemplate name to derive the
-// throwaway instance name used to pre-cache its base images.
+// cacheNameSuffix is appended to the LimaVMTemplate name to derive the pre-cache instance name.
 const cacheNameSuffix = "-cache"
 
-// LimaVMTemplateReconciler pre-caches the base images of LimaVMTemplate
-// resources on the host so that machines referencing them start without
-// downloading anything.
+// LimaVMTemplateReconciler pre-caches the base images of LimaVMTemplate resources on the host.
 type LimaVMTemplateReconciler struct {
 	// client.Client reads and writes Kubernetes objects for the reconciler.
 	client.Client
@@ -53,8 +50,7 @@ type LimaVMTemplateReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limavmtemplates,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limavmtemplates/status,verbs=get;update;patch
 
-// Reconcile prepares the template's base image cache on the host and keeps
-// its Ready condition in sync.
+// Reconcile prepares the template's base image cache on the host and keeps its Ready condition in sync.
 func (r *LimaVMTemplateReconciler) Reconcile(ctx context.Context, limavmtemplate *infrav1alpha1.LimaVMTemplate) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
 
@@ -113,8 +109,7 @@ func (r *LimaVMTemplateReconciler) Reconcile(ctx context.Context, limavmtemplate
 	return ctrl.Result{RequeueAfter: busyRetryDelay}, nil
 }
 
-// cacheInstanceName derives the throwaway instance name used to pre-cache
-// the template's base images.
+// cacheInstanceName derives the throwaway instance name used to pre-cache the template's base images.
 func cacheInstanceName(limavmtemplate *infrav1alpha1.LimaVMTemplate) string {
 	return limactl.SanitizeInstanceName(limavmtemplate.Namespace, limavmtemplate.Name+cacheNameSuffix)
 }

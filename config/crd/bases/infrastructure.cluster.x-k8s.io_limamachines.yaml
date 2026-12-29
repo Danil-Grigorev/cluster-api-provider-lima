@@ -31,9 +31,7 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          LimaMachine is the Schema for the limamachines API: a single Lima VM
-          provisioned by the provider.
+        description: LimaMachine is the Schema for the limamachines API.
         properties:
           apiVersion:
             description: |-
@@ -57,17 +55,11 @@ spec:
             properties:
               image:
                 default: default
-                description: |-
-                  Image is the Lima instance template locator to start the
-                  instance from: a built-in template name (e.g. "default",
-                  "debian"), a path to a Lima yaml file or a URL. Mutually
-                  exclusive with TemplateRef.
+                description: 'Image is the Lima template locator: a built-in name,
+                  a file path or a URL. Mutually exclusive with TemplateRef.'
                 type: string
               providerID:
-                description: |-
-                  ProviderID is the provider ID of the Lima instance, in the format
-                  "lima://<instance-name>". It is set by the provider once the
-                  instance has been created.
+                description: ProviderID is the provider ID of the Lima instance, "lima://<instance-name>".
                 type: string
               resources:
                 description: Resources describes the resources allocated to the Lima
@@ -98,11 +90,9 @@ spec:
                     x-kubernetes-int-or-string: true
                 type: object
               templateRef:
-                description: |-
-                  TemplateRef references a LimaVMTemplate carrying the declarative
-                  Lima instance template. It is converted to a Lima template on the
-                  host and used to create the instance. Mutually exclusive with a
-                  non-default Image.
+                description: TemplateRef references a LimaVMTemplate carrying the
+                  declarative Lima template. Mutually exclusive with a non-default
+                  Image.
                 properties:
                   apiVersion:
                     description: API version of the referent.
@@ -149,10 +139,7 @@ spec:
             description: LimaMachineStatus defines the observed state of LimaMachine.
             properties:
               addresses:
-                description: |-
-                  Addresses contains the addresses of the Lima instance, resolved
-                  from the Lima networks it is attached to. The Machine controller
-                  mirrors them onto the Machine status.
+                description: Addresses contains the addresses of the Lima instance.
                 items:
                   description: MachineAddress contains information for the node's
                     address.
@@ -239,14 +226,12 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               initialization:
-                description: |-
-                  Initialization contains attributes describing the initialization
+                description: Initialization contains the initialization attributes
                   of the LimaMachine.
                 properties:
                   provisioned:
-                    description: |-
-                      Provisioned is true when the Lima instance has been provisioned,
-                      i.e. it is running and reachable.
+                    description: Provisioned is true when the Lima instance is running
+                      and reachable.
                     type: boolean
                 type: object
             type: object

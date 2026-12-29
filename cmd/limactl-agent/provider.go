@@ -22,6 +22,7 @@ import (
 	"github.com/Danil-Grigorev/cluster-api-provider-lima/cloud/limactl/adapter"
 )
 
+// Constants for the --provider install flag scaffolding.
 const (
 	providerOCIRepo    = "ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests"
 	defaultNamespace   = "cali-system"
@@ -40,11 +41,13 @@ type providerOptions struct {
 	namespace string
 }
 
+// bindProviderFlags binds the --provider install flags.
 func bindProviderFlags(cmd *cobra.Command, p *providerOptions) {
 	cmd.Flags().BoolVar(&p.enabled, "provider", false, "also scaffold the InfrastructureProvider CR with the agent socket mount")
 	cmd.Flags().StringVar(&p.namespace, "namespace", defaultNamespace, "namespace for the provider objects")
 }
 
+// scaffoldProvider applies the provider CR with the agent socket mount.
 func (p *providerOptions) scaffoldProvider() error {
 	probeAgentSocket()
 
@@ -78,6 +81,7 @@ func (p *providerOptions) scaffoldProvider() error {
 	return nil
 }
 
+// newKubeClient builds a client from the default kubeconfig.
 func newKubeClient() (client.Client, error) {
 	cfg := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(), nil)
 
@@ -97,6 +101,7 @@ func newKubeClient() (client.Client, error) {
 	return k8sClient, nil
 }
 
+// applyManifest creates the namespace and applies the manifests.
 func applyManifest(ctx context.Context, k8sClient client.Client, namespace, manifests string) error {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
 	if err := k8sClient.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
@@ -122,6 +127,7 @@ func applyManifest(ctx context.Context, k8sClient client.Client, namespace, mani
 	return nil
 }
 
+// renderManifest renders the provider template.
 func renderManifest(data any) (string, error) {
 	out := &strings.Builder{}
 	if err := providerTmpl.Execute(out, data); err != nil {
@@ -131,6 +137,7 @@ func renderManifest(data any) (string, error) {
 	return out.String(), nil
 }
 
+// probeAgentSocket warns when the agent socket is not answering.
 func probeAgentSocket() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -140,6 +147,7 @@ func probeAgentSocket() {
 	}
 }
 
+// warnAgent reports an unreachable agent socket.
 func warnAgent(err error) {
 	fmt.Printf("Warning: the limactl-agent socket at %s is not answering (%v); proceeding anyway.\n", limactl.DefaultSocketPath, err)
 }

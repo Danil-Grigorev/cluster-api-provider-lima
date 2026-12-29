@@ -23,25 +23,17 @@ import (
 
 // LimaVMTemplateSpec defines the declarative Lima template.
 type LimaVMTemplateSpec struct {
-	// Template is the declarative Lima instance template. It is
-	// converted to a Lima template on the host and used to create
-	// instances referencing this resource.
+	// Template is the declarative Lima instance template.
 	Template LimaTemplate `json:"template"`
 
-	// ParamMappings maps a param name to a path in the cluster's contract
-	// objects, e.g. "cluster.name" or "controlPlane.spec.version".
+	// ParamMappings maps a param name to a path in the cluster contract objects, e.g. "cluster.name".
 	// +optional
 	ParamMappings map[string]string `json:"paramMappings,omitempty"`
 }
 
-// LimaTemplate mirrors github.com/lima-vm/lima/v2/pkg/limatype.LimaYAML:
-// the same field names and JSON tags as the Lima template YAML keys,
-// restricted to what the provider mirrors and given kubebuilder
-// validation. Fields not mirrored here can be added to the mirror
-// on demand; the machine CR always carries the full template.
+// LimaTemplate mirrors github.com/lima-vm/lima/v2/pkg/limatype.LimaYAML.
 type LimaTemplate struct {
-	// Base lists the template locators this template extends,
-	// e.g. "template:ubuntu-24.04" or a URL.
+	// Base lists the template locators this template extends, e.g. "template:ubuntu-24.04" or a URL.
 	// +optional
 	// +kubebuilder:validation:MinItems=1
 	Base []string `json:"base,omitempty"`
@@ -73,8 +65,7 @@ type LimaTemplate struct {
 	// +optional
 	Mounts []LimaMount `json:"mounts,omitempty"`
 
-	// MountInotify enables inotify-based propagation of host-side
-	// changes to guest mounts.
+	// MountInotify enables inotify-based propagation of host-side changes to guest mounts.
 	// +optional
 	MountInotify *bool `json:"mountInotify,omitempty"`
 
@@ -182,18 +173,13 @@ type LimaProvision struct {
 
 // Condition reasons reported on LimaVMTemplate.
 const (
-	// ReasonPreparing reports the Ready condition as False while the
-	// base image cache is being prepared on the host.
+	// ReasonPreparing reports the Ready condition as False while the base image cache is being prepared.
 	ReasonPreparing = "Preparing"
 
-	// ReasonCached reports the Ready condition as True: the template's
-	// base images are cached on the host and instances can be created
-	// from it without downloading anything.
+	// ReasonCached reports the Ready condition as True: the template's base images are cached on the host.
 	ReasonCached = "Cached"
 
-	// ReasonTemplateOperationFailed reports the Ready condition as
-	// False because the host-side cache preparation failed; the
-	// condition message carries the reported error.
+	// ReasonTemplateOperationFailed reports the Ready condition as False because the cache preparation failed.
 	ReasonTemplateOperationFailed = "OperationFailed"
 )
 
@@ -211,9 +197,7 @@ type LimaVMTemplateStatus struct {
 // +kubebuilder:resource:path=limavmtemplates,scope=Namespaced,shortName=lvmtemplate
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=`.metadata.creationTimestamp`
 
-// LimaVMTemplate is the Schema for the limavmtemplates API: a reusable,
-// declarative Lima instance template referenced by LimaMachine and
-// LimaMachineTemplate.
+// LimaVMTemplate is the Schema for the limavmtemplates API.
 type LimaVMTemplate struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -233,16 +217,12 @@ type LimaVMTemplateList struct {
 	Items           []LimaVMTemplate `json:"items"`
 }
 
-// GetConditions returns the list of conditions observed on the
-// LimaVMTemplate. It implements the conditions.Getter interface of
-// sigs.k8s.io/cluster-api/util/conditions.
+// GetConditions returns the conditions observed on the LimaVMTemplate.
 func (limavmtemplate *LimaVMTemplate) GetConditions() []metav1.Condition {
 	return limavmtemplate.Status.Conditions
 }
 
-// SetConditions sets the conditions on the LimaVMTemplate. It implements
-// the conditions.Setter interface of
-// sigs.k8s.io/cluster-api/util/conditions.
+// SetConditions sets the conditions on the LimaVMTemplate.
 func (limavmtemplate *LimaVMTemplate) SetConditions(conditions []metav1.Condition) {
 	limavmtemplate.Status.Conditions = conditions
 }

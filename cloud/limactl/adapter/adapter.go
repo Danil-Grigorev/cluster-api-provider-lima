@@ -123,6 +123,7 @@ func (a *Adapter) HostDefaults(ctx context.Context) (*limactl.HostDefaults, erro
 	return &d, nil
 }
 
+// do performs a request against the agent.
 func (a *Adapter) do(ctx context.Context, method, path string, in, out any, want int) error {
 	var body io.Reader
 

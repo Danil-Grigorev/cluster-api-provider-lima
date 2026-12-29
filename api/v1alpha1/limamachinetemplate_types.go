@@ -27,8 +27,7 @@ type LimaMachineTemplateSpec struct {
 	Template LimaMachineTemplateResource `json:"template"`
 }
 
-// LimaMachineTemplateResource is the resource embedded in a
-// LimaMachineTemplate.
+// LimaMachineTemplateResource is the resource embedded in a LimaMachineTemplate.
 type LimaMachineTemplateResource struct {
 	// Standard object's metadata.
 	// +optional
@@ -40,8 +39,7 @@ type LimaMachineTemplateResource struct {
 
 // LimaMachineTemplateStatus defines the observed state of LimaMachineTemplate.
 type LimaMachineTemplateStatus struct {
-	// Capacity is the resource capacity of machines created from this
-	// template. It is used for autoscaling from zero operations.
+	// Capacity is the resource capacity of machines created from this template.
 	// +optional
 	Capacity corev1.ResourceList `json:"capacity,omitempty"`
 

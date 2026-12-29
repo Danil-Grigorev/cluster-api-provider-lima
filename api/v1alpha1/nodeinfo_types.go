@@ -25,8 +25,7 @@ const (
 	ArchitectureArm64 Architecture = "arm64"
 )
 
-// NodeInfo contains information about the node's architecture and
-// operating system.
+// NodeInfo contains information about the node's architecture and operating system.
 // +kubebuilder:validation:MinProperties=1
 type NodeInfo struct {
 	// Architecture is the CPU architecture of the node.

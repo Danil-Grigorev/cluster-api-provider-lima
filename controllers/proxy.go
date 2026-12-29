@@ -100,6 +100,7 @@ func (p *ConnectProxy) Start(ctx context.Context) error {
 	return nil
 }
 
+// handler returns the CONNECT-only HTTP handler.
 func (p *ConnectProxy) handler() http.Handler {
 	tunnel := p.newTunnelProxy()
 
@@ -113,6 +114,7 @@ func (p *ConnectProxy) handler() http.Handler {
 	})
 }
 
+// newTunnelProxy builds the goproxy server that tunnels via the address cache.
 func (p *ConnectProxy) newTunnelProxy() *gproxy.ProxyHttpServer {
 	proxy := gproxy.NewProxyHttpServer()
 	proxy.Logger = stdlog.New(os.Stderr, "", stdlog.LstdFlags)
@@ -128,6 +130,7 @@ func (p *ConnectProxy) newTunnelProxy() *gproxy.ProxyHttpServer {
 	return proxy
 }
 
+// resolve maps a CONNECT target to the address cached for the Lima instance.
 func (p *ConnectProxy) resolve(target string) (string, error) {
 	host, port, err := net.SplitHostPort(target)
 	if err != nil {

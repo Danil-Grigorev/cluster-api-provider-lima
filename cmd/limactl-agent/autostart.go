@@ -31,14 +31,18 @@ import (
 	"github.com/spf13/pflag"
 )
 
+// launchdLabel is the LaunchAgent job name of the agent on macOS.
 const launchdLabel = "com.github.cluster-api-provider-lima.agent"
 
+// systemdServiceName is the systemd user unit name of the agent on Linux.
 const systemdServiceName = "limactl-agent"
 
 type autostartManager struct{}
 
+// newAutostartManager returns the host service manager.
 func newAutostartManager() autostartManager { return autostartManager{} }
 
+// Install registers the agent with the host service manager and starts it.
 func (autostartManager) Install(bin string, args []string, envVars map[string]string) error {
 	svc, err := newAgentService(bin, args, envVars)
 	if err != nil {
@@ -59,6 +63,7 @@ func (autostartManager) Install(bin string, args []string, envVars map[string]st
 	return svc.Start()
 }
 
+// Uninstall stops, disables and removes the agent registration.
 func (autostartManager) Uninstall() error {
 	path, err := agentServicePath()
 	if err != nil {
@@ -84,15 +89,18 @@ type daemonFlags struct {
 	opTimeout   time.Duration
 }
 
+// bindDaemonFlags binds the daemon flags onto the flag set.
 func bindDaemonFlags(fs *pflag.FlagSet, d *daemonFlags) {
 	fs.StringVar(&d.limactlPath, "limactl", "limactl", "path to limactl")
 	fs.DurationVar(&d.opTimeout, "op-timeout", 15*time.Minute, "timeout for a single limactl operation")
 }
 
+// args renders the daemon flags as command line arguments.
 func (d *daemonFlags) args() []string {
 	return []string{"--limactl", d.limactlPath, "--op-timeout", d.opTimeout.String()}
 }
 
+// resolveBinary locates the named executable on PATH, returning "" when absent.
 func resolveBinary(name string) string {
 	path, err := exec.LookPath(name)
 	if err != nil {
@@ -102,6 +110,7 @@ func resolveBinary(name string) string {
 	return path
 }
 
+// qemuBinary is the qemu system emulator binary name for the host arch.
 func qemuBinary() string {
 	if runtime.GOARCH == "arm64" {
 		return "qemu-system-aarch64"
@@ -110,6 +119,7 @@ func qemuBinary() string {
 	return "qemu-system-x86_64"
 }
 
+// unitBasePath is the PATH a service unit gets when the unit sets none.
 func unitBasePath() string {
 	if runtime.GOOS == "darwin" {
 		return "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -118,6 +128,7 @@ func unitBasePath() string {
 	return "/usr/local/bin:/usr/bin:/bin"
 }
 
+// newRootCommand builds the limactl-agent CLI.
 func newRootCommand(flags *daemonFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "limactl-agent"}
 
@@ -179,10 +190,13 @@ func newRootCommand(flags *daemonFlags) *cobra.Command {
 
 type agentDaemon struct{}
 
+// Start satisfies service.Interface.
 func (agentDaemon) Start(service.Service) error { return nil }
 
+// Stop satisfies service.Interface.
 func (agentDaemon) Stop(service.Service) error { return nil }
 
+// newAgentService builds the host service registration.
 func newAgentService(bin string, args []string, envVars map[string]string) (service.Service, error) {
 	name := systemdServiceName
 	if runtime.GOOS == "darwin" {
@@ -204,6 +218,7 @@ func newAgentService(bin string, args []string, envVars map[string]string) (serv
 	return service.New(agentDaemon{}, cfg)
 }
 
+// agentServicePath returns the path of the service registration file.
 func agentServicePath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -217,6 +232,7 @@ func agentServicePath() (string, error) {
 	return filepath.Join(home, ".config", "systemd", "user", systemdServiceName+".service"), nil
 }
 
+// dropRegistration stops and removes an existing service registration.
 func dropRegistration(svc service.Service, path string) {
 	if _, err := os.Stat(path); err != nil {
 		return

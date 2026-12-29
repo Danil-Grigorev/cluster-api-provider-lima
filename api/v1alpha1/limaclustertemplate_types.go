@@ -26,15 +26,13 @@ type LimaClusterTemplateSpec struct {
 	Template LimaClusterTemplateResource `json:"template"`
 }
 
-// LimaClusterTemplateResource is the resource embedded in a
-// LimaClusterTemplate.
+// LimaClusterTemplateResource is the resource embedded in a LimaClusterTemplate.
 type LimaClusterTemplateResource struct {
 	// Standard object's metadata.
 	// +optional
 	ObjectMeta metav1.ObjectMeta `json:"metadata,omitempty,omitzero"`
 
-	// Spec is the cluster specification used to provision the cluster's
-	// infrastructure.
+	// Spec is the cluster specification used to provision the cluster's infrastructure.
 	Spec LimaClusterSpec `json:"spec"`
 }
 
