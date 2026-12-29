@@ -1,8 +1,9 @@
 # limactl-agent
 
-Host-side HTTP API managing Lima instances on behalf of the in-cluster
-cluster-api-provider-lima controller. It serves requests over a Unix socket,
-shells out to `limactl`, and is the only way the controller touches the host.
+Host-side daemon managing Lima instances on behalf of the in-cluster
+cluster-api-provider-lima controller. It serves an HTTP API over a Unix
+socket, shells out to `limactl`, and is the only way the controller touches
+the host.
 
 ## Socket
 
@@ -35,7 +36,9 @@ Concurrent operations on one instance return `409`; a missing instance returns
 limactl-agent [--limactl <path>] [--op-timeout <duration>]
 ```
 
-Runs the daemon in the foreground on the socket above.
+Runs the daemon in the foreground on the socket above. `--limactl` defaults
+to `limactl` on PATH; `--op-timeout` defaults to 15m and bounds a single
+limactl operation.
 
 ### install
 
@@ -44,9 +47,10 @@ limactl-agent install [--limactl <path>] [--op-timeout <duration>] [--provider] 
 ```
 
 Registers the agent with the host service manager (a launchd LaunchAgent on
-macOS, a systemd user unit on Linux) and starts it. With `--provider`, it also
-scaffolds the `InfrastructureProvider` CR with the agent socket mount into
-`--namespace` (default `cali-system`).
+macOS, a systemd user unit on Linux) and starts it. The unit carries the
+daemon flags above. With `--provider`, it also scaffolds the
+`InfrastructureProvider` CR — including the host mount of `/tmp/lima-agent` —
+into `--namespace` (default `cali-system`).
 
 ### uninstall
 
