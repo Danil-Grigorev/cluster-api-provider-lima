@@ -54,9 +54,8 @@ component that Lima does not install for you.
 #### macOS: socket_vmnet
 
 Build `socket_vmnet` from source as root into `/opt/socket_vmnet`.
-The Homebrew installation is not recommended by Lima: it only works
-with password-less sudo, and `limactl sudoers` rejects a binary in a
-user-writable location.
+
+> **Note:** The Homebrew installation is not recommended by Lima: it only works with password-less sudo, and `limactl sudoers` rejects a binary in a user-writable location.
 
 ```sh
 git clone https://github.com/lima-vm/socket_vmnet
@@ -233,7 +232,7 @@ The name matches the control plane certificates' SANs (see [Guest DNS](#guest-dn
 EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed. The rewrite rule goes with
 the Corefile it was patched into.
 
-Why the rewrite instead of a proxy: an in-cluster proxy worked, but it was only reachable from inside the cluster, or had to be delegated further down, which hurts scalability in theory. Practically it matters more that kubeconfig is the standard way tools reach a CAPI cluster and normally carries a proxy URL. Instructing users to strip it would break that flow. The rewrite resolves everything in place.
+> **Note:** Why the rewrite instead of a proxy: an in-cluster proxy worked, but it was only reachable from inside the cluster, or had to be delegated further down, which hurts scalability in theory. Practically it matters more that kubeconfig is the standard way tools reach a CAPI cluster and normally carries a proxy URL. Instructing users to strip it would break that flow. The rewrite resolves everything in place.
 
 Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
 [Architecture](01_architecture.md),
