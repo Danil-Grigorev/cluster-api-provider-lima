@@ -206,7 +206,7 @@ configuration.
 ## ClusterResourceSet: CNI via ConfigMap
 
 ```yaml
-# CAPD-style ClusterResourceSet: applies the CNI resources below to every
+# ClusterResourceSet: applies the CNI resources below to every
 # Cluster labeled cni=quick-start-crs-0. Strategy ApplyOnce applies them
 # once per cluster.
 apiVersion: addons.cluster.x-k8s.io/v1beta2

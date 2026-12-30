@@ -1,8 +1,7 @@
 # cluster-api-provider-lima
 
 CAPI infrastructure provider for Lima VMs (CALI). A host-side daemon,
-limactl-agent, manages Lima over a Unix socket. It has the same shape as CAPD
-with Docker.
+limactl-agent, manages Lima over a Unix socket.
 
 ## Quickstart
 

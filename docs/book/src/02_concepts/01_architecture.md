@@ -85,7 +85,7 @@ flowchart LR
 
 ## Security model
 
-- No authentication, like the Docker daemon socket: being able to connect is the only requirement. The socket file mode makes filesystem permissions the access control.
+- No authentication. The socket file mode makes filesystem permissions the access control.
 - Instance names are derived from the owning object, never taken raw from user input. The agent rejects names containing path separators.
 
 ## Naming
