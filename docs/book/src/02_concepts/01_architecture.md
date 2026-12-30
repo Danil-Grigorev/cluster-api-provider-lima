@@ -7,20 +7,18 @@
 **Lima has no daemon or API of its own.** `limactl` is a CLI managing per-user instances through host agents and files under `~/.lima`. CALI fills the daemon gap with `limactl-agent`, a host-side service exposing the operations the provider needs. The controller never talks to Lima directly.
 
 ```mermaid
-flowchart TB
-    subgraph HOST["host"]
-        AGENT["limactl-agent"]
-        LIMACTL["limactl"]
-        VM["VM qemu/vz"]
-        AGENT --> LIMACTL --> VM
-    end
-    subgraph MGR["controller manager"]
-        REC["reconcilers"]
-        ADAPTER["adapter"]
-        REC --> ADAPTER
-    end
-    ADAPTER -- socket --> AGENT
+C4Container
+title CALI containers
+
+Container(mgr, "Cluster API manager", "Go", "reconcilers + adapter")
+Container(agent, "limactl-agent", "Go daemon", "host-side Lima ops")
+Container(vm, "Lima VM", "qemu/vz", "instance")
+
+Rel(mgr, agent, "calls", "Unix socket")
+Rel(agent, vm, "runs", "limactl")
 ```
+
+Inside the manager, reconcilers drive the adapter, which is the only component that reaches the agent socket.
 
 The single integration point is a Unix socket at the fixed path `/tmp/lima-agent/agent.sock`. Both sides agree on it. Nothing is configurable. In a dev kind cluster the socket is bind-mounted into the node under the same path.
 

@@ -2,7 +2,21 @@
 
 CAPI infrastructure provider for Lima VMs (CALI). A host-side daemon,
 limactl-agent, manages Lima over a Unix socket. It has the same shape as CAPD
-with Docker.
+It has the same shape as CAPD with Docker.
+
+```mermaid
+C4Context
+title CALI context
+
+Person(you, "You", "kubectl user")
+System(capi, "Cluster API core", "management cluster")
+System(cali, "CALI provider", "infrastructure provider")
+System(lima, "Lima VMs", "host virtual machines")
+
+Rel(you, capi, "manages")
+Rel(capi, cali, "provisions")
+Rel(cali, lima, "creates")
+```
 
 ## Quickstart
 
