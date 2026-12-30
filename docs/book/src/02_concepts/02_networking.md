@@ -232,7 +232,7 @@ The name matches the control plane certificates' SANs (see [Guest DNS](#guest-dn
 EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed. The rewrite rule goes with
 the Corefile it was patched into.
 
-> **Note:** Why the rewrite instead of a proxy: an in-cluster proxy worked, but it was only reachable from inside the cluster, or had to be delegated further down, which hurts scalability in theory. Practically it matters more that kubeconfig is the standard way tools reach a CAPI cluster and normally carries a proxy URL. Instructing users to strip it would break that flow. The rewrite resolves everything in place.
+> **Note:** Why the rewrite instead of a proxy: an in-cluster proxy worked, but it was only reachable from inside the cluster, or had to be delegated further down, which hurts scalability in theory. Practically it matters more that the CAPI-generated child kubeconfig normally carries a proxy URL. Requiring users to strip it to work purely on local mDNS is a worse UX. The rewrite resolves everything in place.
 
 Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
 [Architecture](01_architecture.md),
