@@ -8,8 +8,8 @@ Docker.
 
 ## Quickstart
 
-A Cluster API management cluster must already exist; the provider
-installs into whatever CAPI cluster you have. With the Cluster API
+The provider installs into whatever Cluster API management cluster you have.
+With the Cluster API
 Operator installed, the provider is managed from OCI; no clusterctl.
 
 `limactl-agent install --provider` applies the `InfrastructureProvider`
