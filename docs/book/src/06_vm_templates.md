@@ -18,12 +18,19 @@ pre-cached, and substituted into real instances.
 
 ## LimaVMTemplate
 
-`LimaVMTemplate.spec.template` is a `LimaTemplate`: `base`
-(template locators to extend), `vmType` (`qemu`/`vz` enum), `arch`,
-`cpus`, `memory`, `disk`, `mounts` (with 9p options), `mountInotify`,
-`provision`, `env`, `containerd`, and `probes`. Everything is optional
-except `location` on a mount; unset fields fall through to Lima's own
-defaults.
+`LimaVMTemplate.spec.template` is a `LimaTemplate`:
+
+- `base`: template locators to extend
+- `vmType`: `qemu`/`vz` enum
+- `arch`, `cpus`, `memory`, `disk`
+- `mounts`: with 9p options
+- `mountInotify`
+- `provision`
+- `env`
+- `containerd`
+- `probes`
+
+Everything is optional except `location` on a mount; unset fields fall through to Lima's own defaults.
 
 It also carries `spec.paramMappings`: a map from a Lima template param
 name to a path in the cluster's contract objects, e.g.
