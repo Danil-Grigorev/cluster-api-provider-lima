@@ -47,36 +47,9 @@ The single integration point is a Unix socket at the fixed path `/tmp/lima-agent
 - `Prepare` creates an instance from the template, fills the host download cache, then deletes it without booting. See the [LimaVMTemplate controller](../04_internals/01_limavmtemplate.md).
 - There is no local/exec implementation: two implementations drift in semantics, and the controller must not depend on how it was deployed.
 
-## Request flow (machine provisioning)
+## Request flow
 
-```mermaid
-sequenceDiagram
-    participant REC as reconciler
-    participant ADP as adapter
-    participant AGENT as limactl-agent
-    participant LIMA as limactl
-
-    REC->>ADP: Start(name, StartRequest)
-    ADP->>AGENT: POST /v1/instances/{name}/start
-    AGENT-->>ADP: 202 + Operation
-    Note over AGENT,LIMA: limactl start runs detached
-    loop requeue until Running
-        REC->>ADP: GetStatus(name)
-        ADP->>AGENT: GET /v1/instances/{name}
-        AGENT-->>ADP: InstanceStatus
-        ADP-->>REC: status (409 conflict becomes ErrBusy)
-    end
-    REC->>REC: providerID, Ready=True
-```
-
-1. CAPI core creates a `LimaMachine` from a `LimaMachineTemplate`.
-2. `LimaMachineReconciler` resolves the template (including `vmType`) into YAML and calls `Lima.Start(ctx, name, StartRequest{...})`.
-3. The adapter `POST /v1/instances/{name}/start`. The agent launches `limactl start ...` asynchronously and returns `202` plus an `Operation`.
-   1. One operation per instance.
-   2. Conflicts get `409` → `ErrBusy`.
-   3. Delete preempts.
-4. The reconciler requeues and polls `GetStatus` until `Running` or the operation fails.
-5. The reconciler sets `status.providerID` to `lima://<instance-name>`. A finalizer guards deletion.
+Machine provisioning walks the whole chain: a status check finds no instance, the template resolves to YAML, `Start` returns `202`, and the reconciler polls `GetStatus` until the instance reports `Running` and reports addresses. The interaction across real components is drawn in [LimaMachine](../04_internals/02_limamachine.md).
 
 ## Install and autostart
 
@@ -114,7 +87,7 @@ Each CAPI cluster gets a dedicated HAProxy VM (`<namespace>-<cluster>-lb`) that 
 
 ## Async semantics
 
-Agent operations are asynchronous: VM lifecycle takes minutes. The agent tracks the last operation per instance in memory. Nothing is persisted. After a restart clients re-derive state from Lima's store. `ErrBusy` (requeue) replaces blocking. History lives in the controller's reconcile loop, which polls `GetStatus`.
+Agent operations are asynchronous: VM lifecycle takes minutes. The agent tracks the last operation per instance in memory. Nothing is persisted. After a restart clients re-derive state from Lima's store. `ErrBusy` (requeue) replaces blocking. Only a delete preempts an in-flight operation. Anything else in flight answers `409`, which the adapter maps to `ErrBusy`. History lives in the controller's reconcile loop, which polls `GetStatus`.
 
 Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
 [Installation](../01_getting_started/02_installation.md),

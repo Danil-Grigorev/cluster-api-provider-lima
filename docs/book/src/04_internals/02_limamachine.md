@@ -14,6 +14,43 @@ flowchart TD
     H --> I["Stamp workload Node"]
 ```
 
+The provisioning chain across components:
+
+```mermaid
+sequenceDiagram
+    participant R as LimaMachineReconciler
+    participant C as LimaClient
+    participant A as Adapter
+    participant G as limactl-agent
+    participant S as Lima store
+
+    R->>C: Status(name)
+    C->>A: GetStatus(name)
+    A->>G: GET /v1/instances/{name}
+    G->>S: store.Inspect
+    S-->>G: ErrNotExist
+    G-->>A: 200, no instance
+    A-->>C: ok
+    C-->>R: absent
+    R->>R: resolveTemplate
+    R->>C: Start(name, req)
+    C->>A: Start(name, req)
+    A->>G: POST /v1/instances/{name}/start
+    G-->>A: 202
+    A-->>C: ok
+    C-->>R: ok
+    Note over G,S: createInstance, then limactl start (async)
+    R->>C: Status(name), requeue 5s
+    C->>A: GetStatus(name)
+    A->>G: GET /v1/instances/{name}
+    G->>S: store.Inspect
+    S-->>G: Running
+    G-->>A: status + IPs
+    A-->>C: status
+    C-->>R: running
+    R->>R: providerID, Ready=True
+```
+
 The finalizer `limamachine.infrastructure.cluster.x-k8s.io` guards deletion.
 
 ```mermaid
