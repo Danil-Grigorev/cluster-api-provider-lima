@@ -65,8 +65,9 @@ func init() {
 	secretCacheSelector = labels.NewSelector().Add(*req)
 }
 
-// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;create;update;patch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
 func main() {
 	var metricsAddr string
@@ -151,13 +152,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	addressCache := controllers.NewAddressCache()
-
 	if err = (&controllers.LimaClusterReconciler{
-		Client:       mgr.GetClient(),
-		Scheme:       mgr.GetScheme(),
-		Lima:         controllers.NewLimaClient(limaClient),
-		AddressCache: addressCache,
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Lima:   controllers.NewLimaClient(limaClient),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "LimaCluster")
 		os.Exit(1)
@@ -181,18 +179,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err = (&controllers.WorkloadKubeconfigReconciler{
-		Client:   mgr.GetClient(),
-		ProxyURL: controllers.DefaultProxyURL,
-	}).SetupWithManager(ctx, mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "WorkloadKubeconfig")
-		os.Exit(1)
-	}
-
-	if err := mgr.Add(&controllers.ConnectProxy{Addresses: addressCache}); err != nil {
-		setupLog.Error(err, "unable to add CONNECT proxy")
-		os.Exit(1)
-	}
 	// +kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

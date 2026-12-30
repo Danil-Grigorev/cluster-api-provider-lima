@@ -28,7 +28,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util/conditions"
@@ -162,7 +161,7 @@ runcmd:
 		ownerMachine.Namespace = namespace
 		ownerMachine.UID = "11111111-1111-1111-1111-111111111111"
 		ownerMachine.Labels = map[string]string{clusterv1.ClusterNameLabel: cluster.Name}
-		ownerMachine.Spec.Bootstrap.DataSecretName = ptr.To("test-bootstrap")
+		ownerMachine.Spec.Bootstrap.DataSecretName = new("test-bootstrap")
 
 		machine = &infrav1alpha1.LimaMachine{}
 		machine.Name = name
@@ -367,11 +366,11 @@ runcmd:
 				Template: infrav1alpha1.LimaTemplate{
 					Base: []string{"template:_images/ubuntu-lts"},
 					Containerd: &infrav1alpha1.LimaContainerd{
-						System: ptr.To(true),
-						User:   ptr.To(false),
+						System: new(true),
+						User:   new(false),
 					},
 					Probes: []infrav1alpha1.LimaProbe{
-						{Description: "kubeadm to be installed", Script: ptr.To("command -v kubeadm")},
+						{Description: "kubeadm to be installed", Script: new("command -v kubeadm")},
 					},
 				},
 			},
@@ -422,7 +421,7 @@ runcmd:
 	It("drops the finalizer when the instance is already gone", func(ctx context.Context) {
 		lima.deleteErr = limactl.ErrNotFound
 		lima.status = &limactl.InstanceStatus{}
-		machine.DeletionTimestamp = ptr.To(metav1.NewTime(time.Now()))
+		machine.DeletionTimestamp = new(metav1.NewTime(time.Now()))
 
 		_, err := r.Reconcile(ctx, machine)
 		Expect(err).NotTo(HaveOccurred())

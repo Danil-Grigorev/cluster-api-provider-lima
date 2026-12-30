@@ -2,5 +2,3 @@ resources:
 - ../crd
 - ../rbac
 - ../manager
-patches:
-- path: release-patch.yaml

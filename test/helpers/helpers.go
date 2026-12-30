@@ -24,7 +24,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/utils/ptr"
 	capiutilsecret "sigs.k8s.io/cluster-api/util/secret"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -203,8 +202,8 @@ func installCrustGatherChart(ctx context.Context, kubeconfigPath, releaseName st
 	helmEnv.KubeConfig = kubeconfigPath
 
 	helmConfigFlags := &genericclioptions.ConfigFlags{
-		Namespace:    ptr.To(collectorNamespace),
-		KubeConfig:   ptr.To(kubeconfigPath),
+		Namespace:    new(collectorNamespace),
+		KubeConfig:   new(kubeconfigPath),
 		WrapConfigFn: helmFlags.WrapConfigFn,
 	}
 
@@ -395,7 +394,7 @@ func (m *collectorLogMonitor) fetchLatestLogs(ctx context.Context) (string, erro
 
 func (m *collectorLogMonitor) podLogs(ctx context.Context, pod corev1.Pod) (string, error) {
 	logs, err := getPodLogs(ctx, m.clientset, pod.Namespace, pod.Name, &corev1.PodLogOptions{
-		TailLines: ptr.To(int64(20)),
+		TailLines: new(int64(20)),
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to get logs for crust-gather pod %s: %w", pod.Name, err)

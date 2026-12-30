@@ -27,7 +27,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -89,7 +88,7 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 	It("derives the capacity and node info from the spec", func(ctx context.Context) {
 		tmpl := machineTemplate(infrav1alpha1.LimaMachineResources{
 			CPUs:   1,
-			Memory: ptr.To(resource.MustParse("1Gi")),
+			Memory: new(resource.MustParse("1Gi")),
 		}, nil)
 		Expect(k8s.Create(ctx, tmpl)).To(Succeed())
 
@@ -106,10 +105,10 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 	})
 
 	It("maps the aarch64 guest architecture to arm64", func(ctx context.Context) {
-		Expect(k8s.Create(ctx, vmTemplate(ptr.To("aarch64")))).To(Succeed())
+		Expect(k8s.Create(ctx, vmTemplate(new("aarch64")))).To(Succeed())
 		tmpl := machineTemplate(infrav1alpha1.LimaMachineResources{
 			CPUs:   2,
-			Memory: ptr.To(resource.MustParse("4Gi")),
+			Memory: new(resource.MustParse("4Gi")),
 		}, &corev1.ObjectReference{Name: "test-vm"})
 		Expect(k8s.Create(ctx, tmpl)).To(Succeed())
 
@@ -122,10 +121,10 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 	})
 
 	It("maps the x86_64 guest architecture to amd64", func(ctx context.Context) {
-		Expect(k8s.Create(ctx, vmTemplate(ptr.To("x86_64")))).To(Succeed())
+		Expect(k8s.Create(ctx, vmTemplate(new("x86_64")))).To(Succeed())
 		tmpl := machineTemplate(infrav1alpha1.LimaMachineResources{
 			CPUs:   2,
-			Memory: ptr.To(resource.MustParse("4Gi")),
+			Memory: new(resource.MustParse("4Gi")),
 		}, &corev1.ObjectReference{Name: "test-vm"})
 		Expect(k8s.Create(ctx, tmpl)).To(Succeed())
 
@@ -140,7 +139,7 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 	It("returns an error when the referenced VM template is missing", func(ctx context.Context) {
 		tmpl := machineTemplate(infrav1alpha1.LimaMachineResources{
 			CPUs:   2,
-			Memory: ptr.To(resource.MustParse("4Gi")),
+			Memory: new(resource.MustParse("4Gi")),
 		}, &corev1.ObjectReference{Name: "missing-vm"})
 		Expect(k8s.Create(ctx, tmpl)).To(Succeed())
 
@@ -151,7 +150,7 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 	It("leaves the status untouched when it already matches the spec", func(ctx context.Context) {
 		tmpl := machineTemplate(infrav1alpha1.LimaMachineResources{
 			CPUs:   1,
-			Memory: ptr.To(resource.MustParse("1Gi")),
+			Memory: new(resource.MustParse("1Gi")),
 		}, nil)
 		tmpl.Status.Capacity = corev1.ResourceList{
 			corev1.ResourceCPU:    *resource.NewQuantity(1, resource.DecimalSI),
@@ -175,7 +174,7 @@ var _ = Describe("LimaMachineTemplateReconciler", func() {
 	It("falls back to the VM template resources when the machine resources are unset", func(ctx context.Context) {
 		vmTmpl := vmTemplate(nil)
 		vmTmpl.Spec.Template.CPUs = 8
-		vmTmpl.Spec.Template.Memory = ptr.To(resource.MustParse("8Gi"))
+		vmTmpl.Spec.Template.Memory = new(resource.MustParse("8Gi"))
 		Expect(k8s.Create(ctx, vmTmpl)).To(Succeed())
 
 		tmpl := machineTemplate(infrav1alpha1.LimaMachineResources{}, &corev1.ObjectReference{Name: "test-vm"})

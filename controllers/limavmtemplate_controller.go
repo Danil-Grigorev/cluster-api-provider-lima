@@ -48,7 +48,7 @@ type LimaVMTemplateReconciler struct {
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limavmtemplates,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limavmtemplates/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limavmtemplates/status,verbs=patch
 
 // Reconcile prepares the template's base image cache on the host and keeps its Ready condition in sync.
 func (r *LimaVMTemplateReconciler) Reconcile(ctx context.Context, limavmtemplate *infrav1alpha1.LimaVMTemplate) (ctrl.Result, error) {

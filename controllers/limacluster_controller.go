@@ -26,11 +26,17 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/coredns/corefile-migration/migration/corefile"
 	"github.com/lima-vm/lima/v2/pkg/instance/hostname"
 	"github.com/lima-vm/lima/v2/pkg/limatype"
 
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	corev1apply "k8s.io/client-go/applyconfigurations/core/v1"
+	discoveryv1apply "k8s.io/client-go/applyconfigurations/discovery/v1"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -58,20 +64,32 @@ const lbPort = 6443
 // lbDiskGiB is the disk size of the load balancer instance in GiB.
 const lbDiskGiB = 5
 
+// lbDNSNamespace is the namespace that holds the load balancer DNS objects.
+const lbDNSNamespace = "cali-system"
+
+// lbFieldOwner is the server-side apply field manager for the load balancer DNS objects.
+const lbFieldOwner = "cluster-api-provider-lima"
+
+// lbRewritePattern is the stable hostname pattern of the load balancer DNS rewrite rule.
+const lbRewritePattern = `^lima-(.*)\.local\.?$`
+
+// lbRewriteArgs is the CoreDNS rewrite rule that maps load balancer hostnames to their services.
+var lbRewriteArgs = []string{"name", "regex", lbRewritePattern, "lima-{1}." + lbDNSNamespace + ".svc.cluster.local."}
+
 // LimaClusterReconciler reconciles a LimaCluster object.
 type LimaClusterReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 	Lima   *LimaClient
-	// AddressCache records the addresses the CONNECT proxy tunnels to.
-	AddressCache *AddressCache
 }
 
-// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters/finalizers,verbs=update
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limaclusters/status,verbs=patch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=limamachines,verbs=get;list;watch
-// +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=clusters;machines,verbs=get;list;watch
+// +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=clusters,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;patch
 
 // Reconcile provisions the cluster's load balancer and publishes the control plane endpoint.
 func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infrav1alpha1.LimaCluster) (res ctrl.Result, err error) {
@@ -169,7 +187,9 @@ func (r *LimaClusterReconciler) Reconcile(ctx context.Context, limacluster *infr
 
 	if addr, ok := lbAddress(st.NetworkIPs); ok {
 		limacluster.Status.LoadBalancerAddress = addr
-		r.AddressCache.Set(hostname.FromInstName(lbName), addr)
+		if err := r.ensureLBDNS(ctx, limacluster, lbName, addr); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	if limacluster.Spec.ControlPlaneEndpoint.Host != "" && limacluster.Spec.ControlPlaneEndpoint.Port != 0 {
@@ -327,6 +347,122 @@ func lbHostname(lbName string) string {
 	return hostname.FromInstName(lbName) + ".local"
 }
 
+// ensureLBDNS ensures the DNS objects that resolve the load balancer hostname.
+func (r *LimaClusterReconciler) ensureLBDNS(ctx context.Context, limacluster *infrav1alpha1.LimaCluster, lbName, addr string) error {
+	if err := r.ensureCoreDNSRewrite(ctx); err != nil {
+		return err
+	}
+
+	svcName := hostname.FromInstName(lbName)
+
+	svc := corev1apply.Service(svcName, lbDNSNamespace).
+		WithLabels(map[string]string{
+			clusterv1.ClusterNameLabel: limacluster.Name,
+		}).
+		WithSpec(corev1apply.ServiceSpec().
+			WithClusterIP(string(corev1.ClusterIPNone)).
+			WithPorts(corev1apply.ServicePort().
+				WithPort(lbPort).
+				WithProtocol(corev1.ProtocolTCP)))
+
+	if err := r.Apply(ctx, svc, client.FieldOwner(lbFieldOwner), client.ForceOwnership); err != nil {
+		return fmt.Errorf("failed to apply the load balancer service: %w", err)
+	}
+
+	slice := discoveryv1apply.EndpointSlice(svcName, lbDNSNamespace).
+		WithLabels(map[string]string{
+			clusterv1.ClusterNameLabel:   limacluster.Name,
+			discoveryv1.LabelServiceName: svcName,
+		}).
+		WithAddressType(discoveryv1.AddressTypeIPv4).
+		WithPorts(discoveryv1apply.EndpointPort().
+			WithPort(lbPort).
+			WithProtocol(corev1.ProtocolTCP)).
+		WithEndpoints(discoveryv1apply.Endpoint().
+			WithAddresses(addr))
+
+	if err := r.Apply(ctx, slice, client.FieldOwner(lbFieldOwner), client.ForceOwnership); err != nil {
+		return fmt.Errorf("failed to apply the load balancer endpoint slice: %w", err)
+	}
+
+	return nil
+}
+
+// ensureCoreDNSRewrite ensures the CoreDNS rewrite rule is present in the Corefile.
+func (r *LimaClusterReconciler) ensureCoreDNSRewrite(ctx context.Context) error {
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "coredns", Namespace: "kube-system"},
+	}
+
+	if err := r.Get(ctx, client.ObjectKeyFromObject(cm), cm); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+
+		return fmt.Errorf("failed to get the CoreDNS ConfigMap: %w", err)
+	}
+
+	helper, err := patch.NewHelper(cm, r.Client)
+	if err != nil {
+		return fmt.Errorf("failed to create the patch helper: %w", err)
+	}
+
+	corefileText, ok := cm.Data["Corefile"]
+	if !ok {
+		return nil
+	}
+
+	cf, err := corefile.New(corefileText)
+	if err != nil {
+		return fmt.Errorf("failed to parse the Corefile: %w", err)
+	}
+
+	serverIdx := slices.IndexFunc(cf.Servers, func(s *corefile.Server) bool {
+		return slices.Contains(s.DomPorts, ".:53")
+	})
+	if serverIdx < 0 {
+		return errors.New("the CoreDNS ConfigMap has no .:53 server block")
+	}
+
+	server := cf.Servers[serverIdx]
+
+	server.Plugins = slices.DeleteFunc(server.Plugins, func(p *corefile.Plugin) bool {
+		return p.Name == "rewrite" && len(p.Args) >= 3 && p.Args[2] == lbRewritePattern
+	})
+	server.Plugins = append(server.Plugins, &corefile.Plugin{Name: "rewrite", Args: lbRewriteArgs})
+
+	out := cf.ToString()
+	if out == corefileText {
+		return nil
+	}
+
+	cm.Data["Corefile"] = out
+
+	if err := helper.Patch(ctx, cm); err != nil {
+		return fmt.Errorf("failed to update the CoreDNS ConfigMap: %w", err)
+	}
+
+	return nil
+}
+
+// deleteLBDNS removes the DNS objects of the load balancer.
+func (r *LimaClusterReconciler) deleteLBDNS(ctx context.Context, lbName string) error {
+	svcName := hostname.FromInstName(lbName)
+
+	objects := []client.Object{
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: svcName, Namespace: lbDNSNamespace}},
+		&discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: svcName, Namespace: lbDNSNamespace}},
+	}
+
+	for _, obj := range objects {
+		if err := r.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // publishControlPlaneEndpoint publishes the control plane endpoint on the LimaCluster.
 func publishControlPlaneEndpoint(limacluster *infrav1alpha1.LimaCluster, host string) {
 	limacluster.Spec.ControlPlaneEndpoint.Host = cmp.Or(limacluster.Spec.ControlPlaneEndpoint.Host, host)
@@ -349,6 +485,10 @@ func setClusterReadyCondition(limacluster *infrav1alpha1.LimaCluster, status met
 
 // reconcileDelete removes the load balancer instance.
 func (r *LimaClusterReconciler) reconcileDelete(ctx context.Context, limacluster *infrav1alpha1.LimaCluster) (ctrl.Result, error) {
+	if err := r.deleteLBDNS(ctx, LBInstanceName(limacluster)); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	return r.Lima.reconcileDeleteInstance(ctx, LBInstanceName(limacluster), ClusterFinalizer, limacluster)
 }
 

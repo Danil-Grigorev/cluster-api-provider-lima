@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/caarlos0/env/v11 v11.4.2
-	github.com/elazarl/goproxy v1.9.5
+	github.com/coredns/corefile-migration v1.0.36
 	github.com/kardianos/service v1.3.0
 	github.com/lima-vm/lima/v2 v2.3.2
 	github.com/onsi/ginkgo/v2 v2.40.4
@@ -62,6 +62,7 @@ require (
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/containerd/log v0.1.0 // indirect
 	github.com/containers/gvisor-tap-vsock v0.9.1 // indirect
+	github.com/coredns/caddy v1.1.1 // indirect
 	github.com/coreos/go-semver v0.3.1 // indirect
 	github.com/coreos/go-systemd/v22 v22.7.0 // indirect
 	github.com/cyphar/filepath-securejoin v0.7.0 // indirect

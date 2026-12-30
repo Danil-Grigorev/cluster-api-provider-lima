@@ -1,33 +1,24 @@
 # limactl-agent
 
-Host-side HTTP API managing Lima instances on behalf of the in-cluster
-cluster-api-provider-lima controller. It serves requests over a Unix socket,
-shells out to `limactl`, and is the only way the controller touches the host.
+Host-side daemon managing Lima instances for the cluster-api-provider-lima controller. Serves HTTP over a Unix socket, shells out to `limactl`; the only way the controller touches the host.
 
 ## Socket
 
-The agent listens on the fixed Unix socket:
-
-```
-/tmp/lima-agent/agent.sock
-```
-
-There is no authentication: connecting to the socket is the only requirement.
+Fixed path: `/tmp/lima-agent/agent.sock`. No authentication.
 
 ## Endpoints
 
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/healthz` | Liveness probe; returns `ok`. |
-| GET | `/v1/host` | Lima built-in defaults derived from the host (CPUs, memory, arch, OS, VM type). |
-| GET | `/v1/instances/{name}` | Instance status: the Lima instance, any operation in flight, and leased network IPs. |
-| POST | `/v1/instances/{name}/start` | Asynchronously start the instance from the request's template. |
-| POST | `/v1/instances/{name}/prepare` | Asynchronously create the instance to populate its base image cache, then delete it without booting. |
-| DELETE | `/v1/instances/{name}` | Asynchronously stop and remove the instance. |
-| PUT | `/v1/instances/{name}/lb-config` | Write the load balancer config into the instance's host-side config directory. |
+| GET | `/v1/host` | Lima defaults from the host (CPUs, memory, arch, OS, VM type). |
+| GET | `/v1/instances/{name}` | Instance status: instance, operation in flight, leased network IPs. |
+| POST | `/v1/instances/{name}/start` | Start asynchronously from the request's template. |
+| POST | `/v1/instances/{name}/prepare` | Create to populate the base image cache, then delete without booting. |
+| DELETE | `/v1/instances/{name}` | Stop and remove asynchronously. |
+| PUT | `/v1/instances/{name}/lb-config` | Write load balancer config into the host-side config directory. |
 
-Concurrent operations on one instance return `409`; a missing instance returns
-`404`. Errors are JSON: `{"error": "..."}`.
+Errors are JSON `{"error": "..."}`; `409` for a concurrent op on one instance, `404` if missing.
 
 ## Usage
 
@@ -35,7 +26,7 @@ Concurrent operations on one instance return `409`; a missing instance returns
 limactl-agent [--limactl <path>] [--op-timeout <duration>]
 ```
 
-Runs the daemon in the foreground on the socket above.
+Runs in the foreground. `--limactl` defaults to PATH, `--op-timeout` to 15m per limactl operation.
 
 ### install
 
@@ -43,10 +34,7 @@ Runs the daemon in the foreground on the socket above.
 limactl-agent install [--limactl <path>] [--op-timeout <duration>] [--provider] [--namespace <ns>]
 ```
 
-Registers the agent with the host service manager (a launchd LaunchAgent on
-macOS, a systemd user unit on Linux) and starts it. With `--provider`, it also
-scaffolds the `InfrastructureProvider` CR with the agent socket mount into
-`--namespace` (default `cali-system`).
+Registers the agent with launchd (macOS) or a systemd user unit (Linux) and starts it. `--provider` also scaffolds the `InfrastructureProvider` CR into `--namespace` (default `cali-system`).
 
 ### uninstall
 
@@ -54,4 +42,4 @@ scaffolds the `InfrastructureProvider` CR with the agent socket mount into
 limactl-agent uninstall
 ```
 
-Stops, disables and removes the agent registration.
+Stops and removes the registration.

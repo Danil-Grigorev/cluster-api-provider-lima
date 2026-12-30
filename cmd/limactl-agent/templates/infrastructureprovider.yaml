@@ -7,16 +7,3 @@ spec:
   version: {{ .Version }}
   fetchConfig:
     oci: {{ .OCIRef }}
-  deployment:
-    containers:
-      - name: manager
-        volumeMounts:
-          - name: agent-socket
-            mountPath: /tmp/lima-agent
-    template:
-      spec:
-        volumes:
-          - name: agent-socket
-            hostPath:
-              path: /tmp/lima-agent
-              type: DirectoryOrCreate

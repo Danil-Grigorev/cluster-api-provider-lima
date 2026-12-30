@@ -62,12 +62,6 @@ func TestRenderManifests(t *testing.T) {
 		"kind: InfrastructureProvider",
 		"oci: ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0",
 		"namespace: cali-system",
-		"name: manager",
-		"mountPath: /tmp/lima-agent",
-		"name: agent-socket",
-		"hostPath:",
-		"path: /tmp/lima-agent",
-		"type: DirectoryOrCreate",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered manifests missing %q", want)
