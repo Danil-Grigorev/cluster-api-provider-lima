@@ -18,8 +18,7 @@ pre-cached, and substituted into real instances.
 
 ## LimaVMTemplate
 
-`LimaVMTemplate.spec.template` is a `LimaTemplate`, a Go mirror of Lima's
-`limatype.LimaYAML` (`api/v1alpha1/limavmtemplate_types.go`): `base`
+`LimaVMTemplate.spec.template` is a `LimaTemplate`: `base`
 (template locators to extend), `vmType` (`qemu`/`vz` enum), `arch`,
 `cpus`, `memory`, `disk`, `mounts` (with 9p options), `mountInotify`,
 `provision`, `env`, `containerd`, and `probes`. Everything is optional
@@ -36,49 +35,35 @@ paramMappings:
 
 ## Pre-caching the base images
 
-`LimaVMTemplateReconciler` (`controllers/limavmtemplate_controller.go`)
-makes the template's base images ready on the host before any machine
-uses it:
+The `LimaVMTemplate` controller makes the template's base images ready
+on the host before any machine uses it. It caches them through a
+throwaway instance that is deleted without booting, and reports the
+outcome in the template's `Ready` condition:
 
-1. It derives a throwaway instance name, `<namespace>-<name>-cache`.
-2. It renders the declarative template to Lima YAML
-   (`marshalLimaTemplate`) and calls `Lima.Prepare`.
-3. The agent's `prepare` operation (`cmd/limactl-agent/main.go`):
-   1. Creates the instance from the template.
-   2. Runs Lima's `instance.Prepare`, which downloads the base images
-      into the host-side cache.
-   3. Deletes the instance without booting it.
-4. The template's `Ready` condition reports the outcome:
-   - Success: `True` with reason `Cached`.
-   - In flight: `Preparing`.
-   - Failure: `OperationFailed` (reasons in
-     `api/v1alpha1/limavmtemplate_types.go`).
+- Success: `True` with reason `Cached`.
+- In flight: `Preparing`.
+- Failure: `OperationFailed`.
 
-`LimaMachineReconciler` refuses to start machines whose referenced
-template is not `Ready` yet, reporting `TemplateNotCached`
-(`controllers/limamachine_controller.go`).
+Machines whose referenced template is not `Ready` yet refuse to start,
+reporting `TemplateNotCached`.
 
 ## From template to instance
 
-When a `LimaMachine` is created, its reconciler resolves everything into
-one `StartRequest`:
+When a `LimaMachine` is created, the provider resolves everything into
+one instance configuration:
 
-- `spec.templateRef` points at a `LimaVMTemplate`.
-  - The machine's `spec.image` (a template locator, default `default`)
-    is the fallback when there is no reference.
-  - The two are mutually exclusive.
-- `resolveTemplate` fetches the `LimaVMTemplate`, resolves its
-  `paramMappings` against the cluster, and renders the result with
-  `marshalLimaTemplate` into `StartRequest.TemplateYAML`.
-- `spec.resources` (cpus/memory/disk) rides along as numeric overrides
-  with Lima-template defaults (`quantityToGiB` converts to GiB; zero
-  means "use the template default").
-- Bootstrap data is packaged as `data` provisions (`BuildSeedfromProvisions`,
-  `cloud/limactl/seedfrom.go`):
-  - The cloud-config document is written to
-    `/etc/lima-cai/user-cloud-config.yaml` alongside an apply script.
-  - Ignition is rejected (`ValidateBootstrapFormat`).
-- The guest DNS provision is appended (`limactl.DNSProvision()`).
+- `spec.templateRef` points at a `LimaVMTemplate`. The machine's
+  `spec.image` (a template locator, default `default`) is the fallback
+  when there is no reference. The two are mutually exclusive.
+- The template's `paramMappings` are resolved against the cluster, and
+  the result is rendered into Lima YAML with Lima's own marshaller, so
+  `vmType`, `arch`, probes and everything else reach Lima unchanged,
+  exactly as written in the CR.
+- `spec.resources` (cpus/memory/disk) override the rendered values;
+  unset fields keep the template or Lima defaults.
+- Bootstrap data is packaged for the guest; Ignition is not supported.
+- The machine's networks and the guest DNS alias are added (see
+  [Networking](05_networking.md)).
 
 ```mermaid
 flowchart LR
@@ -86,54 +71,30 @@ flowchart LR
         SPEC["spec.template"]
         PARAMS["spec.paramMappings"]
     end
-    PARAMS --> RESOLVE["resolveTemplateParams<br/>cluster / controlPlane paths"]
-    SPEC --> MARSHAL["marshalLimaTemplate<br/>Lima marshaller, params embedded"]
+    PARAMS --> RESOLVE["resolve params against<br/>cluster / controlPlane"]
+    SPEC --> MARSHAL["render Lima YAML"]
     RESOLVE --> MARSHAL
-    MARSHAL --> REQ["StartRequest.TemplateYAML"]
-    REQ --> YQ["agent createInstance<br/>yq overrides"]
-    YQ --> START["limactl start"]
+    MARSHAL --> START["limactl start"]
 ```
-
-`marshalLimaTemplate` (`controllers/limamachine_controller.go`) maps the
-declarative fields one-to-one onto `limatype.LimaYAML` and serialises with
-Lima's own `limayaml.Marshal`; `vmType`, `arch`, probes and everything
-else reach Lima unchanged, exactly as written in the CR.
-
-On the agent side, `createInstance` (`cmd/limactl-agent/main.go`) applies
-the remaining substitutions as yq expressions over the template before
-`limactl start`:
-
-- `.cpus`, `.memory`, `.disk`: from `StartRequest`, only when set.
-- `.provision`: appended with the machine's provisions.
-- `.networks`: set to the machine's network list (`user-v2`; see
-  [Networking](05_networking.md)).
-- `.hostResolver.hosts`: the guest DNS alias described in the
-  networking chapter.
 
 ## Param substitution
 
 `paramMappings` values are `<source>.<path>`, where the source is
-`cluster` or `controlPlane` (`resolveTemplateParams`,
-`controllers/limamachine_controller.go`). The `controlPlane` object is
-fetched through the cluster's `spec.controlPlaneRef`: the contract object
-named by the topology, and the path is read as a nested string.
-Resolved values become Lima template params, so any string in the rendered
-template can reference them with Lima's `{{ .Param.<name> }}` syntax. The
-quickstart example wires `kubernetesVersion: controlPlane.spec.version`
-so the provisioning scripts install the same Kubernetes minor version the
-topology declares.
+`cluster` or `controlPlane`. Resolved values become Lima template
+params, so any string in the rendered template can reference them with
+Lima's `{{ .Param.<name> }}` syntax. The quickstart example wires
+`kubernetesVersion: controlPlane.spec.version` so the provisioning
+scripts install the same Kubernetes minor version the topology declares.
 
 ## LimaMachineTemplate: capacity and node info
 
-`LimaMachineTemplateReconciler`
-(`controllers/limamachinetemplate_controller.go`) derives the template's
-status from its spec and the referenced `LimaVMTemplate`:
+The controller derives the template's status from its spec and the
+referenced `LimaVMTemplate`:
 
 - `status.capacity`: cpus and memory, resolved in order:
   1. `LimaMachineTemplate.spec.template.spec.resources`
   2. `LimaVMTemplate.spec.template`
-  3. Host defaults from the agent (`GET /v1/host`: min(host CPUs, 4),
-     min(half host memory, 4 GiB)).
+  3. Host defaults: min(host CPUs, 4) CPUs, min(half host memory, 4 GiB).
 - `status.nodeInfo`: architecture from `LimaVMTemplate.spec.template.arch`
   or the host arch, operating system always `linux`.
 

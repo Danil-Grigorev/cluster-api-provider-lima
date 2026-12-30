@@ -9,20 +9,13 @@ behind Lima's rootless networks.
 ## Managed networks
 
 Lima instances attach to networks declared in their template's
-`networks:` list. CALI declares networks per instance through
-`StartRequest.Networks` (`cloud/limactl/api.go`); the agent injects them
-into the template as a yq expression (`.networks = ...` in
-`createInstance`, `cmd/limactl-agent/main.go`) before calling
-`limactl start`.
+`networks:` list. CALI declares networks per instance:
 
-Two kinds of instance get networks, with different sets:
-
-- **LimaMachine** (every workload node) joins only `user-v2`
-  (`controllers/limamachine_controller.go`, `createInstance`).
+- **LimaMachine** (every workload node) joins only `user-v2`.
 - **LimaCluster's load balancer** joins `user-v2` plus one host-dependent
-  network (`controllers/limacluster_controller.go`, `lbNetworks`):
+  network:
   - The effective VM type is `spec.vmType` or, when unset, the host
-    default reported by the agent as `InstanceStatus.HostVMType`.
+    default.
   - For `qemu` the `shared` managed network is added.
   - For `vz` the `vzNAT` network is added instead.
 
@@ -43,10 +36,6 @@ flowchart TB
     LB --> VZ
 ```
 
-The names live in `cloud/limactl/limactl.go`: `UserV2NetworkName`
-(`user-v2`, Lima's built-in rootless network), `SharedNetworkName`
-(`shared`), `VZNATNetworkName` (`vzNAT`).
-
 ### Where the networks come from
 
 - `user-v2` is rootless and built in: Lima runs it in-process via
@@ -62,79 +51,36 @@ The names live in `cloud/limactl/limactl.go`: `UserV2NetworkName`
 
 ### Address leases
 
-`GET /v1/instances/{name}` reports `NetworkIPs`: the address leased to
-the instance on each of its networks. The agent resolves them differently
-per network type (`cmd/limactl-agent/main.go`):
-
-- `user-v2`: leases from the usernet client
-  (`usernet.NewClientByName(name).Leases`), matched by MAC.
-- privileged managed networks: the dnsmasq lease file under the network
-  config's `varRun` path (`managedNetworkIP`).
-- `vzNAT`: the macOS system DHCP lease file `/var/db/dhcpd_leases`
-  (`systemDHCPNetworkIP`).
-
-The `LimaMachine` reconciler requires a `user-v2` lease before reporting
-addresses; it then publishes every network IP as an `InternalIP` plus the
-instance hostname as an `InternalDNS` of `<hostname>.internal`
-(`machineAddresses`, `controllers/limamachine_controller.go`).
+Each instance gets an address on every network it joins, assigned by the
+network's DHCP. The provider waits for the `user-v2` lease before
+reporting a machine's addresses, then publishes every network IP as an
+`InternalIP` and the instance hostname as an `InternalDNS` of
+`<hostname>.internal`.
 
 ## The load balancer VM
 
-Each CAPI cluster gets a dedicated HAProxy VM, created and deleted with
-the `LimaCluster` (`controllers/limacluster_controller.go`):
+Each CAPI cluster gets a dedicated HAProxy VM named
+`<namespace>-<cluster>-lb`, for example `default-quick-start-lb`. It is
+created and deleted with the `LimaCluster`.
 
-- Instance name: `<namespace>-<cluster>-lb`, sanitized by
-  `SanitizeInstanceName` (`cloud/limactl/name.go`), e.g.
-  `default-quick-start-lb`.
-- Base template `template:_images/ubuntu-lts`, 5 GiB disk
-  (`lbDiskGiB`), one mount of the host config directory
-  (`lbTemplateYAML`).
-- Created with `Flavor: FlavorLB` (`cloud/limactl/api.go`):
-  - The agent appends `cmd/limactl-agent/scripts/lb-provision.sh`.
-  - The script installs HAProxy in the guest and wires its config to
-    the mounted directory.
-
-The controller renders the HAProxy config from the control-plane
-machines' internal IPs (`lbConfig` / `renderHaproxyConfig`; the template
-lives in `internal/loadbalancer/config.go`), and writes it via
-`PUT /v1/instances/{name}/lb-config`. The agent stores it at
-`/tmp/capl/<instance>/haproxy.cfg` (`cloud/limactl/limactl.go`,
-`LBConfigDir`), which is 9p-mounted into the guest at `/etc/capl` with
-`cache: "none"` and `mountInotify`. A guest systemd timer checks the
-config's checksum and reloads HAProxy when it changes
-(`lb-provision.sh`).
-
-Backends are the control-plane VMs on port 6443 (`lbPort`), health-checked
-with `httpchk GET /healthz` over SSL. The published address is preferred
-from the `vzNAT` lease when present, otherwise any network lease
-(`lbAddress`); it lands on `LimaCluster.status.loadBalancerAddress`.
+The controller writes the HAProxy config — backends are the
+control-plane VMs on port 6443 — into the VM, and HAProxy reloads
+whenever the config changes. The published address lands on
+`LimaCluster.status.loadBalancerAddress`.
 
 ## Guest DNS
 
 The control plane endpoint published on the `LimaCluster` is the load
-balancer's guest DNS name plus port 6443 (`lbHostname`,
-`publishControlPlaneEndpoint`):
+balancer's guest DNS name plus port 6443:
 
 ```
 host: lima-<namespace>-<cluster>-lb.local
 port: 6443
 ```
 
-Three pieces make that name work inside the guests:
-
-1. Lima's `user-v2` network resolves `<hostname>.internal` between VMs
-   (Lima's `pkg/networks/usernet` maps each instance hostname to its
-   lease address).
-2. The agent aliases the `.local` name to the `.internal` one: every
-   instance template gets a `hostResolver.hosts` entry
-   `lima-<instance>.local -> lima-<instance>.internal`
-   (`createInstance`, `cmd/limactl-agent/main.go`).
-3. `cloud/limactl/scripts/dns-provision.sh` is embedded as
-   `DNSProvision()` (`cloud/limactl/dns.go`) and appended to every
-   instance's provisioning; it points `resolvectl` at the interface DNS
-   for `~local`:
-   - `.local` lookups go through the instance DNS
-   - mDNS multicast is not used; it does not cross VMs.
+Every guest resolves this name: Lima's `user-v2` network maps each
+instance hostname to its lease address under `<hostname>.internal`, and
+CALI aliases the stable `.local` name onto it in every guest.
 
 This matters for kubeadm: CAPI passes the cluster's
 `spec.controlPlaneEndpoint` to kubeadm, whose certificates cover that
@@ -185,11 +131,8 @@ the CoreDNS rewrite below, which never touches host mDNS.
 
 ## In-cluster resolution: Service, EndpointSlice, CoreDNS rewrite
 
-The `LimaCluster` reconciler (`ensureLBDNS`,
-`controllers/limacluster_controller.go`) keeps three objects in sync so
-the endpoint resolves inside the cluster without mDNS. All are applied
-with server-side apply under the field owner
-`cluster-api-provider-lima` (`lbFieldOwner`).
+The controller keeps three objects in sync so the endpoint resolves
+inside the cluster without mDNS.
 
 ```mermaid
 flowchart TB
@@ -198,15 +141,15 @@ flowchart TB
     SVC --> SLICE["EndpointSlice<br/>one address: the LB lease"]
     SLICE --> LB["LB VM (HAProxy)<br/>leased address"]
     LB -->|":6443"| CP["control-plane VMs"]
-    REC["LimaCluster reconciler<br/>ensureLBDNS"] -.server-side apply.-> SVC
-    REC -.server-side apply.-> SLICE
+    REC["LimaCluster controller"] -.keeps in sync.-> SVC
+    REC -.keeps in sync.-> SLICE
     REC -.patches Corefile.-> DNS
 ```
 
 The headless Service and its EndpointSlice are named after the load
-balancer's hostname (`lima-<namespace>-<cluster>-lb`) in `cali-system`
-(`lbDNSNamespace`). Example for the `quick-start` cluster in namespace
-`default` with a `vzNAT` lease of `192.168.104.2`:
+balancer's hostname (`lima-<namespace>-<cluster>-lb`) in `cali-system`.
+Example for the `quick-start` cluster in namespace `default` with a
+`vzNAT` lease of `192.168.104.2`:
 
 ```yaml
 apiVersion: v1
@@ -241,8 +184,8 @@ endpoints:
       - 192.168.104.2
 ```
 
-`ensureCoreDNSRewrite` appends one `rewrite` plugin to the `.:53`
-server block of the `kube-system/coredns` ConfigMap:
+A `rewrite` plugin is appended to the `.:53` server block of the
+`kube-system/coredns` ConfigMap:
 
 ```
 rewrite name regex ^lima-(.*)\.local\.?$ lima-{1}.cali-system.svc.cluster.local.
@@ -251,6 +194,6 @@ rewrite name regex ^lima-(.*)\.local\.?$ lima-{1}.cali-system.svc.cluster.local.
 So `lima-default-quick-start-lb.local` rewrites to the Service, and
 CoreDNS answers from the EndpointSlice — the LB VM's leased address.
 The endpoint is the load balancer's own guest DNS name, so it matches
-the kubeadm SANs (see [Guest DNS](#guest-dns)). Service and EndpointSlice
-are removed with the cluster (`deleteLBDNS`); the rewrite rule goes
-with the Corefile it was patched into.
+the kubeadm SANs (see [Guest DNS](#guest-dns)). Service and
+EndpointSlice are removed with the cluster; the rewrite rule goes with
+the Corefile it was patched into.

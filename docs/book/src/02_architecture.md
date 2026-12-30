@@ -82,7 +82,7 @@ sequenceDiagram
 
 ## Install and autostart
 
-`limactl-agent install` registers the daemon with the host service manager: launchd on macOS, a systemd user unit on Linux (`RunAtLoad`, restart on failure). At install time it locates `limactl` and the qemu system emulator best-effort and warns when either is missing. The qemu directory is prepended to the unit's `PATH` because service managers don't inherit the user's shell PATH. With no qemu installed, use `vmType: vz` instead.
+`limactl-agent install` registers the daemon with the host service manager so it starts automatically. qemu VMs need qemu installed on the host; the `vz` driver needs no external binary.
 
 `vmType` flows into the instance via `StartRequest.TemplateYAML`, rendered by Lima's own marshaller in `marshalLimaTemplate`.
 
@@ -104,7 +104,7 @@ flowchart LR
 ## Security model
 
 - No authentication, like the Docker daemon socket: being able to connect is the only requirement. The socket file mode makes filesystem permissions the access control.
-- Instance names are derived by `SanitizeInstanceName`, never taken raw from user input; the agent rejects names containing path separators.
+- Instance names are derived from the owning object, never taken raw from user input; the agent rejects names containing path separators.
 
 ## Naming
 
