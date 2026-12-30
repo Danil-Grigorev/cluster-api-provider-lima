@@ -4,9 +4,7 @@
 
 `examples/cluster.yaml` is a complete CAPI topology on CALI: one control
 plane and one worker, each a Lima VM, with kindnet as the CNI. The file
-applies as-is to any management cluster with CALI installed. The `make e2e`
-dev-loop test provisions exactly this file, scales it and deletes it
-([test/e2e/e2e_test.go](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/test/e2e/e2e_test.go)).
+applies as-is to any management cluster with CALI installed.
 
 The file holds ten objects: a `ClusterClass`, a `Cluster`, a
 `LimaClusterTemplate`, a `LimaVMTemplate`, a `KubeadmControlPlaneTemplate`,
@@ -232,7 +230,7 @@ The ConfigMap carries `kindnet.yaml`: the kindnet DaemonSet, its
 ServiceAccount, ClusterRole and ClusterRoleBinding. kindnet's `POD_SUBNET`
 is `10.244.0.0/16`, matching the Cluster's pod CIDR.
 
-## Apply and verify
+## Apply
 
 Requirements: a management cluster with CALI installed
 ([Installation](03_installation.md)). The file applies CRs only; the CRDs
@@ -243,19 +241,7 @@ kubectl apply -f examples/cluster.yaml
 ```
 
 Instances get names prefixed with the namespace: `default-quick-start-*`
-plus `default-quick-start-lb` for the load balancer. Watch the cluster
-reach `Provisioned`:
-
-```sh
-kubectl get cluster,limamachine,limaclustertemplate,lvmtemplate
-```
-
-The `make e2e` test asserts the full lifecycle of this file: the
-`Provisioned` phase, the control plane endpoint published on port 6443,
-all machines ready, the workload API reachable from the host over the
-`.local` endpoint, worker scaling 1 → 2 → 1 and control plane scaling
-1 → 3 → 1, and deletion leaving the host clean
-([test/e2e/e2e_test.go](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/test/e2e/e2e_test.go)).
+plus `default-quick-start-lb` for the load balancer.
 
 Related: [VM templates](06_vm_templates.md),
 [Networking](05_networking.md),
