@@ -211,8 +211,6 @@ kind: Service
 metadata:
   name: lima-default-quick-start-lb
   namespace: cali-system
-  labels:
-    cluster.x-k8s.io/cluster-name: quick-start
 spec:
   clusterIP: None
   ports:
@@ -227,7 +225,6 @@ metadata:
   name: lima-default-quick-start-lb
   namespace: cali-system
   labels:
-    cluster.x-k8s.io/cluster-name: quick-start
     kubernetes.io/service-name: lima-default-quick-start-lb
 addressType: IPv4
 ports:
