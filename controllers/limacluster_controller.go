@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	corev1apply "k8s.io/client-go/applyconfigurations/core/v1"
 	discoveryv1apply "k8s.io/client-go/applyconfigurations/discovery/v1"
+	metav1apply "k8s.io/client-go/applyconfigurations/meta/v1"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -355,7 +356,15 @@ func (r *LimaClusterReconciler) ensureLBDNS(ctx context.Context, limacluster *in
 
 	svcName := hostname.FromInstName(lbName)
 
+	ownerRef := metav1apply.OwnerReference().
+		WithAPIVersion(infrav1alpha1.GroupVersion.String()).
+		WithKind(infrav1alpha1.LimaClusterKind).
+		WithName(limacluster.Name).
+		WithUID(limacluster.UID).
+		WithController(true)
+
 	svc := corev1apply.Service(svcName, lbDNSNamespace).
+		WithOwnerReferences(ownerRef).
 		WithLabels(map[string]string{
 			clusterv1.ClusterNameLabel: limacluster.Name,
 		}).
@@ -370,6 +379,7 @@ func (r *LimaClusterReconciler) ensureLBDNS(ctx context.Context, limacluster *in
 	}
 
 	slice := discoveryv1apply.EndpointSlice(svcName, lbDNSNamespace).
+		WithOwnerReferences(ownerRef).
 		WithLabels(map[string]string{
 			clusterv1.ClusterNameLabel:   limacluster.Name,
 			discoveryv1.LabelServiceName: svcName,

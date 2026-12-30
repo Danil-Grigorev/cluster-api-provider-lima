@@ -211,6 +211,12 @@ kind: Service
 metadata:
   name: lima-default-quick-start-lb
   namespace: cali-system
+  ownerReferences:
+    - apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+      kind: LimaCluster
+      name: quick-start
+      uid: 9b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e
+      controller: true
 spec:
   clusterIP: None
   ports:
@@ -224,6 +230,12 @@ kind: EndpointSlice
 metadata:
   name: lima-default-quick-start-lb
   namespace: cali-system
+  ownerReferences:
+    - apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+      kind: LimaCluster
+      name: quick-start
+      uid: 9b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e
+      controller: true
   labels:
     kubernetes.io/service-name: lima-default-quick-start-lb
 addressType: IPv4
@@ -246,7 +258,7 @@ So `lima-default-quick-start-lb.local` rewrites to the Service, and
 CoreDNS answers from the EndpointSlice — the LB VM's leased address.
 The endpoint is the load balancer's own guest DNS name, so it matches
 the kubeadm SANs (see [Guest DNS](#guest-dns)). Service and
-EndpointSlice are removed with the cluster; the rewrite rule goes with
+EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed; the rewrite rule goes with
 the Corefile it was patched into.
 
 Related: [Prerequisites](01_prerequisites.md),

@@ -76,6 +76,7 @@ var _ = Describe("LimaClusterReconciler", func() {
 		limacluster.Name = name
 		limacluster.Namespace = namespace
 		limacluster.Labels = map[string]string{clusterv1.ClusterNameLabel: cluster.Name}
+		limacluster.UID = "11111111-1111-1111-1111-111111111111"
 		limacluster.Spec.VMType = new("vz")
 		limacluster.OwnerReferences = []metav1.OwnerReference{
 			{
@@ -180,8 +181,23 @@ var _ = Describe("LimaClusterReconciler", func() {
 		Expect(*limacluster.Status.Initialization.Provisioned).To(BeTrue())
 		Expect(limacluster.Status.LoadBalancerAddress).To(Equal("192.168.104.2"))
 
+		svc := &corev1.Service{}
+		Expect(r.Get(ctx, client.ObjectKey{Namespace: "cali-system", Name: "lima-" + lbInstanceName}, svc)).To(Succeed())
+		Expect(svc.OwnerReferences).To(HaveLen(1))
+		Expect(svc.OwnerReferences[0].APIVersion).To(Equal(infrav1alpha1.GroupVersion.String()))
+		Expect(svc.OwnerReferences[0].Kind).To(Equal(infrav1alpha1.LimaClusterKind))
+		Expect(svc.OwnerReferences[0].Name).To(Equal(name))
+		Expect(svc.OwnerReferences[0].UID).To(Equal(limacluster.UID))
+		Expect(*svc.OwnerReferences[0].Controller).To(BeTrue())
+
 		slice := &discoveryv1.EndpointSlice{}
 		Expect(r.Get(ctx, client.ObjectKey{Namespace: "cali-system", Name: "lima-" + lbInstanceName}, slice)).To(Succeed())
+		Expect(slice.OwnerReferences).To(HaveLen(1))
+		Expect(slice.OwnerReferences[0].APIVersion).To(Equal(infrav1alpha1.GroupVersion.String()))
+		Expect(slice.OwnerReferences[0].Kind).To(Equal(infrav1alpha1.LimaClusterKind))
+		Expect(slice.OwnerReferences[0].Name).To(Equal(name))
+		Expect(slice.OwnerReferences[0].UID).To(Equal(limacluster.UID))
+		Expect(*slice.OwnerReferences[0].Controller).To(BeTrue())
 		Expect(slice.Endpoints).To(HaveLen(1))
 		Expect(slice.Endpoints[0].Addresses).To(Equal([]string{"192.168.104.2"}))
 	})
