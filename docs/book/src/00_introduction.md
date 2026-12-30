@@ -1,6 +1,6 @@
 # cluster-api-provider-lima
 
-CAPI infrastructure provider for Lima VMs. A host-side daemon,
+CAPI infrastructure provider for Lima VMs (CALI). A host-side daemon,
 limactl-agent, manages Lima over a Unix socket. It has the same shape as CAPD
 with Docker.
 
@@ -8,7 +8,7 @@ with Docker.
 
 The provider installs into whatever [Cluster API](https://cluster-api.sigs.k8s.io/)
 management cluster you have. The host agent and the [provider CR](https://cluster-api-operator.sigs.k8s.io/user/concepts)
-go in with two commands — see [Installation](01_getting_started/02_installation.md). Creating a `LimaVMTemplate` is
+go in with two commands. See [Installation](01_getting_started/02_installation.md). Creating a `LimaVMTemplate` is
 optional. Sane defaults work without one (see
 [VM templates](02_concepts/03_vm_templates.md)).
 

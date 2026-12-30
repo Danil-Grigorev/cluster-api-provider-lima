@@ -116,20 +116,16 @@ Each CAPI cluster gets a dedicated HAProxy VM named
 `<namespace>-<cluster>-lb`, for example `default-quick-start-lb`. It is
 created and deleted with the `LimaCluster`.
 
-The controller writes the HAProxy config — backends are the
-control-plane VMs on port 6443 — into the VM, and HAProxy reloads
+The controller writes the HAProxy config into the VM. Backends are the
+control-plane VMs on port 6443. HAProxy reloads
 whenever the config changes. The published address lands on
 `LimaCluster.status.loadBalancerAddress`.
 
 ## Guest DNS
 
 The control plane endpoint published on the `LimaCluster` is the load
-balancer's guest DNS name plus port 6443:
-
-```
-host: lima-<namespace>-<cluster>-lb.local
-port: 6443
-```
+balancer's guest DNS name `lima-<namespace>-<cluster>-lb.local` on
+port 6443.
 
 Every guest resolves this name: Lima's `user-v2` network maps each
 instance hostname to its lease address under `<hostname>.internal`, and
@@ -239,9 +235,8 @@ rewrite name regex ^lima-(.*)\.local\.?$ lima-{1}.cali-system.svc.cluster.local.
 ```
 
 So `lima-default-quick-start-lb.local` rewrites to the Service, and
-CoreDNS answers from the EndpointSlice — the LB VM's leased address.
-The endpoint is the load balancer's own guest DNS name, so it matches
-the control plane certificates' SANs (see [Guest DNS](#guest-dns)). Service and
+CoreDNS answers from the EndpointSlice with the LB VM's leased address.
+The name matches the control plane certificates' SANs (see [Guest DNS](#guest-dns)). Service and
 EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed. The rewrite rule goes with
 the Corefile it was patched into.
 

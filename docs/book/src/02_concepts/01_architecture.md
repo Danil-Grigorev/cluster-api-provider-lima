@@ -28,7 +28,7 @@ The single integration point is a Unix socket at the fixed path `/tmp/lima-agent
 
 | Component | Location | Role |
 |---|---|---|
-| CRDs | `api/v1alpha1` | `LimaCluster`, `LimaMachine`, `LimaMachineTemplate`, `LimaVMTemplate` |
+| CRDs | `api/v1alpha1` | `LimaCluster`, `LimaClusterTemplate`, `LimaMachine`, `LimaMachineTemplate`, `LimaVMTemplate` |
 | Provider contract | `cloud/limactl` | `Client` interface, wire types. Instances are upstream `limatype.Instance` |
 | Adapter | `cloud/limactl/adapter` | The only `Client` implementation |
 | limactl-agent | `cmd/limactl-agent` | Host daemon: reads instances via Lima's `pkg/store`. It runs `limactl` for start/delete |
