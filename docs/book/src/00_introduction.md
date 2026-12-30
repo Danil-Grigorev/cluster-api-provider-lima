@@ -33,6 +33,7 @@ no clusterctl.
 
 1. Create `LimaCluster` and `LimaMachineTemplate` resources and scale up.
 
-For installation details, see [Installation](02_installation.md); for the
-design, see [Architecture](01_architecture.md); for local development, see
-the [Developer guide](03_developer.md).
+For what you must install first, see [Prerequisites](01_prerequisites.md); for the
+installation itself, see [Installation](03_installation.md); for the design, see
+[Architecture](02_architecture.md); for local development, see the
+[Developer guide](04_developer.md).
