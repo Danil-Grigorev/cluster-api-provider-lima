@@ -90,7 +90,7 @@ spec:
 - The `cni: quick-start-crs-0` label selects this cluster for the
   [ClusterResourceSet](#clusterresourceset-cni-via-configmap) below.
 - Kubernetes version `v1.37.4`; the guest templates resolve it through
-  [param substitution](06_vm_templates.md#param-substitution).
+  [param mappings](06_vm_templates.md#param-mappings).
 
 ## LimaClusterTemplate: load balancer defaults
 

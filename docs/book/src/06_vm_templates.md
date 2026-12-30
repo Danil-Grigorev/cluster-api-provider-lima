@@ -32,13 +32,23 @@ pre-cached, and substituted into real instances.
 
 Everything is optional except `location` on a mount; unset fields fall through to Lima's own defaults.
 
-It also carries `spec.paramMappings`: a map from a Lima template param
-name to a path in the cluster's contract objects, e.g.
+## Param mappings
+
+`spec.paramMappings` maps a Lima template param name to a path in a contract object. Resolved values become Lima template params; any string in the rendered template can reference them with Lima's `{{ .Param.<name> }}` syntax.
+
+Supported sources (the part before the first dot):
+
+- `cluster`: the owning `Cluster` object, e.g. `cluster.spec.topology`
+- `controlPlane`: the control plane object from `spec.controlPlaneRef`, e.g. `controlPlane.spec.version`
+
+Unresolvable paths are skipped silently; empty values stay unset.
 
 ```yaml
 paramMappings:
   kubernetesVersion: controlPlane.spec.version
 ```
+
+The quickstart example wires `kubernetesVersion: controlPlane.spec.version` so the provisioning scripts install the same Kubernetes minor version the topology declares.
 
 ## Pre-caching the base images
 
@@ -83,15 +93,6 @@ flowchart LR
     RESOLVE --> MARSHAL
     MARSHAL --> START["limactl start"]
 ```
-
-## Param substitution
-
-`paramMappings` values are `<source>.<path>`, where the source is
-`cluster` or `controlPlane`. Resolved values become Lima template
-params, so any string in the rendered template can reference them with
-Lima's `{{ .Param.<name> }}` syntax. The quickstart example wires
-`kubernetesVersion: controlPlane.spec.version` so the provisioning
-scripts install the same Kubernetes minor version the topology declares.
 
 ## LimaMachineTemplate: capacity and node info
 
