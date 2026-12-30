@@ -13,7 +13,7 @@ CALI has three template CRDs, and they answer three different questions:
 `LimaMachineTemplate` and `LimaClusterTemplate` are ordinary CAPI
 templates: they embed a `LimaMachineSpec` / `LimaClusterSpec` and are
 referenced from a `ClusterClass` topology. `LimaVMTemplate` is the
-distinctive one — a declarative Lima instance template that gets rendered,
+distinctive one: a declarative Lima instance template that gets rendered,
 pre-cached, and substituted into real instances.
 
 ## LimaVMTemplate
@@ -82,18 +82,18 @@ one `StartRequest`:
 
 `marshalLimaTemplate` (`controllers/limamachine_controller.go`) maps the
 declarative fields one-to-one onto `limatype.LimaYAML` and serialises with
-Lima's own `limayaml.Marshal` — so `vmType`, `arch`, probes and everything
+Lima's own `limayaml.Marshal`; `vmType`, `arch`, probes and everything
 else reach Lima unchanged, exactly as written in the CR.
 
 On the agent side, `createInstance` (`cmd/limactl-agent/main.go`) applies
 the remaining substitutions as yq expressions over the template before
 `limactl start`:
 
-- `.cpus`, `.memory`, `.disk` — from `StartRequest`, only when set.
-- `.provision` — appended with the machine's provisions.
-- `.networks` — set to the machine's network list (`user-v2`; see
+- `.cpus`, `.memory`, `.disk`: from `StartRequest`, only when set.
+- `.provision`: appended with the machine's provisions.
+- `.networks`: set to the machine's network list (`user-v2`; see
   [Networking](05_networking.md)).
-- `.hostResolver.hosts` — the guest DNS alias described in the
+- `.hostResolver.hosts`: the guest DNS alias described in the
   networking chapter.
 
 ## Param substitution
@@ -101,8 +101,8 @@ the remaining substitutions as yq expressions over the template before
 `paramMappings` values are `<source>.<path>`, where the source is
 `cluster` or `controlPlane` (`resolveTemplateParams`,
 `controllers/limamachine_controller.go`). The `controlPlane` object is
-fetched through the cluster's `spec.controlPlaneRef` — the contract object
-named by the topology — and the path is read as a nested string.
+fetched through the cluster's `spec.controlPlaneRef`: the contract object
+named by the topology, and the path is read as a nested string.
 Resolved values become Lima template params, so any string in the rendered
 template can reference them with Lima's `{{ .Param.<name> }}` syntax. The
 quickstart example wires `kubernetesVersion: controlPlane.spec.version`
@@ -128,74 +128,5 @@ gets its resources from the `LimaMachine` at creation time.
 
 ## Walkthrough: the quickstart examples
 
-`examples/cluster.yaml` is a complete CAPI topology; the pieces connect
-like this.
-
-The `ClusterClass` wires the templates together:
-
-```yaml
-spec:
-  controlPlane:
-    templateRef:            # KubeadmControlPlaneTemplate
-    machineInfrastructure:
-      templateRef:          # LimaMachineTemplate quick-start-control-plane
-  infrastructure:
-    templateRef:            # LimaClusterTemplate quick-start
-  workers:
-    machineDeployments:
-    - class: worker
-      infrastructure:
-        templateRef:        # LimaMachineTemplate quick-start-worker
-```
-
-The `LimaClusterTemplate` sets the load balancer's VM type:
-
-```yaml
-apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
-kind: LimaClusterTemplate
-metadata:
-  name: quick-start
-spec:
-  template:
-    spec:
-      vmType: qemu
-```
-
-The `LimaMachineTemplate`s pin the per-role sizing and reference the
-shared `LimaVMTemplate`:
-
-```yaml
-apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
-kind: LimaMachineTemplate
-metadata:
-  name: quick-start-control-plane
-spec:
-  template:
-    spec:
-      templateRef:
-        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
-        kind: LimaVMTemplate
-        name: quick-start-vm
-      resources:
-        cpus: 2
-        memory: 2Gi
-        disk: 20Gi
-```
-
-The `LimaVMTemplate` carries the guest definition: `base` extends
-`template:fedora-45`, `vmType: qemu`, `paramMappings` resolves
-`kubernetesVersion` from the control plane, and the `provision` scripts
-install kubelet/kubeadm and configure containerd. The scripts derive from
-Lima's own `templates/k8s.yaml` with the standalone cluster setup removed —
-CAPI's KubeadmConfig bootstrap provisions `kubeadm init/join` itself. The
-`probes` section gates instance start on kubeadm being installed,
-containerd running, and kubelet enabled, each with a hint pointing at
-`/var/log/cloud-init-output.log`.
-
-Two smaller examples round out the API surface:
-
-- `examples/limavmtemplate.yaml` — a minimal guest template: extend
-  `template:ubuntu-24.04`, `vmType: vz`, 4 CPUs, 8 GiB, and a writable
-  mount of `~/.lima`.
-- `examples/limamachine.yaml` — a bare `LimaMachine` with `image: default`
-  and explicit resources, no `LimaVMTemplate` involved.
+`examples/cluster.yaml` is a complete CAPI topology; the object-by-object
+walkthrough is in [example cluster](07_example_cluster.md).

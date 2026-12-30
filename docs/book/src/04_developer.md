@@ -31,12 +31,11 @@ make run
 
 The manager requires a running limactl-agent; the single integration point
 is the agent's Unix socket at the fixed path `/tmp/lima-agent/agent.sock`
-(`limactl.DefaultSocketPath`) — nothing to configure.
+(`limactl.DefaultSocketPath`); nothing to configure.
 
-
-The fast dev-loop test provisions the example cluster to the reachable
-state, scales it and deletes it, confirming the host is left clean; it
-fails fast with diagnostics and cleans up on any failure:
+The fast dev-loop test provisions [the example cluster](07_example_cluster.md)
+to the reachable state, scales it and deletes it, confirming the host is
+left clean; it fails fast with diagnostics and cleans up on any failure:
 
 ```sh
 make e2e
@@ -59,7 +58,7 @@ make agent-start
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
 ```
 
-Handy targets:
+Targets:
 
 ```sh
 make agent-start   # start the host agent (idempotent)

@@ -8,7 +8,7 @@
 
 `cluster-api-provider-lima` (CALI) is a Cluster API infrastructure provider that provisions [Lima](https://lima-vm.io) virtual machines.
 
-**Lima has no daemon or API of its own.** `limactl` is a CLI managing per-user instances through host agents and files under `~/.lima`. CALI fills the daemon gap with `limactl-agent`, a small host-side service exposing exactly the operations the provider needs. The controller never talks to Lima directly.
+**Lima has no daemon or API of its own.** `limactl` is a CLI managing per-user instances through host agents and files under `~/.lima`. CALI fills the daemon gap with `limactl-agent`, a host-side service exposing the operations the provider needs. The controller never talks to Lima directly.
 
 ```mermaid
 flowchart TB
@@ -55,12 +55,12 @@ type Client interface {
 ```
 
 - The reconcilers depend only on this interface; they never invoke `limactl`. The adapter is the sole production implementation; tests use fakes.
-- Instance data is upstream's `limatype.Instance` — what `limactl list --json` marshals.
+- Instance data is upstream's `limatype.Instance`, what `limactl list --json` marshals.
   - The agent reads instances in-process via Lima's `pkg/store`.
   - Broken instances report their errors in `Instance.Errors`.
 - Agent and adapter share the wire types (`StartRequest`, `InstanceStatus`) from `cloud/limactl`.
 - `Prepare` creates an instance from the template, fills the host download cache, then deletes it without booting (`limavmtemplate_controller`).
-- There is deliberately no local/exec implementation: two implementations drift in semantics, and the controller must not depend on how it was deployed.
+- There is no local/exec implementation: two implementations drift in semantics, and the controller must not depend on how it was deployed.
 
 ## Request flow (machine provisioning)
 
@@ -75,7 +75,7 @@ type Client interface {
 
 ## Install and autostart
 
-`limactl-agent install` registers the daemon with the host service manager: launchd on macOS, a systemd user unit on Linux (`RunAtLoad`, restart on failure). At install time it locates `limactl` and the qemu system emulator best-effort and warns when either is missing; the qemu directory is prepended to the unit's `PATH` because service managers don't inherit the user's shell PATH. With no qemu installed, use `vmType: vz` instead.
+`limactl-agent install` registers the daemon with the host service manager: launchd on macOS, a systemd user unit on Linux (`RunAtLoad`, restart on failure). At install time it locates `limactl` and the qemu system emulator best-effort and warns when either is missing. The qemu directory is prepended to the unit's `PATH` because service managers don't inherit the user's shell PATH. With no qemu installed, use `vmType: vz` instead.
 
 `vmType` flows into the instance via `StartRequest.TemplateYAML`, rendered by Lima's own marshaller in `marshalLimaTemplate`.
 
@@ -85,14 +85,14 @@ All topologies use the same manager and adapter; only how the pod reaches `/tmp/
 
 ### kind cluster (macOS primary dev setup)
 
-`deploy/kind-config.yaml` bind-mounts the socket into the node at the same path, and the manager pod mounts it from the node — host, node and pod all agree on one socket location.
+`deploy/kind-config.yaml` bind-mounts the socket into the node at the same path, and the manager pod mounts it from the node; host, node and pod all agree on one socket location.
 
 ```mermaid
 flowchart LR
     POD["manager pod"] --> M["hostPath /tmp/lima-agent"] --> AGENT["limactl-agent"] --> L["limactl"] --> VM["VM"]
 ```
 
-`make deploy` automates the whole loop: kind cluster → build/load image → start agent → apply manager. The agent runs as the normal user (Lima refuses root). On the host the manager uses the identical socket path; `make run` starts the agent if needed.
+`make deploy` automates the loop: kind cluster → build/load image → start agent → apply manager. The agent runs as the normal user (Lima refuses root). On the host the manager uses the identical socket path; `make run` starts the agent if needed.
 
 ## Security model
 
@@ -105,9 +105,9 @@ Names derive deterministically from the owning object: `<namespace>-<name>`, low
 
 ## Cluster endpoint: LB VM and DNS
 
-Each CAPI cluster gets a dedicated HAProxy VM named `<cluster>-lb`, created/deleted with the `LimaCluster`. The controller renders the config from a Go template — backends are control-plane VM IPs on `:6443` — writes it via `WriteLBConfig`, and the mount lands in the guest's haproxy config path. The chosen address is published as `status.loadBalancerAddress`.
+Each CAPI cluster gets a dedicated HAProxy VM named `<cluster>-lb`, created and deleted with the `LimaCluster`. The controller renders the config from a Go template (backends: control-plane VM IPs on `:6443`), writes it via `WriteLBConfig`, and the mount lands in the guest's haproxy config path. The chosen address is published as `status.loadBalancerAddress`.
 
-DNS is maintained by the controller rather than proxied: it keeps a headless Service and an EndpointSlice carrying the LB VM address in `cali-system`, plus a CoreDNS rewrite rule mapping the stable guest hostname `lima-<suffix>.local` onto `<svc>.cali-system.svc.cluster.local`. The endpoint matches the kubeadm SANs, and these objects are removed with the cluster.
+DNS is maintained by the controller rather than proxied: a headless Service and an EndpointSlice carrying the LB VM address in `cali-system`, plus a CoreDNS rewrite rule mapping the stable guest hostname `lima-<suffix>.local` onto `<svc>.cali-system.svc.cluster.local`. The endpoint matches the kubeadm SANs, and these objects are removed with the cluster.
 
 ```mermaid
 flowchart LR
@@ -126,4 +126,4 @@ flowchart LR
 
 ## Async semantics
 
-Agent operations are asynchronous: VM lifecycle takes minutes. The agent tracks the last operation per instance in memory; nothing is persisted — after a restart clients re-derive state from Lima's store. `ErrBusy` (requeue) replaces blocking. History lives in the controller's reconcile loop, which polls `GetStatus`.
+Agent operations are asynchronous: VM lifecycle takes minutes. The agent tracks the last operation per instance in memory; nothing is persisted; after a restart clients re-derive state from Lima's store. `ErrBusy` (requeue) replaces blocking. History lives in the controller's reconcile loop, which polls `GetStatus`.

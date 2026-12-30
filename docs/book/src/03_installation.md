@@ -10,9 +10,11 @@ limactl-agent install --provider
 ```
 
 `limactl-agent install` registers the agent with the host service manager
-(autostart); `--provider` additionally applies the `InfrastructureProvider
-CR. With the Cluster API Operator installed, the provider is then managed
-from OCI — no clusterctl involved. The agent socket is mounted by the provider bundle itself at the fixed path `/tmp/lima-agent/agent.sock`, so the CR needs no configuration:
+(autostart); `--provider` additionally applies the
+`InfrastructureProvider` CR. With the Cluster API Operator installed, the
+provider is then managed from OCI; no clusterctl. The agent socket is
+mounted by the provider bundle itself at the fixed path
+`/tmp/lima-agent/agent.sock`, so the CR needs no configuration:
 
 ```yaml
 apiVersion: operator.cluster.x-k8s.io/v1alpha2
@@ -26,13 +28,16 @@ spec:
     oci: ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0
 ```
 
-Upgrade = bump `spec.version`. The applied CR pins `spec.version` and the OCI bundle tag to the same value: released binaries stamp the release tag, dev builds stamp the current git tag, falling back to the moving `latest` bundle tag when the tree is untagged.
+Upgrade = bump `spec.version`. The applied CR pins `spec.version` and the
+OCI bundle tag to the same value: released binaries stamp the release tag,
+dev builds stamp the current git tag, falling back to the moving `latest`
+bundle tag when the tree is untagged.
 
-At install time the agent discovers `limactl` (baked into the service unit as
-`--limactl`) and looks for the host-arch `qemu-system-*` binary; when found,
-its directory is prepended to the service unit's default `PATH` so the
-launchd-started daemon can spawn qemu VMs. Both are best-effort: when either
-is missing a warning is logged and the install proceeds. The `vz` driver
-needs no external binary. Without `qemu-system-*`, qemu VMs fail to start —
-install qemu (for example
-`brew install qemu`) or set `vmType: vz` in your LimaVMTemplate.
+At install time the agent discovers `limactl` (baked into the service unit
+as `--limactl`) and looks for the host-arch `qemu-system-*` binary; when
+found, its directory is prepended to the service unit's default `PATH` so
+the launchd-started daemon can spawn qemu VMs. Both are best-effort: when
+either is missing a warning is logged and the install proceeds. The `vz`
+driver needs no external binary. Without `qemu-system-*`, qemu VMs fail to
+start; install qemu (for example `brew install qemu`) or set `vmType: vz`
+in your LimaVMTemplate.

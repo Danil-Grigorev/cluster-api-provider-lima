@@ -39,7 +39,8 @@ The names live in `cloud/limactl/limactl.go`: `UserV2NetworkName`
   - `socket_vmnet` on macOS
   - `lima-privileged-net` on Linux
 
-  Installing those is a host prerequisite — see [Prerequisites](01_prerequisites.md).
+  Installing those is a host prerequisite; see
+  [Prerequisites](01_prerequisites.md).
 - `vzNAT` needs nothing: macOS provides DHCP for vz VMs on its own.
 
 ### Address leases
@@ -111,10 +112,10 @@ Three pieces make that name work inside the guests:
    instance template gets a `hostResolver.hosts` entry
    `lima-<instance>.local -> lima-<instance>.internal`
    (`createInstance`, `cmd/limactl-agent/main.go`).
-3. `cloud/limactl/scripts/dns-provision.sh` — embedded as
+3. `cloud/limactl/scripts/dns-provision.sh` is embedded as
    `DNSProvision()` (`cloud/limactl/dns.go`) and appended to every
-   instance's provisioning — points `resolvectl` at the interface DNS for
-   `~local`:
+   instance's provisioning; it points `resolvectl` at the interface DNS
+   for `~local`:
    - `.local` lookups go through the instance DNS
    - mDNS multicast is not used; it does not cross VMs.
 
@@ -137,7 +138,7 @@ In-cluster clients resolve the endpoint through objects the
   to `lima-{1}.cali-system.svc.cluster.local.`, mapping the stable
   guest hostname onto the Service.
 
-So `lima-X.local` resolves through the Service to the LB VM's leased
+`lima-X.local` resolves through the Service to the LB VM's leased
 address, and both objects are removed with the cluster. The endpoint
 hostname is the load balancer's own guest DNS name, so it matches the
 kubeadm SANs.
