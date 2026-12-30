@@ -9,7 +9,7 @@ behind Lima's rootless networks.
 ## Managed networks
 
 Lima instances attach to networks declared in their template's
-`networks:` list. CALI declares networks per instance:
+[`networks:`](https://lima-vm.io/docs/config/network/) list. CALI declares networks per instance:
 
 - **LimaMachine** (every workload node) joins only `user-v2`.
 - **LimaCluster's load balancer** joins `user-v2` plus one host-dependent
@@ -38,15 +38,15 @@ flowchart TB
 
 ### Where the networks come from
 
-- `user-v2` is rootless and built in: Lima runs it in-process via
+- [`user-v2`](https://lima-vm.io/docs/config/network/user-v2/) is rootless and built in: Lima runs it in-process via
   gvisor-tap-vsock, per user, with no privileged helper.
-- `shared` (and the other privileged managed networks) are defined in
+- `shared` (and the other privileged [managed networks](https://lima-vm.io/docs/config/network/managed/)) are defined in
   `~/.lima/_config/networks.yaml` and need a privileged helper component:
-  - `socket_vmnet` on macOS
-  - `lima-privileged-net` on Linux
+  - [`socket_vmnet`](https://github.com/lima-vm/socket_vmnet) on macOS
+  - [`lima-privileged-net`](https://lima-vm.io/docs/config/network/managed/linux/) on Linux
 
   Installing them is described below.
-- `vzNAT` needs nothing: macOS provides DHCP for vz VMs on its own.
+- [`vzNAT`](https://lima-vm.io/docs/config/network/vznat/) needs nothing: macOS provides DHCP for vz VMs on its own.
 
 ### Installing the privileged helpers
 

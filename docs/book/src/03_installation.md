@@ -16,7 +16,7 @@ Install the host-side agent and apply the provider CR in two commands:
     limactl-agent install --provider
     ```
 
-    `--provider` applies the `InfrastructureProvider` CR below; it needs no configuration — the agent socket is wired by the bundle itself (see [Architecture](02_architecture.md#overview)).
+    `--provider` applies the [`InfrastructureProvider`](https://cluster-api-operator.sigs.k8s.io/user/concepts) CR below; it needs no configuration — the agent socket is wired by the bundle itself (see [Architecture](02_architecture.md#overview)).
 
     ```yaml
     apiVersion: operator.cluster.x-k8s.io/v1alpha2
@@ -36,7 +36,7 @@ Install the host-side agent and apply the provider CR in two commands:
     kubectl get infrastructureprovider
     ```
 
-With the Cluster API Operator installed, the provider is then managed from OCI; no clusterctl.
+With the Cluster API Operator installed, the provider is then [managed from OCI](https://cluster-api-operator.sigs.k8s.io/topics/configuration/provider-spec-configuration); no clusterctl.
 
 Upgrade = bump `spec.version` in the applied CR.
 

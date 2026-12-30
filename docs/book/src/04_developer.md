@@ -41,7 +41,7 @@ left clean; it fails fast with diagnostics and cleans up on any failure:
 make e2e
 ```
 
-On failure, a crust-gather archive is pushed to an OCI registry and can
+On failure, a [crust-gather](https://github.com/crust-gather/crust-gather) archive is pushed to an OCI registry and can
 be served locally for debugging (see
 [test/helpers/README.md](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/test/helpers/README.md)).
 

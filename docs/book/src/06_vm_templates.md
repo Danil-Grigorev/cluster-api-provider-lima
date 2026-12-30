@@ -12,7 +12,7 @@ CALI has three template CRDs, and they answer three different questions:
 
 `LimaMachineTemplate` and `LimaClusterTemplate` are ordinary CAPI
 templates: they embed a `LimaMachineSpec` / `LimaClusterSpec` and are
-referenced from a `ClusterClass` topology. `LimaVMTemplate` is the
+referenced from a [`ClusterClass`](https://cluster-api.sigs.k8s.io/reference/glossary#clusterclass) topology. `LimaVMTemplate` is the
 distinctive one: a declarative Lima instance template that gets rendered,
 pre-cached, and substituted into real instances.
 
@@ -21,9 +21,9 @@ pre-cached, and substituted into real instances.
 `LimaVMTemplate.spec.template` is a `LimaTemplate`:
 
 - `base`: template locators to extend (see [Base template locators](#base-template-locators))
-- `vmType`: `qemu`/`vz` enum
+- [`vmType`](https://lima-vm.io/docs/config/vmtype/): `qemu`/`vz` enum
 - `arch`, `cpus`, `memory`, `disk`
-- `mounts`: with 9p options
+- [`mounts`](https://lima-vm.io/docs/config/mount/): with 9p options
 - `mountInotify`
 - `provision`
 - `env`

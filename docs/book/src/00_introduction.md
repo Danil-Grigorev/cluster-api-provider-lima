@@ -8,9 +8,9 @@ Docker.
 
 ## Quickstart
 
-The provider installs into whatever Cluster API management cluster you
-have; the host agent and the provider CR go in with two commands — see
-[Installation](03_installation.md). Creating a `LimaVMTemplate` is
+The provider installs into whatever [Cluster API](https://cluster-api.sigs.k8s.io/)
+management cluster you have; the host agent and the [provider CR](https://cluster-api-operator.sigs.k8s.io/user/concepts)
+go in with two commands — see [Installation](03_installation.md). Creating a `LimaVMTemplate` is
 optional; sane defaults work without one (see
 [VM templates](06_vm_templates.md)).
 

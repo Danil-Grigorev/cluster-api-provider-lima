@@ -8,7 +8,7 @@ works. Everything else (the agent service, the provider CR, guest DNS) is set up
 
 ## Lima
 
-`limactl` >= 2.0 on the host.
+[`limactl`](https://lima-vm.io/docs/reference/limactl/) >= 2.0 on the host.
 
 ```sh
 # macOS
@@ -17,13 +17,13 @@ brew install lima
 # Linux: see https://lima-vm.io/docs/installation/
 ```
 
-If you run `vmType: qemu` VMs, install qemu as well
+If you run [`vmType: qemu`](https://lima-vm.io/docs/config/vmtype/qemu/) VMs, install qemu as well
 (`brew install qemu` on macOS). The `vz` driver needs no external
 binary.
 
 ## Cluster API Operator
 
-CALI is managed from OCI through the Cluster API Operator, so a
+CALI is managed from OCI through the [Cluster API Operator](https://cluster-api-operator.sigs.k8s.io/), so a
 management cluster with `kubectl` and `helm` is required. Install
 cert-manager and the operator:
 
@@ -42,7 +42,7 @@ helm upgrade --install capi-operator capi-operator/cluster-api-operator \
 
 ## Shared networking (qemu VMs only)
 
-qemu VMs attach the managed `shared` network to the load balancer VM, and that network needs a privileged helper component that Lima does not install for you (`socket_vmnet` on macOS, `lima-privileged-net` on Linux). `vmType: vz` uses `vzNAT` and needs nothing. See [Networking → Installing the privileged helpers](05_networking.md#installing-the-privileged-helpers).
+qemu VMs attach the managed `shared` network to the load balancer VM, and that network needs a privileged helper component that Lima does not install for you ([`socket_vmnet`](https://github.com/lima-vm/socket_vmnet) on macOS, [`lima-privileged-net`](https://lima-vm.io/docs/config/network/managed/linux/) on Linux). `vmType: vz` uses `vzNAT` and needs nothing. See [Networking → Installing the privileged helpers](05_networking.md#installing-the-privileged-helpers).
 
 ## What needs no setup
 
