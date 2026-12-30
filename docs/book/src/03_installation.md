@@ -12,36 +12,21 @@ limactl-agent install --provider
 `limactl-agent install` registers the agent with the host service manager
 (autostart); `--provider` additionally applies the `InfrastructureProvider
 CR. With the Cluster API Operator installed, the provider is then managed
-from OCI — no clusterctl involved. The operator merges
-`spec.deployment.containers[].env` into the manager container, so the agent
-endpoint is part of the CR itself — no Secret, no variable substitution:
+from OCI — no clusterctl involved. The agent socket is mounted by the provider bundle itself at the fixed path `/tmp/lima-agent/agent.sock`, so the CR needs no configuration:
 
 ```yaml
 apiVersion: operator.cluster.x-k8s.io/v1alpha2
 kind: InfrastructureProvider
 metadata:
   name: lima
+  namespace: cali-system
 spec:
   version: v0.2.0
   fetchConfig:
     oci: ghcr.io/danil-grigorev/cluster-api-provider-lima-provider-manifests:v0.2.0
-  deployment:
-    containers:
-      - name: manager
-        env:
-          - name: LIMA_AGENT_ENDPOINT
-            value: http://localhost:9785
 ```
 
-The released manager runs with `hostNetwork: true`, so
-`http://localhost:9785` reaches the host agent. The bundle keeps a working
-default (`http://host.docker.internal:9785`), so a hand-written CR without
-env wiring still starts; `limactl-agent install --provider` always overrides
-it with an endpoint derived from the agent's `--listen` address (or the
-chosen host:port). Upgrade = bump `spec.version`. The applied CR pins
-`spec.version` and the OCI bundle tag to the same value: released binaries
-stamp the release tag, dev builds stamp the current git tag, falling back to
-the moving `latest` bundle tag when the tree is untagged.
+Upgrade = bump `spec.version`. The applied CR pins `spec.version` and the OCI bundle tag to the same value: released binaries stamp the release tag, dev builds stamp the current git tag, falling back to the moving `latest` bundle tag when the tree is untagged.
 
 At install time the agent discovers `limactl` (baked into the service unit as
 `--limactl`) and looks for the host-arch `qemu-system-*` binary; when found,

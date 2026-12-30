@@ -41,4 +41,6 @@ Creating a `LimaVMTemplate` is optional; sane defaults work without one.
 For what you must install first, see [Prerequisites](01_prerequisites.md); for the
 installation itself, see [Installation](03_installation.md); for the design, see
 [Architecture](02_architecture.md); for local development, see the
-[Developer guide](04_developer.md).
+[Developer guide](04_developer.md). For how VMs get networked and how template
+CRs become instances, see [Networking](05_networking.md) and
+[VM templates](06_vm_templates.md).

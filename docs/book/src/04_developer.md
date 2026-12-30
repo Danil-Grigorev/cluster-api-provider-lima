@@ -30,12 +30,9 @@ make run
 ```
 
 The manager requires a running limactl-agent; the single integration point
-is the agent endpoint, configured by environment variable:
+is the agent's Unix socket at the fixed path `/tmp/lima-agent/agent.sock`
+(`limactl.DefaultSocketPath`) — nothing to configure.
 
-```sh
-LIMA_AGENT_ENDPOINT=http://host.docker.internal:9785   # macOS / Docker Desktop
-LIMA_AGENT_ENDPOINT=http://172.18.0.1:9785             # Linux / kind (gateway IP)
-```
 
 The fast dev-loop test provisions the example cluster to the reachable
 state, scales it and deletes it, confirming the host is left clean; it
@@ -49,22 +46,17 @@ On failure, a crust-gather archive is pushed to an OCI registry and can
 be served locally for debugging (see
 [test/helpers/README.md](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/test/helpers/README.md)).
 
-On Linux the whole dev setup differs in two ways: the agent must listen
-on an address reachable from the kind network (it can't use
-`127.0.0.1`, since pods can't reach the host's loopback), and the
-controller uses the kind network's gateway IP instead of
-`host.docker.internal`:
+The dev kind cluster bind-mounts the agent socket into the node at the
+same path, and the manager Deployment mounts it into the pod via a
+hostPath volume ([deploy/kind-config.yaml](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/deploy/kind-config.yaml),
+[config/manager/manager.yaml](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/config/manager/manager.yaml)).
+kind only bind-mounts an existing path, so the agent must be running
+before the kind cluster is created (`make kind-cluster` and `make deploy`
+start it first):
 
 ```sh
-# macOS
+make agent-start
 kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/limactl-agent --listen 127.0.0.1:9785
-# controller endpoint: http://host.docker.internal:9785
-
-# Linux
-kind create cluster --name=cluster-api-provider-lima --config=deploy/kind-config.yaml
-bin/limactl-agent --listen 0.0.0.0:9785
-# controller endpoint: http://172.18.0.1:9785
 ```
 
 Handy targets:
