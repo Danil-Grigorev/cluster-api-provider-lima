@@ -12,18 +12,18 @@ A Cluster API management cluster must already exist — the provider
 installs into whatever CAPI cluster you have. With the Cluster API
 Operator installed, the provider is managed from OCI; no clusterctl.
 
-`limactl-agent install --provider` only scaffolds the `InfrastructureProvider`
-CR — it just refers to Lima (the OCI bundle tag), nothing else. Creating a
-`LimaVMTemplate` is optional; sane defaults work without one.
+`limactl-agent install --provider` applies the `InfrastructureProvider` CR directly
+against the cluster from your current kubeconfig context — no separate apply step.
+Creating a `LimaVMTemplate` is optional; sane defaults work without one.
 
-1. Install the host-side agent and scaffold the provider:
+1. Run `install.sh`, then apply the provider CR with `limactl-agent install --provider`:
 
     ```sh
     curl -sSL https://raw.githubusercontent.com/Danil-Grigorev/cluster-api-provider-lima/main/install.sh | sh
     limactl-agent install --provider
     ```
 
-1. Apply the scaffolded `InfrastructureProvider` CR:
+1. The `InfrastructureProvider` that gets applied looks like this:
 
     ```yaml
     apiVersion: operator.cluster.x-k8s.io/v1alpha2

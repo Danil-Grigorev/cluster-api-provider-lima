@@ -2,7 +2,7 @@
 
 [[_TOC_]]
 
-Install the host-side agent and scaffold the provider in two commands:
+Install the host-side agent and apply the provider CR in two commands:
 
 ```sh
 curl -sSL https://raw.githubusercontent.com/Danil-Grigorev/cluster-api-provider-lima/main/install.sh | sh
@@ -10,7 +10,7 @@ limactl-agent install --provider
 ```
 
 `limactl-agent install` registers the agent with the host service manager
-(autostart); `--provider` additionally scaffolds the `InfrastructureProvider`
+(autostart); `--provider` additionally applies the `InfrastructureProvider
 CR. With the Cluster API Operator installed, the provider is then managed
 from OCI — no clusterctl involved. The operator merges
 `spec.deployment.containers[].env` into the manager container, so the agent
@@ -38,7 +38,7 @@ The released manager runs with `hostNetwork: true`, so
 default (`http://host.docker.internal:9785`), so a hand-written CR without
 env wiring still starts; `limactl-agent install --provider` always overrides
 it with an endpoint derived from the agent's `--listen` address (or the
-chosen host:port). Upgrade = bump `spec.version`. The scaffolded CR pins
+chosen host:port). Upgrade = bump `spec.version`. The applied CR pins
 `spec.version` and the OCI bundle tag to the same value: released binaries
 stamp the release tag, dev builds stamp the current git tag, falling back to
 the moving `latest` bundle tag when the tree is untagged.
