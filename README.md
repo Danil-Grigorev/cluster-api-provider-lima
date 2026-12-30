@@ -1,6 +1,6 @@
 # cluster-api-provider-lima
 
-CAPI infrastructure provider for Lima VMs. A host-side daemon, limactl-agent, manages Lima over a Unix socket — same shape as CAPD with Docker. See the [docs book](https://danil-grigorev.github.io/cluster-api-provider-lima/) ([architecture](https://danil-grigorev.github.io/cluster-api-provider-lima/02_architecture.html)) for the design.
+CAPI infrastructure provider for Lima VMs. A host-side daemon, limactl-agent, manages Lima over a Unix socket — same shape as CAPD with Docker. See the [docs book](https://danil-grigorev.github.io/cluster-api-provider-lima/) ([architecture](https://danil-grigorev.github.io/cluster-api-provider-lima/02_concepts/01_architecture.html)) for the design.
 
 ## Installation
 

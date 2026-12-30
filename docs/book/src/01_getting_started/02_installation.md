@@ -1,7 +1,5 @@
 # Installation
 
-[[_TOC_]]
-
 Install the host-side agent and apply the provider CR in two commands:
 
 1. Install `limactl-agent` on the host:
@@ -16,7 +14,7 @@ Install the host-side agent and apply the provider CR in two commands:
     limactl-agent install --provider
     ```
 
-    `--provider` applies the [`InfrastructureProvider`](https://cluster-api-operator.sigs.k8s.io/user/concepts) CR below. It needs no configuration — the agent socket is wired by the bundle itself (see [Architecture](02_architecture.md#overview)).
+    `--provider` applies the [`InfrastructureProvider`](https://cluster-api-operator.sigs.k8s.io/user/concepts) CR below. It needs no configuration — the agent socket is wired by the bundle itself (see [Architecture](../02_concepts/01_architecture.md#overview)).
 
     ```yaml
     apiVersion: operator.cluster.x-k8s.io/v1alpha2
@@ -42,7 +40,7 @@ Upgrade = bump `spec.version` in the applied CR.
 
 qemu VMs additionally need qemu on the host. See [Prerequisites](01_prerequisites.md).
 
-Related: [Introduction](00_introduction.md),
+Related: [Introduction](../00_introduction.md),
 [Prerequisites](01_prerequisites.md),
-[Architecture](02_architecture.md),
-[Example cluster](07_example_cluster.md).
+[Architecture](../02_concepts/01_architecture.md),
+[Example cluster](../02_concepts/04_example_cluster.md).

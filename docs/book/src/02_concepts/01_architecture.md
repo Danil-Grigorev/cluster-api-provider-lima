@@ -1,7 +1,5 @@
 # Architecture
 
-[[_TOC_]]
-
 ## Overview
 
 `cluster-api-provider-lima` (CALI) is a Cluster API infrastructure provider that provisions [Lima](https://lima-vm.io) virtual machines.
@@ -82,7 +80,7 @@ sequenceDiagram
 
 ## Install and autostart
 
-`limactl-agent install` registers the daemon with the host service manager so it starts automatically. Host package requirements (qemu, privileged network helpers) are listed in [Prerequisites](01_prerequisites.md).
+`limactl-agent install` registers the daemon with the host service manager so it starts automatically. Host package requirements (qemu, privileged network helpers) are listed in [Prerequisites](../01_getting_started/01_prerequisites.md).
 
 `vmType` flows into the instance via `StartRequest.TemplateYAML`, rendered by Lima's own marshaller in `marshalLimaTemplate`.
 
@@ -112,13 +110,13 @@ Names derive deterministically from the owning object: `<namespace>-<name>`, low
 
 ## Cluster endpoint: LB VM and DNS
 
-Each CAPI cluster gets a dedicated HAProxy VM (`<namespace>-<cluster>-lb`) that fronts the control plane on `:6443`. The controller keeps in-cluster DNS resolution in sync with it. The full explanation lives in [Networking → The load balancer VM](05_networking.md#the-load-balancer-vm), with [Guest DNS](05_networking.md#guest-dns) and [in-cluster resolution](05_networking.md#in-cluster-resolution-service-endpointslice-coredns-rewrite).
+Each CAPI cluster gets a dedicated HAProxy VM (`<namespace>-<cluster>-lb`) that fronts the control plane on `:6443`. The controller keeps in-cluster DNS resolution in sync with it. The full explanation lives in [Networking → The load balancer VM](02_networking.md#the-load-balancer-vm), with [Guest DNS](02_networking.md#guest-dns) and [in-cluster resolution](02_networking.md#in-cluster-resolution-service-endpointslice-coredns-rewrite).
 
 ## Async semantics
 
 Agent operations are asynchronous: VM lifecycle takes minutes. The agent tracks the last operation per instance in memory. Nothing is persisted. After a restart clients re-derive state from Lima's store. `ErrBusy` (requeue) replaces blocking. History lives in the controller's reconcile loop, which polls `GetStatus`.
 
-Related: [Prerequisites](01_prerequisites.md),
-[Installation](03_installation.md),
-[Networking](05_networking.md),
-[Developer guide](04_developer.md).
+Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
+[Installation](../01_getting_started/02_installation.md),
+[Networking](02_networking.md),
+[Developer guide](../03_developer/index.md).

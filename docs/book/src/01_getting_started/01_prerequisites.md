@@ -1,7 +1,5 @@
 # Prerequisites
 
-[[_TOC_]]
-
 What you need on the host and in the management cluster before CALI
 works. Everything else (the agent service, the provider CR, guest DNS) is set up automatically by `install.sh`,
 `limactl-agent install`, and the controller.
@@ -42,15 +40,15 @@ helm upgrade --install capi-operator capi-operator/cluster-api-operator \
 
 ## Shared networking (qemu VMs only)
 
-qemu VMs attach the managed `shared` network to the load balancer VM, and that network needs a privileged helper component that Lima does not install for you ([`socket_vmnet`](https://github.com/lima-vm/socket_vmnet) on macOS, [`lima-privileged-net`](https://lima-vm.io/docs/config/network/managed/linux/) on Linux). `vmType: vz` uses `vzNAT` and needs nothing. See [Networking → Installing the privileged helpers](05_networking.md#installing-the-privileged-helpers).
+qemu VMs attach the managed `shared` network to the load balancer VM, and that network needs a privileged helper component that Lima does not install for you ([`socket_vmnet`](https://github.com/lima-vm/socket_vmnet) on macOS, [`lima-privileged-net`](https://lima-vm.io/docs/config/network/managed/linux/) on Linux). `vmType: vz` uses `vzNAT` and needs nothing. See [Networking → Installing the privileged helpers](../02_concepts/02_networking.md#installing-the-privileged-helpers).
 
 ## What needs no setup
 
-- **Guest DNS**: `.local` name resolution works in every instance out of the box. See [Networking → Guest DNS](05_networking.md#guest-dns).
-- **Agent autostart**: `limactl-agent install` registers the agent with the host service manager. See [Architecture → Install and autostart](02_architecture.md#install-and-autostart).
-- **The provider CR**: `limactl-agent install --provider` applies it for you. See [Installation](03_installation.md).
+- **Guest DNS**: `.local` name resolution works in every instance out of the box. See [Networking → Guest DNS](../02_concepts/02_networking.md#guest-dns).
+- **Agent autostart**: `limactl-agent install` registers the agent with the host service manager. See [Architecture → Install and autostart](../02_concepts/01_architecture.md#install-and-autostart).
+- **The provider CR**: `limactl-agent install --provider` applies it for you. See [Installation](02_installation.md).
 
-Related: [Introduction](00_introduction.md),
-[Installation](03_installation.md),
-[Networking](05_networking.md),
-[VM templates](06_vm_templates.md).
+Related: [Introduction](../00_introduction.md),
+[Installation](02_installation.md),
+[Networking](../02_concepts/02_networking.md),
+[VM templates](../02_concepts/03_vm_templates.md).

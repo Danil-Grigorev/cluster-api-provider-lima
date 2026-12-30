@@ -1,7 +1,5 @@
 # Example cluster
 
-[[_TOC_]]
-
 `examples/cluster.yaml` is a complete CAPI topology on CALI: one control
 plane and one worker, each a Lima VM, with kindnet as the CNI. The file
 applies as-is to any management cluster with CALI installed.
@@ -90,7 +88,7 @@ spec:
 - The `cni: quick-start-crs-0` label selects this cluster for the
   [ClusterResourceSet](#clusterresourceset-cni-via-configmap) below.
 - Kubernetes version `v1.37.4`. The guest templates resolve it through
-  [param mappings](06_vm_templates.md#param-mappings).
+  [param mappings](03_vm_templates.md#param-mappings).
 
 ## LimaClusterTemplate: load balancer defaults
 
@@ -106,10 +104,10 @@ spec:
 ```
 
 The spec is empty: `vmType` unset means the host default VM type (see
-[Networking](05_networking.md#managed-networks)), and the load balancer
+[Networking](02_networking.md#managed-networks)), and the load balancer
 VM gets Lima's defaults. The reconciler still creates the
 `<namespace>-<cluster>-lb` HAProxy VM and publishes the control plane
-endpoint. See [Networking](05_networking.md#the-load-balancer-vm).
+endpoint. See [Networking](02_networking.md#the-load-balancer-vm).
 
 ## LimaVMTemplate: the guest definition
 
@@ -233,7 +231,7 @@ is `10.244.0.0/16`, matching the Cluster's pod CIDR.
 ## Apply
 
 Requirements: a management cluster with CALI installed
-([Installation](03_installation.md)). The file applies CRs only. The CRDs
+([Installation](../01_getting_started/02_installation.md)). The file applies CRs only. The CRDs
 come from the CAPI operator and the provider bundle.
 
 ```sh
@@ -243,6 +241,6 @@ kubectl apply -f examples/cluster.yaml
 Instances get names prefixed with the namespace: `default-quick-start-*`
 plus `default-quick-start-lb` for the load balancer.
 
-Related: [VM templates](06_vm_templates.md),
-[Networking](05_networking.md),
-[Developer guide](04_developer.md).
+Related: [VM templates](03_vm_templates.md),
+[Networking](02_networking.md),
+[Developer guide](../03_developer/index.md).

@@ -1,7 +1,5 @@
 # Networking
 
-[[_TOC_]]
-
 How CALI's VMs get onto the network, how the cluster load balancer is
 reached, and how host-side clients talk to a workload cluster that lives
 behind Lima's rootless networks.
@@ -262,7 +260,7 @@ the kubeadm SANs (see [Guest DNS](#guest-dns)). Service and
 EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed. The rewrite rule goes with
 the Corefile it was patched into.
 
-Related: [Prerequisites](01_prerequisites.md),
-[Architecture](02_architecture.md),
-[VM templates](06_vm_templates.md),
-[Example cluster](07_example_cluster.md).
+Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
+[Architecture](01_architecture.md),
+[VM templates](03_vm_templates.md),
+[Example cluster](04_example_cluster.md).

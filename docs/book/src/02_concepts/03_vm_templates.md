@@ -1,7 +1,5 @@
 # VM templates
 
-[[_TOC_]]
-
 CALI has three template CRDs, and they answer three different questions:
 
 | CRD | Question | Location |
@@ -107,7 +105,7 @@ one instance configuration:
   Unset fields keep the template or Lima defaults.
 - Bootstrap data is packaged for the guest. Ignition is not supported.
 - The machine's networks and the guest DNS alias are added (see
-  [Networking](05_networking.md)).
+  [Networking](02_networking.md)).
 
 ```mermaid
 flowchart LR
@@ -139,8 +137,8 @@ gets its resources from the `LimaMachine` at creation time.
 ## Walkthrough: the quickstart examples
 
 `examples/cluster.yaml` is a complete CAPI topology. The object-by-object
-walkthrough is in [example cluster](07_example_cluster.md).
+walkthrough is in [example cluster](04_example_cluster.md).
 
-Related: [Networking](05_networking.md),
-[Example cluster](07_example_cluster.md),
-[Installation](03_installation.md).
+Related: [Networking](02_networking.md),
+[Example cluster](04_example_cluster.md),
+[Installation](../01_getting_started/02_installation.md).
