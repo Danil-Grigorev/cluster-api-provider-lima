@@ -88,10 +88,6 @@ flowchart LR
 - No authentication. The socket file mode makes filesystem permissions the access control.
 - Instance names are derived from the owning object, never taken raw from user input. The agent rejects names containing path separators.
 
-## Naming
-
-Names derive deterministically from the owning object: `<namespace>-<name>`, lowercased, sanitized, truncated to 63 chars with a hash suffix when longer (`cloud/limactl.SanitizeInstanceName`). Provider IDs follow `lima://<instance-name>`.
-
 ## Cluster endpoint: LB VM and DNS
 
 Each CAPI cluster gets a dedicated HAProxy VM (`<namespace>-<cluster>-lb`) that fronts the control plane on `:6443`. The controller keeps in-cluster DNS resolution in sync with it. The full explanation lives in [Networking → The load balancer VM](02_networking.md#the-load-balancer-vm), with [Guest DNS](02_networking.md#guest-dns) and [in-cluster resolution](02_networking.md#in-cluster-resolution-service-endpointslice-coredns-rewrite).
