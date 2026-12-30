@@ -185,19 +185,72 @@ the CoreDNS rewrite below, which never touches host mDNS.
 
 ## In-cluster resolution: Service, EndpointSlice, CoreDNS rewrite
 
-In-cluster clients resolve the endpoint through objects the
-`LimaCluster` reconciler maintains (`ensureLBDNS`,
-`controllers/limacluster_controller.go`):
+The `LimaCluster` reconciler (`ensureLBDNS`,
+`controllers/limacluster_controller.go`) keeps three objects in sync so
+the endpoint resolves inside the cluster without mDNS. All are applied
+with server-side apply under the field owner
+`cluster-api-provider-lima` (`lbFieldOwner`).
 
-- A headless Service named after the load balancer's hostname and an
-  EndpointSlice carrying the LB VM's leased address, both in
-  `cali-system` (`lbDNSNamespace`), applied via server-side apply.
-- A CoreDNS rewrite rule added to the `kube-system` Corefile
-  (`ensureCoreDNSRewrite`): the regex `^lima-(.*)\.local\.?$` rewrites
-  to `lima-{1}.cali-system.svc.cluster.local.`, mapping the stable
-  guest hostname onto the Service.
+```mermaid
+flowchart TB
+    POD["pod client<br/>kubelet, kubeadm"] -->|"lima-ns-cluster-lb.local:6443"| DNS["CoreDNS<br/>rewrite regex"]
+    DNS --> SVC["headless Service<br/>cali-system"]
+    SVC --> SLICE["EndpointSlice<br/>one address: the LB lease"]
+    SLICE --> LB["LB VM (HAProxy)<br/>leased address"]
+    LB -->|":6443"| CP["control-plane VMs"]
+    REC["LimaCluster reconciler<br/>ensureLBDNS"] -.server-side apply.-> SVC
+    REC -.server-side apply.-> SLICE
+    REC -.patches Corefile.-> DNS
+```
 
-`lima-X.local` resolves through the Service to the LB VM's leased
-address, and both objects are removed with the cluster. The endpoint
-hostname is the load balancer's own guest DNS name, so it matches the
-kubeadm SANs.
+The headless Service and its EndpointSlice are named after the load
+balancer's hostname (`lima-<namespace>-<cluster>-lb`) in `cali-system`
+(`lbDNSNamespace`). Example for the `quick-start` cluster in namespace
+`default` with a `vzNAT` lease of `192.168.104.2`:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: lima-default-quick-start-lb
+  namespace: cali-system
+  labels:
+    cluster.x-k8s.io/cluster-name: quick-start
+spec:
+  clusterIP: None
+  ports:
+    - port: 6443
+      protocol: TCP
+```
+
+```yaml
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: lima-default-quick-start-lb
+  namespace: cali-system
+  labels:
+    cluster.x-k8s.io/cluster-name: quick-start
+    kubernetes.io/service-name: lima-default-quick-start-lb
+addressType: IPv4
+ports:
+  - port: 6443
+    protocol: TCP
+endpoints:
+  - addresses:
+      - 192.168.104.2
+```
+
+`ensureCoreDNSRewrite` appends one `rewrite` plugin to the `.:53`
+server block of the `kube-system/coredns` ConfigMap:
+
+```
+rewrite name regex ^lima-(.*)\.local\.?$ lima-{1}.cali-system.svc.cluster.local.
+```
+
+So `lima-default-quick-start-lb.local` rewrites to the Service, and
+CoreDNS answers from the EndpointSlice — the LB VM's leased address.
+The endpoint is the load balancer's own guest DNS name, so it matches
+the kubeadm SANs (see [Guest DNS](#guest-dns)). Service and EndpointSlice
+are removed with the cluster (`deleteLBDNS`); the rewrite rule goes
+with the Corefile it was patched into.
