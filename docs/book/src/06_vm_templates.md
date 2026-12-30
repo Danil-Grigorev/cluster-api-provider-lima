@@ -20,7 +20,7 @@ pre-cached, and substituted into real instances.
 
 `LimaVMTemplate.spec.template` is a `LimaTemplate`:
 
-- `base`: template locators to extend
+- `base`: template locators to extend (see [Base template locators](#base-template-locators))
 - `vmType`: `qemu`/`vz` enum
 - `arch`, `cpus`, `memory`, `disk`
 - `mounts`: with 9p options
@@ -31,6 +31,33 @@ pre-cached, and substituted into real instances.
 - `probes`
 
 Everything is optional except `location` on a mount; unset fields fall through to Lima's own defaults.
+
+## Base template locators
+
+`base` entries are Lima template locators. CALI passes them through to Lima unchanged; the `LimaVMTemplate` controller pre-caches them on the host through a throwaway instance, and `LimaMachine` renders the final YAML for `limactl start`.
+
+```mermaid
+flowchart LR
+    BUILTIN["template:default"] --> BASE
+    LOCAL["local file / file://"] --> BASE
+    REMOTE["https:// URL"] --> BASE
+    GITHUB["github: repo path"] --> BASE
+    BASE["LimaVMTemplate.spec.template.base"] --> CACHE["LimaVMTemplate controller<br/>pre-cache"]
+    BASE --> RENDER["LimaMachine controller<br/>render Lima YAML"]
+    CACHE --> HOST["host base image cache"]
+    RENDER --> START["limactl start"]
+```
+
+Supported locator forms:
+
+| Form | Example | Docs |
+|---|---|---|
+| Built-in template | `template:fedora-45` | [Lima templates](https://lima-vm.io/docs/templates/) |
+| Local file | `/path/to/t.yaml`, `file:///path/to/t.yaml` | Lima CLI help, no dedicated page |
+| Remote URL | `https://example.com/t.yaml` | Lima CLI help, no dedicated page |
+| GitHub repo | `github:lima-vm/lima/templates/fedora` | [GitHub template URLs](https://lima-vm.io/docs/templates/github/) |
+
+The `github:` scheme is experimental and requires Lima >= 2.0. Custom URL schemes can be added with `limactl-url-*` plugins ([URL handler plugins](https://lima-vm.io/docs/config/plugin/url/)).
 
 ## Param mappings
 
