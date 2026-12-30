@@ -43,4 +43,4 @@ qemu VMs additionally need qemu on the host. See [Prerequisites](01_prerequisite
 Related: [Introduction](../00_introduction.md),
 [Prerequisites](01_prerequisites.md),
 [Architecture](../02_concepts/01_architecture.md),
-[Example cluster](../02_concepts/04_example_cluster.md).
+[Example cluster](../02_concepts/05_example_cluster.md).

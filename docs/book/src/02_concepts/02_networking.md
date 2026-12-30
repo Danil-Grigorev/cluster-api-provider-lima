@@ -243,4 +243,4 @@ the Corefile it was patched into.
 Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
 [Architecture](01_architecture.md),
 [VM templates](03_vm_templates.md),
-[Example cluster](04_example_cluster.md).
+[Example cluster](05_example_cluster.md).

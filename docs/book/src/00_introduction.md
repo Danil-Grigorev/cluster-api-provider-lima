@@ -27,7 +27,7 @@ optional. Sane defaults work without one (see
 [VM templates](02_concepts/03_vm_templates.md)).
 
 Then create the cluster resources and scale up. The full annotated
-topology lives in [example cluster](02_concepts/04_example_cluster.md).
+topology lives in [example cluster](02_concepts/05_example_cluster.md).
 
 Related chapters: [Prerequisites](01_getting_started/01_prerequisites.md),
 [Installation](01_getting_started/02_installation.md),
@@ -35,4 +35,5 @@ Related chapters: [Prerequisites](01_getting_started/01_prerequisites.md),
 [Developer guide](03_developer/index.md),
 [Networking](02_concepts/02_networking.md),
 [VM templates](02_concepts/03_vm_templates.md),
-[Example cluster](02_concepts/04_example_cluster.md).
+[Controllers](02_concepts/04_controllers.md),
+[Example cluster](02_concepts/05_example_cluster.md).

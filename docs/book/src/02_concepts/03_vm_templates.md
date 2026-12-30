@@ -77,17 +77,10 @@ The quickstart example wires `kubernetesVersion: controlPlane.spec.version` so t
 
 ## Pre-caching the base images
 
-The `LimaVMTemplate` controller makes the template's base images ready
-on the host before any machine uses it. It caches them through a
-throwaway instance that is deleted without booting, and reports the
-outcome in the template's `Ready` condition:
-
-- Success: `True` with reason `Cached`.
-- In flight: `Preparing`.
-- Failure: `OperationFailed`.
-
-Machines whose referenced template is not `Ready` yet refuse to start,
-reporting `TemplateNotCached`.
+The `LimaVMTemplate` controller caches the template's base images on the host
+before any machine uses it, through a throwaway instance that is deleted
+without booting. The reconciler mechanics and the `Ready` condition live in
+[Controllers](04_controllers.md#limavmtemplate).
 
 ## From template to instance
 
@@ -137,8 +130,8 @@ gets its resources from the `LimaMachine` at creation time.
 ## Walkthrough: the quickstart examples
 
 `examples/cluster.yaml` is a complete CAPI topology. The object-by-object
-walkthrough is in [example cluster](04_example_cluster.md).
+walkthrough is in [example cluster](05_example_cluster.md).
 
 Related: [Networking](02_networking.md),
-[Example cluster](04_example_cluster.md),
+[Example cluster](05_example_cluster.md),
 [Installation](../01_getting_started/02_installation.md).
