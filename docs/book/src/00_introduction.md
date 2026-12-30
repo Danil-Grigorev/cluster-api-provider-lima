@@ -8,8 +8,13 @@ Docker.
 
 ## Quickstart
 
-With the Cluster API Operator installed, the provider is managed from OCI;
-no clusterctl.
+A Cluster API management cluster must already exist — the provider
+installs into whatever CAPI cluster you have. With the Cluster API
+Operator installed, the provider is managed from OCI; no clusterctl.
+
+`limactl-agent install --provider` only scaffolds the `InfrastructureProvider`
+CR — it just refers to Lima (the OCI bundle tag), nothing else. Creating a
+`LimaVMTemplate` is optional; sane defaults work without one.
 
 1. Install the host-side agent and scaffold the provider:
 
