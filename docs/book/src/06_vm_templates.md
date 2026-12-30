@@ -105,3 +105,7 @@ gets its resources from the `LimaMachine` at creation time.
 
 `examples/cluster.yaml` is a complete CAPI topology; the object-by-object
 walkthrough is in [example cluster](07_example_cluster.md).
+
+Related: [Networking](05_networking.md),
+[Example cluster](07_example_cluster.md),
+[Installation](03_installation.md).

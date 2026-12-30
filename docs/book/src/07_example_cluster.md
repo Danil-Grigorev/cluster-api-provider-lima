@@ -105,11 +105,11 @@ spec:
     spec: {}
 ```
 
-The spec is empty: `LimaClusterSpec.vmType` is optional, unset means the
-host default VM type, and the load balancer VM gets Lima's defaults. The
-reconciler still creates the `<namespace>-<cluster>-lb` HAProxy VM and
-publishes the control plane endpoint; see
-[Networking](05_networking.md#the-load-balancer-vm).
+The spec is empty: `vmType` unset means the host default VM type (see
+[Networking](05_networking.md#managed-networks)), and the load balancer
+VM gets Lima's defaults. The reconciler still creates the
+`<namespace>-<cluster>-lb` HAProxy VM and publishes the control plane
+endpoint; see [Networking](05_networking.md#the-load-balancer-vm).
 
 ## LimaVMTemplate: the guest definition
 

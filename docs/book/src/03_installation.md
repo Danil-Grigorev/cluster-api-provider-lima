@@ -16,7 +16,7 @@ Install the host-side agent and apply the provider CR in two commands:
     limactl-agent install --provider
     ```
 
-    `--provider` applies the `InfrastructureProvider` CR. The CR needs no configuration: the agent socket is mounted by the provider bundle itself at the fixed path `/tmp/lima-agent/agent.sock`.
+    `--provider` applies the `InfrastructureProvider` CR below; it needs no configuration — the agent socket is wired by the bundle itself (see [Architecture](02_architecture.md#overview)).
 
     ```yaml
     apiVersion: operator.cluster.x-k8s.io/v1alpha2
@@ -40,4 +40,9 @@ With the Cluster API Operator installed, the provider is then managed from OCI; 
 
 Upgrade = bump `spec.version` in the applied CR.
 
-qemu VMs need qemu installed on the host (for example `brew install qemu`); the `vz` driver needs no external binary. See [Prerequisites](01_prerequisites.md).
+qemu VMs additionally need qemu on the host; see [Prerequisites](01_prerequisites.md).
+
+Related: [Introduction](00_introduction.md),
+[Prerequisites](01_prerequisites.md),
+[Architecture](02_architecture.md),
+[Example cluster](07_example_cluster.md).

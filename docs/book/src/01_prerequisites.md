@@ -42,65 +42,15 @@ helm upgrade --install capi-operator capi-operator/cluster-api-operator \
 
 ## Shared networking (qemu VMs only)
 
-A `LimaCluster` load balancer attaches to the managed `lima:shared`
-network when the VM type is qemu. That network needs a privileged
-helper component that Lima does not install for you.
-
-### macOS: socket_vmnet
-
-Build `socket_vmnet` from source as root into `/opt/socket_vmnet`.
-The Homebrew installation is not recommended by Lima: it only works
-with password-less sudo, and `limactl sudoers` rejects a binary in a
-user-writable location.
-
-```sh
-git clone https://github.com/lima-vm/socket_vmnet
-cd socket_vmnet
-# Replace with the latest release tag from
-# https://github.com/lima-vm/socket_vmnet/releases
-git checkout v1.2.2
-make
-sudo make PREFIX=/opt/socket_vmnet install.bin
-
-limactl sudoers > etc_sudoers.d_lima
-less etc_sudoers.d_lima  # verify that the file looks correct
-sudo install -o root etc_sudoers.d_lima /etc/sudoers.d/lima
-rm etc_sudoers.d_lima
-```
-
-The networks are defined in `~/.lima/_config/networks.yaml`; Lima
-creates it with defaults on first use (`socketVMNet` pointing at
-`/opt/socket_vmnet/bin/socket_vmnet`, `varRun` and `sudoers` paths,
-and `group: admin`). Non-admin users must set `group` to a group
-they belong to, and re-run `limactl sudoers` whenever the file
-changes, or Lima refuses to start the networks.
-
-### Linux: lima-privileged-net
-
-The same shared/host/bridged networks are provided by
-`lima-privileged-net`, a privileged helper that ships with Lima
-(>= 2.3) and is installed to `<PREFIX>/libexec/lima/privileged/` by
-`sudo make install`. It needs `dnsmasq` for DHCP and DNS:
-
-```sh
-# install dnsmasq with your package manager, then:
-limactl sudoers > etc_sudoers.d_lima
-less etc_sudoers.d_lima  # verify that the file looks correct
-sudo install -o root -m 0440 etc_sudoers.d_lima /etc/sudoers.d/lima
-rm etc_sudoers.d_lima
-```
-
-### vz driver: nothing to do
-
-`vmType: vz` instances use the `vzNAT` network, which needs neither
-`socket_vmnet` nor a sudoers file. If you only use `vz`, skip this
-section.
+qemu VMs attach the managed `shared` network to the load balancer VM, and that network needs a privileged helper component that Lima does not install for you (`socket_vmnet` on macOS, `lima-privileged-net` on Linux). `vmType: vz` uses `vzNAT` and needs nothing. See [Networking → Installing the privileged helpers](05_networking.md#installing-the-privileged-helpers).
 
 ## What needs no setup
 
-- **Guest DNS**: `.local` name resolution is provisioned into every
-  instance automatically.
-- **Agent autostart**: `limactl-agent install` registers the agent
-  with the host service manager, so it starts automatically.
-- **The provider CR**: `limactl-agent install --provider` applies the
-  `InfrastructureProvider` CR against your kubeconfig context.
+- **Guest DNS**: `.local` name resolution works in every instance out of the box; see [Networking → Guest DNS](05_networking.md#guest-dns).
+- **Agent autostart**: `limactl-agent install` registers the agent with the host service manager; see [Architecture → Install and autostart](02_architecture.md#install-and-autostart).
+- **The provider CR**: `limactl-agent install --provider` applies it for you; see [Installation](03_installation.md).
+
+Related: [Introduction](00_introduction.md),
+[Installation](03_installation.md),
+[Networking](05_networking.md),
+[VM templates](06_vm_templates.md).

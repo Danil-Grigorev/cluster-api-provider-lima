@@ -45,9 +45,63 @@ flowchart TB
   - `socket_vmnet` on macOS
   - `lima-privileged-net` on Linux
 
-  Installing those is a host prerequisite; see
-  [Prerequisites](01_prerequisites.md).
+  Installing them is described below.
 - `vzNAT` needs nothing: macOS provides DHCP for vz VMs on its own.
+
+### Installing the privileged helpers
+
+`shared` and the other privileged managed networks need a helper
+component that Lima does not install for you.
+
+#### macOS: socket_vmnet
+
+Build `socket_vmnet` from source as root into `/opt/socket_vmnet`.
+The Homebrew installation is not recommended by Lima: it only works
+with password-less sudo, and `limactl sudoers` rejects a binary in a
+user-writable location.
+
+```sh
+git clone https://github.com/lima-vm/socket_vmnet
+cd socket_vmnet
+# Replace with the latest release tag from
+# https://github.com/lima-vm/socket_vmnet/releases
+git checkout v1.2.2
+make
+sudo make PREFIX=/opt/socket_vmnet install.bin
+
+limactl sudoers > etc_sudoers.d_lima
+less etc_sudoers.d_lima  # verify that the file looks correct
+sudo install -o root etc_sudoers.d_lima /etc/sudoers.d/lima
+rm etc_sudoers.d_lima
+```
+
+The networks are defined in `~/.lima/_config/networks.yaml`; Lima
+creates it with defaults on first use (`socketVMNet` pointing at
+`/opt/socket_vmnet/bin/socket_vmnet`, `varRun` and `sudoers` paths,
+and `group: admin`). Non-admin users must set `group` to a group
+they belong to, and re-run `limactl sudoers` whenever the file
+changes, or Lima refuses to start the networks.
+
+#### Linux: lima-privileged-net
+
+The same shared/host/bridged networks are provided by
+`lima-privileged-net`, a privileged helper that ships with Lima
+(>= 2.3) and is installed to `<PREFIX>/libexec/lima/privileged/` by
+`sudo make install`. It needs `dnsmasq` for DHCP and DNS:
+
+```sh
+# install dnsmasq with your package manager, then:
+limactl sudoers > etc_sudoers.d_lima
+less etc_sudoers.d_lima  # verify that the file looks correct
+sudo install -o root -m 0440 etc_sudoers.d_lima /etc/sudoers.d/lima
+rm etc_sudoers.d_lima
+```
+
+#### vz driver: nothing to do
+
+`vmType: vz` instances use the `vzNAT` network, which needs neither
+`socket_vmnet` nor a sudoers file. If you only use `vz`, skip this
+section.
 
 ### Address leases
 
@@ -197,3 +251,8 @@ The endpoint is the load balancer's own guest DNS name, so it matches
 the kubeadm SANs (see [Guest DNS](#guest-dns)). Service and
 EndpointSlice are removed with the cluster; the rewrite rule goes with
 the Corefile it was patched into.
+
+Related: [Prerequisites](01_prerequisites.md),
+[Architecture](02_architecture.md),
+[VM templates](06_vm_templates.md),
+[Example cluster](07_example_cluster.md).
