@@ -22,7 +22,7 @@ flowchart TB
     ADAPTER -- socket --> AGENT
 ```
 
-The single integration point is a Unix socket at the fixed path `/tmp/lima-agent/agent.sock`. Both sides agree on it. Nothing is configurable. In a dev kind cluster the socket is bind-mounted into the node under the same path.
+The single integration point is a Unix socket at the fixed path `/tmp/lima-agent/agent.sock`. The same path holds inside a dev kind node.
 
 ## Components
 
