@@ -63,8 +63,7 @@ user-writable location.
 ```sh
 git clone https://github.com/lima-vm/socket_vmnet
 cd socket_vmnet
-# Replace with the latest release tag from
-# https://github.com/lima-vm/socket_vmnet/releases
+# Replace with the latest release tag
 git checkout v1.2.2
 make
 sudo make PREFIX=/opt/socket_vmnet install.bin
@@ -74,6 +73,8 @@ less etc_sudoers.d_lima  # verify that the file looks correct
 sudo install -o root etc_sudoers.d_lima /etc/sudoers.d/lima
 rm etc_sudoers.d_lima
 ```
+
+Use the latest [release tag](https://github.com/lima-vm/socket_vmnet/releases) in place of `v1.2.2`.
 
 The networks are defined in `~/.lima/_config/networks.yaml`. Lima
 creates it with defaults on first use (`socketVMNet` pointing at

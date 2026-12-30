@@ -13,9 +13,9 @@ works. Everything else (the agent service, the provider CR, guest DNS) is set up
 ```sh
 # macOS
 brew install lima
-
-# Linux: see https://lima-vm.io/docs/installation/
 ```
+
+On Linux, install Lima following the [Lima installation docs](https://lima-vm.io/docs/installation/).
 
 If you run [`vmType: qemu`](https://lima-vm.io/docs/config/vmtype/qemu/) VMs, install qemu as well
 (`brew install qemu` on macOS). The `vz` driver needs no external
