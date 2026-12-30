@@ -35,8 +35,14 @@ helm upgrade --install cert-manager jetstack/cert-manager \
   --set crds.enabled=true --wait
 
 helm upgrade --install capi-operator capi-operator/cluster-api-operator \
-  --namespace capi-operator-system --create-namespace --wait
+  --namespace capi-operator-system --create-namespace \
+  --set core.cluster-api.enabled=true \
+  --set bootstrap.kubeadm.enabled=true \
+  --set controlPlane.kubeadm.enabled=true \
+  --wait
 ```
+
+The `--set` flags enable the core CAPI and kubeadm components; CALI needs them.
 
 ## Shared networking (qemu VMs only)
 
