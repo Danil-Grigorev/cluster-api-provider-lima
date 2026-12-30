@@ -42,7 +42,7 @@ helm upgrade --install capi-operator capi-operator/cluster-api-operator \
   --wait
 ```
 
-The `--set` flags enable the core CAPI and kubeadm components; CALI needs them.
+The `--set` flags install the core CAPI components plus the kubeadm bootstrap and control plane providers, which the quickstart example uses. Swap them for whichever bootstrap/control plane providers you need.
 
 ## Shared networking (qemu VMs only)
 

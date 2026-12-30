@@ -135,10 +135,7 @@ Every guest resolves this name: Lima's `user-v2` network maps each
 instance hostname to its lease address under `<hostname>.internal`, and
 CALI aliases the stable `.local` name onto it in every guest.
 
-This matters for kubeadm: CAPI passes the cluster's
-`spec.controlPlaneEndpoint` to kubeadm, whose certificates cover that
-endpoint's hostname. Because the endpoint is the load balancer's own
-guest DNS name, kubelets resolve and validate it against the SANs.
+This matters because bootstrap and control plane providers issue certificates covering the cluster's `spec.controlPlaneEndpoint`. The endpoint is the load balancer's own guest DNS name, so kubelets resolve and validate it against the SANs.
 
 ## Reaching the cluster from the host
 
@@ -189,7 +186,7 @@ inside the cluster without mDNS.
 
 ```mermaid
 flowchart TB
-    POD["pod client<br/>kubelet, kubeadm"] -->|"lima-ns-cluster-lb.local:6443"| DNS["CoreDNS<br/>rewrite regex"]
+    POD["pod client<br/>kubelet, bootstrap provider"] -->|"lima-ns-cluster-lb.local:6443"| DNS["CoreDNS<br/>rewrite regex"]
     DNS --> SVC["headless Service<br/>cali-system"]
     SVC --> SLICE["EndpointSlice<br/>one address: the LB lease"]
     SLICE --> LB["LB VM (HAProxy)<br/>leased address"]
@@ -256,7 +253,7 @@ rewrite name regex ^lima-(.*)\.local\.?$ lima-{1}.cali-system.svc.cluster.local.
 So `lima-default-quick-start-lb.local` rewrites to the Service, and
 CoreDNS answers from the EndpointSlice — the LB VM's leased address.
 The endpoint is the load balancer's own guest DNS name, so it matches
-the kubeadm SANs (see [Guest DNS](#guest-dns)). Service and
+the control plane certificates' SANs (see [Guest DNS](#guest-dns)). Service and
 EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed. The rewrite rule goes with
 the Corefile it was patched into.
 
