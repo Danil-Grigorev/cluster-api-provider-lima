@@ -140,28 +140,6 @@ spec:
         ...
 ```
 
-Facts the excerpt leaves out:
-
-- `base` extends `template:fedora-45`; no `vmType` is set, so instances
-  use the host default.
-- `paramMappings` resolves `kubernetesVersion` from the control-plane
-  contract object; the provisioning script trims it to the minor version
-  (`v1.37.4` → `v1.37`) because the pkgs.k8s.io repos are keyed by minor
-  version only.
-- The first provision script loads the kernel modules, sets the sysctls,
-  disables swap (Fedora enables zram by default), installs kubelet and
-  kubeadm from the pkgs.k8s.io rpm repo, and enables kubelet without
-  starting it.
-- The second script writes the containerd drop-in at
-  `/etc/containerd/conf.d/k8s.toml`: systemd cgroup driver, sandbox image
-  taken from `kubeadm config images list`, then restarts containerd.
-- Both scripts derive from Lima's `templates/k8s.yaml` with the
-  standalone cluster setup removed; the CAPI KubeadmConfig bootstrap
-  provisions `kubeadm init/join` itself.
-- The `probes` section gates instance start on kubeadm installed,
-  containerd running, and kubelet enabled; each probe's hint points at
-  `/var/log/cloud-init-output.log` in the guest.
-
 ## KubeadmControlPlaneTemplate: control-plane bootstrap
 
 ```yaml
