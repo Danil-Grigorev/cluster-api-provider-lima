@@ -39,7 +39,7 @@ make run                  # run against ~/.kube/config
 
 The dev kind cluster bind-mounts the socket directory under the same path ([deploy/kind-config.yaml](deploy/kind-config.yaml), [config/manager/manager.yaml](config/manager/manager.yaml)).
 
-`make e2e` provisions the example cluster, scales and deletes it, checking the host is left clean. Failures produce a crust-gather archive in an OCI registry — see [test/helpers/README.md](test/helpers/README.md).
+`make e2e` provisions the example cluster, scales and deletes it, checking the host is left clean. Failures produce a crust-gather archive in an OCI registry, see [E2E debugging](docs/book/src/03_developer/01_e2e_debugging.md).
 
 Other targets:
 
