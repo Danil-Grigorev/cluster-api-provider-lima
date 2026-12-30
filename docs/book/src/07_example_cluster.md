@@ -257,15 +257,6 @@ all machines ready, the workload API reachable from the host over the
 1 → 3 → 1, and deletion leaving the host clean
 ([test/e2e/e2e_test.go](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/test/e2e/e2e_test.go)).
 
-## Other examples
-
-- `examples/limavmtemplate.yaml`: a minimal guest template: base
-  `template:ubuntu-24.04`, `vmType: vz`, 4 CPUs, 8 GiB memory, and a
-  writable mount of `~/.lima`.
-- `examples/limamachine.yaml`: a bare `LimaMachine` with `image: default`
-  and explicit resources (2 CPUs, 4Gi memory, 10Gi disk); no
-  `LimaVMTemplate` involved.
-
 Related: [VM templates](06_vm_templates.md),
 [Networking](05_networking.md),
 [Developer guide](04_developer.md).
