@@ -39,18 +39,7 @@ The single integration point is a Unix socket at the fixed path `/tmp/lima-agent
 
 ## The contract
 
-`cloud/limactl.Client` is the seam everything is built around:
-
-```go
-type Client interface {
-    GetStatus(ctx, name) (*InstanceStatus, error)
-    Start(ctx, name, req StartRequest) error
-    Prepare(ctx, name, req StartRequest) error
-    Delete(ctx, name) error
-    WriteLBConfig(ctx, name, config string) error
-    HostDefaults(ctx) (*HostDefaults, error)
-}
-```
+`cloud/limactl.Client` (see `cloud/limactl/limactl.go`) is the seam everything is built around: `GetStatus`, `Start`, `Prepare`, `Delete`, `WriteLBConfig`, and `HostDefaults`.
 
 - The reconcilers depend only on this interface; they never invoke `limactl`. The adapter is the sole production implementation; tests use fakes.
 - Instance data is upstream's `limatype.Instance`, what `limactl list --json` marshals.
