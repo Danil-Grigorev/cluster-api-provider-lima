@@ -80,7 +80,7 @@ The quickstart example wires `kubernetesVersion: controlPlane.spec.version` so t
 The `LimaVMTemplate` controller caches the template's base images on the host
 before any machine uses it, through a throwaway instance that is deleted
 without booting. The reconciler mechanics and the `Ready` condition live in
-[Controllers](04_controllers.md#limavmtemplate).
+[LimaVMTemplate controller](../04_internals/01_limavmtemplate.md).
 
 ## From template to instance
 

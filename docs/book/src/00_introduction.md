@@ -20,5 +20,5 @@ Related chapters: [Prerequisites](01_getting_started/01_prerequisites.md),
 [Developer guide](03_developer/index.md),
 [Networking](02_concepts/02_networking.md),
 [VM templates](02_concepts/03_vm_templates.md),
-[Controllers](02_concepts/04_controllers.md),
+[Internals](04_internals/00.md),
 [Example cluster](02_concepts/05_example_cluster.md).
