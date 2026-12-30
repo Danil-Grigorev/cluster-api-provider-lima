@@ -55,7 +55,9 @@ type Client interface {
 ```
 
 - The reconcilers depend only on this interface; they never invoke `limactl`. The adapter is the sole production implementation; tests use fakes.
-- Instance data is upstream's `limatype.Instance` — what `limactl list --json` marshals. The agent reads instances in-process via Lima's `pkg/store`; broken instances report their errors in `Instance.Errors`.
+- Instance data is upstream's `limatype.Instance` — what `limactl list --json` marshals.
+  - The agent reads instances in-process via Lima's `pkg/store`.
+  - Broken instances report their errors in `Instance.Errors`.
 - Agent and adapter share the wire types (`StartRequest`, `InstanceStatus`) from `cloud/limactl`.
 - `Prepare` creates an instance from the template, fills the host download cache, then deletes it without booting (`limavmtemplate_controller`).
 - There is deliberately no local/exec implementation: two implementations drift in semantics, and the controller must not depend on how it was deployed.
@@ -64,7 +66,10 @@ type Client interface {
 
 1. CAPI core creates a `LimaMachine` from a `LimaMachineTemplate`.
 2. `LimaMachineReconciler` resolves the template (including `vmType`) into YAML and calls `Lima.Start(ctx, name, StartRequest{...})`.
-3. The adapter `POST /v1/instances/{name}/start`; the agent launches `limactl start ...` asynchronously and returns `202` plus an `Operation`. One operation per instance; conflicts get `409` → `ErrBusy`; delete preempts.
+3. The adapter `POST /v1/instances/{name}/start`; the agent launches `limactl start ...` asynchronously and returns `202` plus an `Operation`.
+   1. One operation per instance.
+   2. Conflicts get `409` → `ErrBusy`.
+   3. Delete preempts.
 4. The reconciler requeues and polls `GetStatus` until `Running` or the operation fails.
 5. The reconciler sets `status.providerID` to `lima://<instance-name>`; a finalizer guards deletion.
 

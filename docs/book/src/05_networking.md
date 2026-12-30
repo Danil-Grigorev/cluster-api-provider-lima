@@ -20,11 +20,11 @@ Two kinds of instance get networks, with different sets:
 - **LimaMachine** (every workload node) joins only `user-v2`
   (`controllers/limamachine_controller.go`, `createInstance`).
 - **LimaCluster's load balancer** joins `user-v2` plus one host-dependent
-  network (`controllers/limacluster_controller.go`, `lbNetworks`): the
-  effective VM type is `spec.vmType` or, when unset, the host default
-  reported by the agent as `InstanceStatus.HostVMType`. For `qemu` the
-  `shared` managed network is added; for `vz` the `vzNAT` network is
-  added instead.
+  network (`controllers/limacluster_controller.go`, `lbNetworks`):
+  - The effective VM type is `spec.vmType` or, when unset, the host
+    default reported by the agent as `InstanceStatus.HostVMType`.
+  - For `qemu` the `shared` managed network is added.
+  - For `vz` the `vzNAT` network is added instead.
 
 The names live in `cloud/limactl/limactl.go`: `UserV2NetworkName`
 (`user-v2`, Lima's built-in rootless network), `SharedNetworkName`
@@ -36,8 +36,10 @@ The names live in `cloud/limactl/limactl.go`: `UserV2NetworkName`
   gvisor-tap-vsock, per user, with no privileged helper.
 - `shared` (and the other privileged managed networks) are defined in
   `~/.lima/_config/networks.yaml` and need a privileged helper component:
-  `socket_vmnet` on macOS or `lima-privileged-net` on Linux. Installing
-  those is a host prerequisite — see [Prerequisites](01_prerequisites.md).
+  - `socket_vmnet` on macOS
+  - `lima-privileged-net` on Linux
+
+  Installing those is a host prerequisite — see [Prerequisites](01_prerequisites.md).
 - `vzNAT` needs nothing: macOS provides DHCP for vz VMs on its own.
 
 ### Address leases
@@ -69,9 +71,10 @@ the `LimaCluster` (`controllers/limacluster_controller.go`):
 - Base template `template:_images/ubuntu-lts`, 5 GiB disk
   (`lbDiskGiB`), one mount of the host config directory
   (`lbTemplateYAML`).
-- Created with `Flavor: FlavorLB` (`cloud/limactl/api.go`): the agent
-  appends `cmd/limactl-agent/scripts/lb-provision.sh`, which installs
-  HAProxy in the guest and wires its config to the mounted directory.
+- Created with `Flavor: FlavorLB` (`cloud/limactl/api.go`):
+  - The agent appends `cmd/limactl-agent/scripts/lb-provision.sh`.
+  - The script installs HAProxy in the guest and wires its config to
+    the mounted directory.
 
 The controller renders the HAProxy config from the control-plane
 machines' internal IPs (`lbConfig` / `renderHaproxyConfig`; the template
@@ -111,8 +114,9 @@ Three pieces make that name work inside the guests:
 3. `cloud/limactl/scripts/dns-provision.sh` — embedded as
    `DNSProvision()` (`cloud/limactl/dns.go`) and appended to every
    instance's provisioning — points `resolvectl` at the interface DNS for
-   `~local`, so `.local` lookups go through the instance DNS instead of
-   mDNS multicast, which does not cross VMs.
+   `~local`:
+   - `.local` lookups go through the instance DNS
+   - mDNS multicast is not used; it does not cross VMs.
 
 This matters for kubeadm: CAPI passes the cluster's
 `spec.controlPlaneEndpoint` to kubeadm, whose certificates cover that

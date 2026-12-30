@@ -43,13 +43,16 @@ uses it:
 1. It derives a throwaway instance name, `<namespace>-<name>-cache`.
 2. It renders the declarative template to Lima YAML
    (`marshalLimaTemplate`) and calls `Lima.Prepare`.
-3. The agent's `prepare` operation (`cmd/limactl-agent/main.go`) creates
-   the instance from the template, runs Lima's `instance.Prepare` — which
-   downloads the base images into the host-side cache — and then deletes
-   the instance without booting it.
-4. On success the template's `Ready` condition becomes `True` with reason
-   `Cached`; while in flight it reports `Preparing`, and failures report
-   `OperationFailed` (reasons in `api/v1alpha1/limavmtemplate_types.go`).
+3. The agent's `prepare` operation (`cmd/limactl-agent/main.go`):
+   1. Creates the instance from the template.
+   2. Runs Lima's `instance.Prepare`, which downloads the base images
+      into the host-side cache.
+   3. Deletes the instance without booting it.
+4. The template's `Ready` condition reports the outcome:
+   - Success: `True` with reason `Cached`.
+   - In flight: `Preparing`.
+   - Failure: `OperationFailed` (reasons in
+     `api/v1alpha1/limavmtemplate_types.go`).
 
 `LimaMachineReconciler` refuses to start machines whose referenced
 template is not `Ready` yet, reporting `TemplateNotCached`
@@ -60,9 +63,10 @@ template is not `Ready` yet, reporting `TemplateNotCached`
 When a `LimaMachine` is created, its reconciler resolves everything into
 one `StartRequest`:
 
-- `spec.templateRef` points at a `LimaVMTemplate`; the machine's
-  `spec.image` (a template locator, default `default`) is the fallback
-  when there is no reference. The two are mutually exclusive.
+- `spec.templateRef` points at a `LimaVMTemplate`.
+  - The machine's `spec.image` (a template locator, default `default`)
+    is the fallback when there is no reference.
+  - The two are mutually exclusive.
 - `resolveTemplate` fetches the `LimaVMTemplate`, resolves its
   `paramMappings` against the cluster, and renders the result with
   `marshalLimaTemplate` into `StartRequest.TemplateYAML`.
@@ -70,9 +74,10 @@ one `StartRequest`:
   with Lima-template defaults (`quantityToGiB` converts to GiB; zero
   means "use the template default").
 - Bootstrap data is packaged as `data` provisions (`BuildSeedfromProvisions`,
-  `cloud/limactl/seedfrom.go`): the cloud-config document is written to
-  `/etc/lima-cai/user-cloud-config.yaml` alongside an apply script.
-  Ignition is rejected (`ValidateBootstrapFormat`).
+  `cloud/limactl/seedfrom.go`):
+  - The cloud-config document is written to
+    `/etc/lima-cai/user-cloud-config.yaml` alongside an apply script.
+  - Ignition is rejected (`ValidateBootstrapFormat`).
 - The guest DNS provision is appended (`limactl.DNSProvision()`).
 
 `marshalLimaTemplate` (`controllers/limamachine_controller.go`) maps the
@@ -110,10 +115,11 @@ topology declares.
 (`controllers/limamachinetemplate_controller.go`) derives the template's
 status from its spec and the referenced `LimaVMTemplate`:
 
-- `status.capacity`: cpus and memory resolved in order
-  `LimaMachineTemplate.spec.template.spec.resources` →
-  `LimaVMTemplate.spec.template` → host defaults from the agent
-  (`GET /v1/host`: min(host CPUs, 4), min(half host memory, 4 GiB)).
+- `status.capacity`: cpus and memory, resolved in order:
+  1. `LimaMachineTemplate.spec.template.spec.resources`
+  2. `LimaVMTemplate.spec.template`
+  3. Host defaults from the agent (`GET /v1/host`: min(host CPUs, 4),
+     min(half host memory, 4 GiB)).
 - `status.nodeInfo`: architecture from `LimaVMTemplate.spec.template.arch`
   or the host arch, operating system always `linux`.
 
