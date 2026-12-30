@@ -74,13 +74,6 @@ rm etc_sudoers.d_lima
 
 Use the latest [release tag](https://github.com/lima-vm/socket_vmnet/releases) in place of `v1.2.2`.
 
-The networks are defined in `~/.lima/_config/networks.yaml`. Lima
-creates it with defaults on first use (`socketVMNet` pointing at
-`/opt/socket_vmnet/bin/socket_vmnet`, `varRun` and `sudoers` paths,
-and `group: admin`). Non-admin users must set `group` to a group
-they belong to, and re-run `limactl sudoers` whenever the file
-changes, or Lima refuses to start the networks.
-
 #### Linux: lima-privileged-net
 
 The same shared/host/bridged networks are provided by
