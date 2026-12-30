@@ -207,12 +207,6 @@ kind: Service
 metadata:
   name: lima-default-quick-start-lb
   namespace: cali-system
-  ownerReferences:
-    - apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
-      kind: LimaCluster
-      name: quick-start
-      uid: 9b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e
-      controller: true
 spec:
   clusterIP: None
   ports:
@@ -226,12 +220,6 @@ kind: EndpointSlice
 metadata:
   name: lima-default-quick-start-lb
   namespace: cali-system
-  ownerReferences:
-    - apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
-      kind: LimaCluster
-      name: quick-start
-      uid: 9b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e
-      controller: true
   labels:
     kubernetes.io/service-name: lima-default-quick-start-lb
 addressType: IPv4
