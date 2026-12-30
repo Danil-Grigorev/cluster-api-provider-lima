@@ -15,7 +15,9 @@ flowchart TD
     I --> J["Publish endpoint :6443"]
 ```
 
-The finalizer `limacluster.infrastructure.cluster.x-k8s.io` guards deletion of the LB instance itself. The Service and EndpointSlice carry controller owner references on the `LimaCluster`, so Kubernetes garbage collection cascades their removal — no explicit deletion is needed. The CoreDNS rewrite rule stays in the ConfigMap after deletion. Without the cluster label, deletion drops the finalizer immediately.
+The finalizer `limacluster.infrastructure.cluster.x-k8s.io` guards deletion of the LB instance itself. The Service and EndpointSlice carry controller owner references on the `LimaCluster`, so Kubernetes garbage collection cascades their removal — no explicit deletion is needed. Without the cluster label, deletion drops the finalizer immediately.
+
+> **Note:** The CoreDNS rewrite rule stays in the ConfigMap after the `LimaCluster` is deleted.
 
 ```mermaid
 flowchart LR

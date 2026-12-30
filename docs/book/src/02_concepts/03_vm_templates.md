@@ -55,7 +55,9 @@ Supported locator forms:
 | Remote URL | `https://example.com/t.yaml` | Lima CLI help, no dedicated page |
 | GitHub repo | `github:lima-vm/lima/templates/fedora` | [GitHub template URLs](https://lima-vm.io/docs/templates/github/) |
 
-The `github:` scheme is experimental and requires Lima >= 2.0. Custom URL schemes can be added with `limactl-url-*` plugins ([URL handler plugins](https://lima-vm.io/docs/config/plugin/url/)).
+> **Warning:** The `github:` scheme is experimental and requires Lima >= 2.0.
+
+Custom URL schemes can be added with `limactl-url-*` plugins ([URL handler plugins](https://lima-vm.io/docs/config/plugin/url/)).
 
 ## Param mappings
 
@@ -66,7 +68,7 @@ Supported sources (the part before the first dot):
 - `cluster`: the owning `Cluster` object, e.g. `cluster.spec.topology`
 - `controlPlane`: the control plane object from `spec.controlPlaneRef`, e.g. `controlPlane.spec.version`
 
-Unresolvable paths are skipped silently. Empty values stay unset.
+> **Note:** Unresolvable paths are skipped without error. Empty values stay unset.
 
 ```yaml
 paramMappings:

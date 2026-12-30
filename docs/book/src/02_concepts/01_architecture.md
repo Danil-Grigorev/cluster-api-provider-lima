@@ -81,7 +81,9 @@ flowchart LR
     POD["manager pod"] --> M["hostPath /tmp/lima-agent"] --> AGENT["limactl-agent"] --> L["limactl"] --> VM["VM"]
 ```
 
-`make deploy` automates the loop: kind cluster → build/load image → start agent → apply manager. The agent runs as the normal user (Lima refuses root). On the host the manager uses the identical socket path. `make run` starts the agent if needed.
+`make deploy` automates the loop: kind cluster → build/load image → start agent → apply manager. On the host the manager uses the identical socket path. `make run` starts the agent if needed.
+
+> **Warning:** The agent runs as the normal user. Lima refuses root.
 
 ## Security model
 
