@@ -12,22 +12,7 @@ sequenceDiagram
     R->>L: GetStatus(<ns>-<name>-cache)
     L->>A: GET instance status
     A-->>L: operation state
-    alt busy
-        R->>R: Ready=False Preparing
-        R->>R: requeue 5s
-    else failed
-        R->>R: Ready=False OperationFailed
-        R->>R: reissue Prepare
-    else cached
-        R->>R: Ready=True Cached
-    else absent
-        R->>R: render template YAML
-        R->>L: Prepare(name, YAML)
-        L->>A: POST prepare
-        R->>R: Ready=False Preparing
-        R->>R: requeue 5s
-    end
-    R->>R: patch Ready condition
+    L->>A: POST prepare
 ```
 
 The throwaway instance is named `<namespace>-<name>-cache`. The agent builds it from the template, downloads the base images, then deletes it without booting.
