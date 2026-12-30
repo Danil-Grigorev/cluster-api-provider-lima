@@ -10,13 +10,21 @@ OUTPUT_PATH=${2}
 # Ensure the output folder exists
 mkdir -p "${OUTPUT_PATH}"
 
-# Install cargo
+# Install cargo pinned to a toolchain the mdbook preprocessors build with
+RUST_TOOLCHAIN=1.98.0
+
 if ! command -v cargo >/dev/null 2>&1; then
-  curl https://sh.rustup.rs -sSf | sh -s -- -y
+  curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain "$RUST_TOOLCHAIN"
 fi
 . "$HOME/.cargo/env"
 
+CARGO=(cargo)
+if command -v rustup >/dev/null 2>&1; then
+  rustup toolchain install "$RUST_TOOLCHAIN"
+  CARGO=(cargo "+$RUST_TOOLCHAIN")
+fi
+
 # Install mdbook and preprocessors
-cargo install mdbook --version "$VERSION" --root "$OUTPUT_PATH"
-cargo install mdbook-fs-summary --version "=0.2.1" --root "$OUTPUT_PATH"
-cargo install mdbook-toc --version "=0.14.2" --root "$OUTPUT_PATH"
+"${CARGO[@]}" install mdbook --version "$VERSION" --root "$OUTPUT_PATH"
+"${CARGO[@]}" install mdbook-fs-summary --version "=0.2.1" --root "$OUTPUT_PATH"
+"${CARGO[@]}" install mdbook-toc --version "=0.14.2" --root "$OUTPUT_PATH"
