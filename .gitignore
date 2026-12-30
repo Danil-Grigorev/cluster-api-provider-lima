@@ -46,3 +46,6 @@ test/logs/
 
 # Root-level build artifact
 /lima-agent
+
+# Generated mdbook output
+/docs/book/book/

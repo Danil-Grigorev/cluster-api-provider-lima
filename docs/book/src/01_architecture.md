@@ -1,5 +1,9 @@
 # Architecture
 
+[[_TOC_]]
+
+> Note: the Mermaid diagrams below are shown as source code; mdbook does not render them in HTML yet.
+
 ## Overview
 
 `cluster-api-provider-lima` (CALI) is a Cluster API infrastructure provider that provisions [Lima](https://lima-vm.io) virtual machines.
