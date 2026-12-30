@@ -141,6 +141,48 @@ This matters for kubeadm: CAPI passes the cluster's
 endpoint's hostname. Because the endpoint is the load balancer's own
 guest DNS name, kubelets resolve and validate it against the SANs.
 
+## Reaching the cluster from the host
+
+The published endpoint is the load balancer's mDNS name, and the
+workload kubeconfig uses it as its server address, so clients on the
+host resolve `lima-<namespace>-<cluster>-lb.local` as well. That
+resolution goes through the host's mDNS resolver, not the guest-side
+pieces above:
+
+1. The guest advertises its hostname over mDNS; Lima turns on
+   `systemd-resolved`'s mDNS inside every guest for this.
+2. The host resolver answers `*.local`:
+   - macOS: `mDNSResponder` is built in; nothing to do.
+   - Linux: no mDNS daemon by default; install one (see below).
+
+```mermaid
+flowchart LR
+    HOST["host client<br/>kubectl"] -->|"lima-ns-cluster-lb.local"| RES["mDNS resolver<br/>mDNSResponder (macOS)<br/>Avahi / systemd-resolved (Linux)"]
+    RES --> LB["LB VM<br/>HAProxy"]
+    LB -->|":6443"| CP["control-plane VMs"]
+```
+
+The host sees the advertisement on the `vzNAT` and `shared` networks;
+`user-v2` carries no mDNS multicast, which is why guest-to-guest
+lookups go through the interface DNS instead.
+
+### Linux: install an mDNS resolver
+
+```sh
+# Debian / Ubuntu
+sudo apt install avahi-daemon
+
+# RHEL / Fedora
+sudo dnf install avahi-daemon
+```
+
+`systemd-resolved` with mDNS enabled works instead: set
+`MulticastDNS=yes` under `[Resolve]` in
+`/etc/systemd/resolved.conf` and restart the service.
+
+Inside pods none of this is needed: they resolve the endpoint through
+the CoreDNS rewrite below, which never touches host mDNS.
+
 ## In-cluster resolution: Service, EndpointSlice, CoreDNS rewrite
 
 In-cluster clients resolve the endpoint through objects the
