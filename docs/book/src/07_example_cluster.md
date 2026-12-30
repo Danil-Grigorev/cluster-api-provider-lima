@@ -85,11 +85,11 @@ spec:
         replicas: 1
 ```
 
-- Pod CIDR `10.244.0.0/16`, service CIDR `10.128.0.0/12`; kindnet's
+- Pod CIDR `10.244.0.0/16`, service CIDR `10.128.0.0/12`. kindnet's
   `POD_SUBNET` matches the pod CIDR.
 - The `cni: quick-start-crs-0` label selects this cluster for the
   [ClusterResourceSet](#clusterresourceset-cni-via-configmap) below.
-- Kubernetes version `v1.37.4`; the guest templates resolve it through
+- Kubernetes version `v1.37.4`. The guest templates resolve it through
   [param mappings](06_vm_templates.md#param-mappings).
 
 ## LimaClusterTemplate: load balancer defaults
@@ -109,11 +109,11 @@ The spec is empty: `vmType` unset means the host default VM type (see
 [Networking](05_networking.md#managed-networks)), and the load balancer
 VM gets Lima's defaults. The reconciler still creates the
 `<namespace>-<cluster>-lb` HAProxy VM and publishes the control plane
-endpoint; see [Networking](05_networking.md#the-load-balancer-vm).
+endpoint. See [Networking](05_networking.md#the-load-balancer-vm).
 
 ## LimaVMTemplate: the guest definition
 
-Excerpt; the full scripts live in `examples/cluster.yaml`:
+Excerpt. The full scripts live in `examples/cluster.yaml`:
 
 ```yaml
 apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
@@ -159,7 +159,7 @@ spec:
         - echo "Hello, from Lima!"
 ```
 
-The node label marks control-plane nodes ingress-ready; the
+The node label marks control-plane nodes ingress-ready. The
 pre-kubeadm command is a smoke-test print.
 
 ## LimaMachineTemplate: per-role sizing
@@ -202,7 +202,7 @@ spec:
       format: cloud-config
 ```
 
-The single field is `format: cloud-config`; CAPI fills in the join
+The single field is `format: cloud-config`. CAPI fills in the join
 configuration.
 
 ## ClusterResourceSet: CNI via ConfigMap
@@ -233,7 +233,7 @@ is `10.244.0.0/16`, matching the Cluster's pod CIDR.
 ## Apply
 
 Requirements: a management cluster with CALI installed
-([Installation](03_installation.md)). The file applies CRs only; the CRDs
+([Installation](03_installation.md)). The file applies CRs only. The CRDs
 come from the CAPI operator and the provider bundle.
 
 ```sh

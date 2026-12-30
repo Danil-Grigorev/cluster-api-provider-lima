@@ -30,11 +30,11 @@ pre-cached, and substituted into real instances.
 - `containerd`
 - `probes`
 
-Everything is optional except `location` on a mount; unset fields fall through to Lima's own defaults.
+Everything is optional except `location` on a mount. Unset fields fall through to Lima's own defaults.
 
 ## Base template locators
 
-`base` entries are Lima template locators. CALI passes them through to Lima unchanged; the `LimaVMTemplate` controller pre-caches them on the host through a throwaway instance, and `LimaMachine` renders the final YAML for `limactl start`.
+`base` entries are Lima template locators. CALI passes them through to Lima unchanged. The `LimaVMTemplate` controller pre-caches them on the host through a throwaway instance, and `LimaMachine` renders the final YAML for `limactl start`.
 
 ```mermaid
 flowchart LR
@@ -61,14 +61,14 @@ The `github:` scheme is experimental and requires Lima >= 2.0. Custom URL scheme
 
 ## Param mappings
 
-`spec.paramMappings` maps a Lima template param name to a path in a contract object. Resolved values become Lima template params; any string in the rendered template can reference them with Lima's `{{ .Param.<name> }}` syntax.
+`spec.paramMappings` maps a Lima template param name to a path in a contract object. Resolved values become Lima template params. Any string in the rendered template can reference them with Lima's `{{ .Param.<name> }}` syntax.
 
 Supported sources (the part before the first dot):
 
 - `cluster`: the owning `Cluster` object, e.g. `cluster.spec.topology`
 - `controlPlane`: the control plane object from `spec.controlPlaneRef`, e.g. `controlPlane.spec.version`
 
-Unresolvable paths are skipped silently; empty values stay unset.
+Unresolvable paths are skipped silently. Empty values stay unset.
 
 ```yaml
 paramMappings:
@@ -103,9 +103,9 @@ one instance configuration:
   the result is rendered into Lima YAML with Lima's own marshaller, so
   `vmType`, `arch`, probes and everything else reach Lima unchanged,
   exactly as written in the CR.
-- `spec.resources` (cpus/memory/disk) override the rendered values;
-  unset fields keep the template or Lima defaults.
-- Bootstrap data is packaged for the guest; Ignition is not supported.
+- `spec.resources` (cpus/memory/disk) override the rendered values.
+  Unset fields keep the template or Lima defaults.
+- Bootstrap data is packaged for the guest. Ignition is not supported.
 - The machine's networks and the guest DNS alias are added (see
   [Networking](05_networking.md)).
 
@@ -133,12 +133,12 @@ referenced `LimaVMTemplate`:
 - `status.nodeInfo`: architecture from `LimaVMTemplate.spec.template.arch`
   or the host arch, operating system always `linux`.
 
-CAPI uses these for topology-aware decisions; the actual instance still
+CAPI uses these for topology-aware decisions. The actual instance still
 gets its resources from the `LimaMachine` at creation time.
 
 ## Walkthrough: the quickstart examples
 
-`examples/cluster.yaml` is a complete CAPI topology; the object-by-object
+`examples/cluster.yaml` is a complete CAPI topology. The object-by-object
 walkthrough is in [example cluster](07_example_cluster.md).
 
 Related: [Networking](05_networking.md),

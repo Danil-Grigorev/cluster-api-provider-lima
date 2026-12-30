@@ -75,7 +75,7 @@ sudo install -o root etc_sudoers.d_lima /etc/sudoers.d/lima
 rm etc_sudoers.d_lima
 ```
 
-The networks are defined in `~/.lima/_config/networks.yaml`; Lima
+The networks are defined in `~/.lima/_config/networks.yaml`. Lima
 creates it with defaults on first use (`socketVMNet` pointing at
 `/opt/socket_vmnet/bin/socket_vmnet`, `varRun` and `sudoers` paths,
 and `group: admin`). Non-admin users must set `group` to a group
@@ -149,11 +149,11 @@ host resolve `lima-<namespace>-<cluster>-lb.local` as well. That
 resolution goes through the host's mDNS resolver, not the guest-side
 pieces above:
 
-1. The guest advertises its hostname over mDNS; Lima turns on
+1. The guest advertises its hostname over mDNS. Lima turns on
    `systemd-resolved`'s mDNS inside every guest for this.
 2. The host resolver answers `*.local`:
-   - macOS: `mDNSResponder` is built in; nothing to do.
-   - Linux: no mDNS daemon by default; install one (see below).
+   - macOS: `mDNSResponder` is built in. Nothing to do.
+   - Linux: no mDNS daemon by default. Install one (see below).
 
 ```mermaid
 flowchart LR
@@ -162,7 +162,7 @@ flowchart LR
     LB -->|":6443"| CP["control-plane VMs"]
 ```
 
-The host sees the advertisement on the `vzNAT` and `shared` networks;
+The host sees the advertisement on the `vzNAT` and `shared` networks.
 `user-v2` carries no mDNS multicast, which is why guest-to-guest
 lookups go through the interface DNS instead.
 
@@ -258,7 +258,7 @@ So `lima-default-quick-start-lb.local` rewrites to the Service, and
 CoreDNS answers from the EndpointSlice — the LB VM's leased address.
 The endpoint is the load balancer's own guest DNS name, so it matches
 the kubeadm SANs (see [Guest DNS](#guest-dns)). Service and
-EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed; the rewrite rule goes with
+EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed. The rewrite rule goes with
 the Corefile it was patched into.
 
 Related: [Prerequisites](01_prerequisites.md),

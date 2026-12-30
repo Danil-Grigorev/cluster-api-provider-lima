@@ -30,12 +30,12 @@ make run
 ```
 
 The manager requires a running limactl-agent and talks to it over the
-Unix socket described in [Architecture](02_architecture.md#overview);
-nothing to configure.
+Unix socket described in [Architecture](02_architecture.md#overview).
+Nothing to configure.
 
 The fast dev-loop test provisions [the example cluster](07_example_cluster.md)
 to the reachable state, scales it and deletes it, confirming the host is
-left clean; it fails fast with diagnostics and cleans up on any failure:
+left clean. It fails fast with diagnostics and cleans up on any failure:
 
 ```sh
 make e2e
@@ -72,4 +72,4 @@ make -C docs/book clean
 ```
 
 The mdbook toolchain is pinned and installed by `scripts/ci-install-mdbook.sh`
-into `tools/bin`; see [docs/book/README.md](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/docs/book/README.md).
+into `tools/bin`. See [docs/book/README.md](https://github.com/Danil-Grigorev/cluster-api-provider-lima/blob/main/docs/book/README.md).
