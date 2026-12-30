@@ -7,13 +7,14 @@ MDBOOK_INSTALL := $(realpath ../../scripts/ci-install-mdbook.sh)
 MDBOOK_VER := 0.4.52
 MDBOOK := $(TOOLS_BIN_DIR)/bin/mdbook
 MDBOOK_TOC := $(TOOLS_BIN_DIR)/bin/mdbook-toc
+MDBOOK_MERMAID := $(TOOLS_BIN_DIR)/bin/mdbook-mermaid
 FS_SUMMARY := $(TOOLS_BIN_DIR)/bin/mdbook-fs-summary
 
 export PATH := $(abspath $(TOOLS_BIN_DIR)/bin):$(PATH)
 
-BOOK_DEPS := $(MDBOOK) $(MDBOOK_TOC) $(FS_SUMMARY)
+BOOK_DEPS := $(MDBOOK) $(MDBOOK_TOC) $(MDBOOK_MERMAID) $(FS_SUMMARY)
 
-$(MDBOOK) $(MDBOOK_TOC) $(FS_SUMMARY):
+$(MDBOOK) $(MDBOOK_TOC) $(MDBOOK_MERMAID) $(FS_SUMMARY):
 	$(MDBOOK_INSTALL) $(MDBOOK_VER) $(TOOLS_BIN_DIR)
 
 .PHONY: serve

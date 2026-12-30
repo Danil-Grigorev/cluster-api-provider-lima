@@ -28,3 +28,4 @@ fi
 "${CARGO[@]}" install mdbook --version "$VERSION" --root "$OUTPUT_PATH"
 "${CARGO[@]}" install mdbook-fs-summary --version "=0.2.1" --root "$OUTPUT_PATH"
 "${CARGO[@]}" install mdbook-toc --version "=0.14.2" --root "$OUTPUT_PATH"
+"${CARGO[@]}" install mdbook-mermaid --version "=0.16.2" --root "$OUTPUT_PATH"

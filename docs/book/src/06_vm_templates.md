@@ -80,6 +80,20 @@ one `StartRequest`:
   - Ignition is rejected (`ValidateBootstrapFormat`).
 - The guest DNS provision is appended (`limactl.DNSProvision()`).
 
+```mermaid
+flowchart LR
+    subgraph VMTEMPLATE["LimaVMTemplate"]
+        SPEC["spec.template"]
+        PARAMS["spec.paramMappings"]
+    end
+    PARAMS --> RESOLVE["resolveTemplateParams<br/>cluster / controlPlane paths"]
+    SPEC --> MARSHAL["marshalLimaTemplate<br/>Lima marshaller, params embedded"]
+    RESOLVE --> MARSHAL
+    MARSHAL --> REQ["StartRequest.TemplateYAML"]
+    REQ --> YQ["agent createInstance<br/>yq overrides"]
+    YQ --> START["limactl start"]
+```
+
 `marshalLimaTemplate` (`controllers/limamachine_controller.go`) maps the
 declarative fields one-to-one onto `limatype.LimaYAML` and serialises with
 Lima's own `limayaml.Marshal`; `vmType`, `arch`, probes and everything

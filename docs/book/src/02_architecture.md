@@ -2,8 +2,6 @@
 
 [[_TOC_]]
 
-> Note: the Mermaid diagrams below are shown as source code; mdbook does not render them in HTML yet.
-
 ## Overview
 
 `cluster-api-provider-lima` (CALI) is a Cluster API infrastructure provider that provisions [Lima](https://lima-vm.io) virtual machines.
@@ -63,6 +61,26 @@ type Client interface {
 - There is no local/exec implementation: two implementations drift in semantics, and the controller must not depend on how it was deployed.
 
 ## Request flow (machine provisioning)
+
+```mermaid
+sequenceDiagram
+    participant REC as reconciler
+    participant ADP as adapter
+    participant AGENT as limactl-agent
+    participant LIMA as limactl
+
+    REC->>ADP: Start(name, StartRequest)
+    ADP->>AGENT: POST /v1/instances/{name}/start
+    AGENT-->>ADP: 202 + Operation
+    Note over AGENT,LIMA: limactl start runs detached
+    loop requeue until Running
+        REC->>ADP: GetStatus(name)
+        ADP->>AGENT: GET /v1/instances/{name}
+        AGENT-->>ADP: InstanceStatus
+        ADP-->>REC: status (409 conflict becomes ErrBusy)
+    end
+    REC->>REC: providerID, Ready=True
+```
 
 1. CAPI core creates a `LimaMachine` from a `LimaMachineTemplate`.
 2. `LimaMachineReconciler` resolves the template (including `vmType`) into YAML and calls `Lima.Start(ctx, name, StartRequest{...})`.

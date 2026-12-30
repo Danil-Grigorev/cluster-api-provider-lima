@@ -26,6 +26,23 @@ Two kinds of instance get networks, with different sets:
   - For `qemu` the `shared` managed network is added.
   - For `vz` the `vzNAT` network is added instead.
 
+```mermaid
+flowchart TB
+    subgraph INSTANCES["instances"]
+        M["LimaMachine VM"]
+        LB["<cluster>-lb VM"]
+    end
+    subgraph NETWORKS["host networks"]
+        UV["user-v2<br/>rootless, built in"]
+        SH["shared<br/>qemu only"]
+        VZ["vzNAT<br/>vz only"]
+    end
+    M --> UV
+    LB --> UV
+    LB --> SH
+    LB --> VZ
+```
+
 The names live in `cloud/limactl/limactl.go`: `UserV2NetworkName`
 (`user-v2`, Lima's built-in rootless network), `SharedNetworkName`
 (`shared`), `VZNATNetworkName` (`vzNAT`).
