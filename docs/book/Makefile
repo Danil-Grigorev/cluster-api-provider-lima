@@ -1,5 +1,5 @@
 # Directories.
-TOOLS_DIR := $(realpath ../../tools)
+TOOLS_DIR := $(abspath ../../tools)
 TOOLS_BIN_DIR := $(TOOLS_DIR)/bin
 MDBOOK_INSTALL := $(realpath ../../scripts/ci-install-mdbook.sh)
 
