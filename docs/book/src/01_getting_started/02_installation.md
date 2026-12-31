@@ -34,7 +34,7 @@ Install the host-side agent and apply the provider CR in two commands:
     kubectl get infrastructureprovider
     ```
 
-With the Cluster API Operator installed, the provider is then [managed from OCI](https://cluster-api-operator.sigs.k8s.io/topics/configuration/provider-spec-configuration). No clusterctl.
+With the Cluster API Operator installed, the provider is then [managed from OCI](https://cluster-api-operator.sigs.k8s.io/topics/configuration/air-gapped-environtment#using-oci-artifact). No clusterctl.
 
 Upgrade = bump `spec.version` in the applied CR.
 
