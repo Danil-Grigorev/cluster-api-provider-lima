@@ -25,13 +25,15 @@ flowchart TB
     end
     subgraph NETWORKS["host networks"]
         UV["user-v2<br/>rootless, built in"]
+        DEC{"vmType"}
         SH["shared<br/>qemu only"]
         VZ["vzNAT<br/>vz only"]
     end
     M --> UV
     LB --> UV
-    LB --> SH
-    LB --> VZ
+    LB --> DEC
+    DEC -->|qemu| SH
+    DEC -->|vz| VZ
 ```
 
 ### Where the networks come from
