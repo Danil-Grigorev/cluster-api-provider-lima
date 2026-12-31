@@ -4,10 +4,17 @@
 plane and one worker, each a Lima VM, with kindnet as the CNI. The file
 applies as-is to any management cluster with CALI installed.
 
-The file holds ten objects: a `ClusterClass`, a `Cluster`, a
-`LimaClusterTemplate`, a `LimaVMTemplate`, a `KubeadmControlPlaneTemplate`,
-two `LimaMachineTemplate`s, a `KubeadmConfigTemplate`, a
-`ClusterResourceSet` and its ConfigMap.
+The file holds ten objects:
+
+- `ClusterClass`
+- `Cluster`
+- `LimaClusterTemplate`
+- `LimaVMTemplate`
+- `KubeadmControlPlaneTemplate`
+- `LimaMachineTemplate` (two)
+- `KubeadmConfigTemplate`
+- `ClusterResourceSet`
+- its `ConfigMap`
 
 ## ClusterClass: wiring the templates
 

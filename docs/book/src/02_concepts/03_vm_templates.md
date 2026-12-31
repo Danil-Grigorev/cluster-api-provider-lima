@@ -84,8 +84,9 @@ one instance configuration:
   the result is rendered into Lima YAML with Lima's own marshaller, so
   `vmType`, `arch`, probes and everything else reach Lima unchanged,
   exactly as written in the CR.
-- `spec.resources` (cpus/memory/disk) override the rendered values.
-  Unset fields keep the template or Lima defaults.
+- Omitting `spec.resources` keeps the template values in effect.
+  Setting any field applies the CRD defaults for the others (memory 4Gi,
+  disk 10Gi), which override the template.
 - Bootstrap data is packaged for the guest. Ignition is not supported.
 - The machine's networks and the guest DNS alias are added (see
   [Networking](02_networking.md)).
