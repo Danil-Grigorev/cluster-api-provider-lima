@@ -95,6 +95,6 @@ Agent operations are asynchronous: VM lifecycle takes minutes. The agent tracks 
 Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
 [Installation](../01_getting_started/02_installation.md),
 [Networking](02_networking.md),
-[Install and autostart](06_install_and_autostart.md),
-[Internals](../04_internals/00.md),
+[Install and autostart](05_install_and_autostart.md),
+[Internals](../04_internals/index.md),
 [Developer guide](../03_developer/index.md).

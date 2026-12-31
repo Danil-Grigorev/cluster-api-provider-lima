@@ -121,8 +121,8 @@ gets its resources from the `LimaMachine` at creation time.
 ## Walkthrough: the quickstart examples
 
 `examples/cluster.yaml` is a complete CAPI topology. The object-by-object
-walkthrough is in [example cluster](05_example_cluster.md).
+walkthrough is in [example cluster](04_example_cluster.md).
 
 Related: [Networking](02_networking.md),
-[Example cluster](05_example_cluster.md),
+[Example cluster](04_example_cluster.md),
 [Installation](../01_getting_started/02_installation.md).

@@ -51,7 +51,7 @@ qemu VMs attach the managed `shared` network to the load balancer VM, and that n
 ## What needs no setup
 
 - **Guest DNS**: `.local` name resolution works in every instance out of the box. See [Networking → Guest DNS](../02_concepts/02_networking.md#guest-dns).
-- **Agent autostart**: `limactl-agent install` registers the agent with the host service manager. See [Install and autostart](../02_concepts/06_install_and_autostart.md).
+- **Agent autostart**: `limactl-agent install` registers the agent with the host service manager. See [Install and autostart](../02_concepts/05_install_and_autostart.md).
 - **The provider CR**: `limactl-agent install --provider` applies it for you. See [Installation](02_installation.md).
 
 Related: [Introduction](../00_introduction.md),
