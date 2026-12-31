@@ -1,0 +1,223 @@
+# Example cluster
+
+`examples/cluster.yaml` is a complete CAPI topology on CALI: one control plane and one worker, each a Lima VM, with kindnet as the CNI.
+
+Apply it after installing CALI and the CAPI operator with the kubeadm providers. The file contains ten objects:
+
+- `ClusterClass`.
+- `Cluster`.
+- `LimaClusterTemplate`.
+- `LimaVMTemplate`.
+- `KubeadmControlPlaneTemplate`.
+- `LimaMachineTemplate` (two).
+- `KubeadmConfigTemplate`.
+- `ClusterResourceSet`.
+- Its `ConfigMap`.
+
+## ClusterClass: wiring the templates
+
+`ClusterClass quick-start` names one template per role:
+
+```yaml
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: ClusterClass
+metadata:
+  name: quick-start
+  namespace: default
+spec:
+  controlPlane:
+    templateRef:
+      apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+      kind: KubeadmControlPlaneTemplate
+      name: quick-start-control-plane
+    machineInfrastructure:
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: LimaMachineTemplate
+        name: quick-start-control-plane
+  infrastructure:
+    templateRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+      kind: LimaClusterTemplate
+      name: quick-start
+  workers:
+    machineDeployments:
+    - class: worker
+      bootstrap:
+        templateRef:
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+          kind: KubeadmConfigTemplate
+          name: quick-start-worker
+      infrastructure:
+        templateRef:
+          apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+          kind: LimaMachineTemplate
+          name: quick-start-worker
+```
+
+## Cluster: topology and CIDRs
+
+`Cluster quick-start` selects the class and fixes the sizing:
+
+```yaml
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: quick-start
+  namespace: default
+  labels:
+    cni: quick-start-crs-0
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+      - 10.244.0.0/16
+    services:
+      cidrBlocks:
+      - 10.128.0.0/12
+  topology:
+    classRef:
+      name: quick-start
+    version: v1.37.4
+    controlPlane:
+      replicas: 1
+    workers:
+      machineDeployments:
+      - class: worker
+        name: md-0
+        replicas: 1
+```
+
+- Pod CIDR `10.244.0.0/16` and service CIDR `10.128.0.0/12`. kindnet's `POD_SUBNET` matches the pod CIDR.
+- The `cni: quick-start-crs-0` label selects this cluster for [ClusterResourceSet](#clusterresourceset-cni-via-configmap).
+- Kubernetes version `v1.37.4`. The guest templates resolve it through [param mappings](03_vm_templates.md#param-mappings).
+
+## LimaClusterTemplate: load balancer defaults
+
+```yaml
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: LimaClusterTemplate
+metadata:
+  name: quick-start
+  namespace: default
+spec:
+  template:
+    spec: {}
+```
+
+The empty spec uses the host default VM type and Lima's defaults. The `LimaCluster` reconciler creates the `<namespace>-<cluster>-lb` HAProxy VM and publishes the control plane endpoint. See [Networking: The load balancer VM](02_networking.md#the-load-balancer-vm).
+
+## LimaVMTemplate: the guest definition
+
+Excerpt. The full provisioning scripts are in `examples/cluster.yaml`:
+
+```yaml
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: LimaVMTemplate
+metadata:
+  name: quick-start-vm
+  namespace: default
+spec:
+  paramMappings:
+    kubernetesVersion: controlPlane.spec.version
+  template:
+    base:
+    - template:fedora-45
+    containerd:
+      system: true
+      user: false
+```
+
+## KubeadmControlPlaneTemplate: control-plane bootstrap
+
+```yaml
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlaneTemplate
+metadata:
+  name: quick-start-control-plane
+  namespace: default
+spec:
+  template:
+    spec:
+      kubeadmConfigSpec:
+        initConfiguration:
+          nodeRegistration:
+            kubeletExtraArgs:
+            - name: node-labels
+              value: ingress-ready=true
+        preKubeadmCommands:
+        - echo "Hello, from Lima!"
+```
+
+The node label marks control-plane nodes ingress-ready. The pre-kubeadm command is a smoke-test print.
+
+## LimaMachineTemplate: per-role sizing
+
+```yaml
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: LimaMachineTemplate
+metadata:
+  name: quick-start-control-plane
+  namespace: default
+spec:
+  template:
+    spec:
+      templateRef:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: LimaVMTemplate
+        name: quick-start-vm
+      resources:
+        cpus: 2
+        memory: 2Gi
+        disk: 20Gi
+```
+
+- Control plane: 2 CPUs, 2Gi memory, 20Gi disk.
+- Worker (`quick-start-worker`): 1 CPU, 1Gi memory, 10Gi disk.
+- Both reference the shared `LimaVMTemplate quick-start-vm` through `templateRef`.
+
+## KubeadmConfigTemplate: worker bootstrap
+
+```yaml
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: quick-start-worker
+  namespace: default
+spec:
+  template:
+    spec:
+      format: cloud-config
+```
+
+`format: cloud-config` is the only field. CAPI fills in the join configuration.
+
+## ClusterResourceSet: CNI via ConfigMap
+
+```yaml
+apiVersion: addons.cluster.x-k8s.io/v1beta2
+kind: ClusterResourceSet
+metadata:
+  name: quick-start-crs-0
+  namespace: default
+spec:
+  strategy: ApplyOnce
+  clusterSelector:
+    matchLabels:
+      cni: quick-start-crs-0
+  resources:
+    - name: cni-quick-start-crs-0
+      kind: ConfigMap
+```
+
+The ConfigMap carries `kindnet.yaml`: the kindnet DaemonSet, its ServiceAccount, ClusterRole, and ClusterRoleBinding. kindnet's `POD_SUBNET` is `10.244.0.0/16`, matching the Cluster's pod CIDR.
+
+## Apply
+
+Apply the topology and its ConfigMap after installing the [prerequisites](../01_getting_started/01_prerequisites.md):
+
+```sh
+kubectl apply -f examples/cluster.yaml
+```
+
+Instances get names prefixed with the namespace: `default-quick-start-*`, plus `default-quick-start-lb` for the load balancer.

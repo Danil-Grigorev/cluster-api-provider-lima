@@ -263,3 +263,17 @@ $(GOLANGCI_LINT): | $(TOOLS_BIN_DIR)
 	GOTOOLCHAIN=go$(GO_TOOLCHAIN_VER) GOBIN=$(TOOLS_BIN_DIR) go install -ldflags="-w" $(GOLANGCI_LINT_PKG)@$(GOLANGCI_LINT_VER); \
 	rm -rf $$TMP_DIR; \
 	mv $(TOOLS_BIN_DIR)/golangci-lint $(GOLANGCI_LINT)
+
+##@ Documentation
+
+.PHONY: docs-serve
+docs-serve: ## Serve the docs book locally (localhost:3000).
+	make -C docs/book serve
+
+.PHONY: docs-build
+docs-build: ## Build the docs book into docs/book/book.
+	make -C docs/book build
+
+.PHONY: docs-clean
+docs-clean: ## Remove the generated docs book output.
+	make -C docs/book clean
