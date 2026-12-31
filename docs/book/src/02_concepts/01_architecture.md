@@ -63,11 +63,74 @@ Machine provisioning walks the whole chain: a status check finds no instance, th
 
 ## Install and autostart
 
-`limactl-agent install` registers the agent with the host service manager and starts it. Both registrations are user services set to run at load.
-- macOS: launchd, job label `com.github.cluster-api-provider-lima.agent`, plist at `~/Library/LaunchAgents/`.
-- Linux: systemd user unit `limactl-agent` at `~/.config/systemd/user/`.
-Install stops and removes an existing registration before writing the new one. It resolves `limactl` and qemu from PATH and passes both to the unit.
-With `--provider`, install scaffolds the `InfrastructureProvider` CR into `--namespace` (default `cali-system`), creating the namespace when missing. `limactl-agent uninstall` stops and removes the registration.
+`limactl-agent install` registers the agent with the host service manager and starts it. Registration goes through kardianos/service with `UserService` and `RunAtLoad` set.
+- macOS: launchd user agent, label `com.github.cluster-api-provider-lima.agent`, plist at `~/Library/LaunchAgents/com.github.cluster-api-provider-lima.agent.plist`.
+- Linux: systemd user unit `limactl-agent` at `~/.config/systemd/user/limactl-agent.service`.
+The unit runs the binary resolved by `os.Executable` and receives `--limactl` and `--op-timeout` (default `15m0s`). Install resolves `limactl` and the qemu emulator for the host arch from PATH at install time and bakes both into the registration: limactl as the flag value, the qemu directory prepended to the unit PATH.
+The macOS plist renders like this, paths and args varying by host:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Disabled</key>
+	<false/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.github.cluster-api-provider-lima.agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/limactl-agent</string>
+		<string>--limactl</string>
+		<string>/opt/homebrew/bin/limactl</string>
+		<string>--op-timeout</string>
+		<string>15m0s</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>SessionCreate</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/Users/alice/com.github.cluster-api-provider-lima.agent.err.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/alice/com.github.cluster-api-provider-lima.agent.out.log</string>
+	</dict>
+</plist>
+```
+
+The Linux unit renders like this:
+
+```ini
+[Unit]
+Description=Host-side agent for cluster-api-provider-lima
+ConditionFileIsExecutable=/usr/local/bin/limactl-agent
+
+[Service]
+StartLimitInterval=5
+StartLimitBurst=10
+ExecStart=/usr/local/bin/limactl-agent "--limactl" "/usr/local/bin/limactl" "--op-timeout" "15m0s"
+Restart=always
+RestartSec=120
+EnvironmentFile=-/etc/sysconfig/limactl-agent
+
+Environment=PATH=/usr/bin:/usr/local/bin:/usr/bin:/bin
+[Install]
+WantedBy=multi-user.target
+```
+
+Install stops and removes an existing registration before writing the new one.
+
+`--provider` scaffolds the `InfrastructureProvider` CR into `--namespace` (default `cali-system`), creating the namespace when missing.
+
+`limactl-agent uninstall` stops, disables and removes the registration.
+
 Host package requirements (qemu, privileged network helpers) are listed in [Prerequisites](../01_getting_started/01_prerequisites.md).
 
 `vmType` flows into the instance via `StartRequest.TemplateYAML`, rendered by Lima's own marshaller in `marshalLimaTemplate`.
