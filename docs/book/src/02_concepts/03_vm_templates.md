@@ -20,7 +20,7 @@ Everything is optional except `location` on a mount. Unset fields fall through t
 
 ## Base template locators
 
-`base` entries are Lima template locators. CALI passes them through to Lima unchanged. The `LimaVMTemplate` controller pre-caches them on the host through a throwaway instance, and `LimaMachine` renders the final YAML for `limactl start`.
+`base` entries are Lima template locators. CALI passes them to Lima. The `LimaVMTemplate` controller pre-caches them on the host through a throwaway instance, and `LimaMachine` renders the final YAML for `limactl start`.
 
 ```mermaid
 flowchart LR
