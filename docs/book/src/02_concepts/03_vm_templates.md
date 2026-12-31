@@ -4,7 +4,7 @@ CALI has three template CRDs. `LimaMachineTemplate` and `LimaClusterTemplate` fo
 
 ## LimaVMTemplate
 
-`LimaVMTemplate.spec.template` is a `LimaTemplate`:
+`LimaVMTemplate.spec.template` is required and holds a `LimaTemplate`:
 
 - `base`: template locators to extend (see [Base template locators](#base-template-locators))
 - [`vmType`](https://lima-vm.io/docs/config/vmtype/): `qemu`/`vz` enum
@@ -16,7 +16,7 @@ CALI has three template CRDs. `LimaMachineTemplate` and `LimaClusterTemplate` fo
 - `containerd`
 - `probes`
 
-Everything is optional except `location` on a mount. Unset fields fall through to Lima's own defaults.
+Fields inside the template are optional. Unset fields fall through to Lima's own defaults. Mounts require `location`. Other mount fields are optional.
 
 ## Base template locators
 
@@ -24,14 +24,14 @@ Everything is optional except `location` on a mount. Unset fields fall through t
 
 ```mermaid
 flowchart LR
-    BUILTIN["template:default"] --> BASE
-    LOCAL["local file / file://"] --> BASE
-    REMOTE["https:// URL"] --> BASE
-    GITHUB["github: repo path"] --> BASE
-    BASE["LimaVMTemplate.spec.template.base"] --> CACHE["LimaVMTemplate controller<br/>pre-cache"]
-    BASE --> RENDER["LimaMachine controller<br/>render Lima YAML"]
-    CACHE --> HOST["host base image cache"]
-    RENDER --> START["limactl start"]
+    BUILTIN[template:default] --> BASE[base]
+    LOCAL[file] --> BASE
+    REMOTE[URL] --> BASE
+    GITHUB[github] --> BASE
+    BASE --> CACHE[pre-cache]
+    BASE --> RENDER[render]
+    CACHE --> HOST[host cache]
+    RENDER --> START[limactl start]
 ```
 
 Supported locator forms:
@@ -94,13 +94,13 @@ one instance configuration:
 ```mermaid
 flowchart LR
     subgraph VMTEMPLATE["LimaVMTemplate"]
-        SPEC["spec.template"]
-        PARAMS["spec.paramMappings"]
+        SPEC[spec.template]
+        PARAMS[spec.paramMappings]
     end
-    PARAMS --> RESOLVE["resolve params against<br/>cluster / controlPlane"]
-    SPEC --> MARSHAL["render Lima YAML"]
+    PARAMS --> RESOLVE[resolve]
+    SPEC --> MARSHAL[render]
     RESOLVE --> MARSHAL
-    MARSHAL --> START["limactl start"]
+    MARSHAL --> START[limactl start]
 ```
 
 ## LimaMachineTemplate: capacity and node info

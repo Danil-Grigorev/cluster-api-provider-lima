@@ -20,14 +20,14 @@ Lima instances attach to networks declared in their template's
 ```mermaid
 flowchart TB
     subgraph INSTANCES["instances"]
-        M["LimaMachine VM"]
-        LB["<cluster>-lb VM"]
+        M[LimaMachine]
+        LB[cluster-name-lb]
     end
     subgraph NETWORKS["host networks"]
-        UV["user-v2<br/>rootless, built in"]
-        DEC{"vmType"}
-        SH["shared<br/>qemu only"]
-        VZ["vzNAT<br/>vz only"]
+        UV[user-v2]
+        DEC{vmType}
+        SH[shared]
+        VZ[vzNAT]
     end
     M --> UV
     LB --> UV
@@ -67,7 +67,14 @@ curl -OSL "https://github.com/lima-vm/socket_vmnet/releases/download/${VERSION}/
 sudo tar Cxzvf / "${FILE}" opt/socket_vmnet
 ```
 
-Lima still needs the sudoers rules. `limactl sudoers` writes them to a local file. Review the file with `less`, then install it into `/etc/sudoers.d/lima` as root with `sudo install -o root`, and remove the local copy.
+Lima still needs the sudoers rules:
+
+```sh
+limactl sudoers > etc_sudoers.d_lima
+less etc_sudoers.d_lima  # verify that the file looks correct
+sudo install -o root -m 0440 etc_sudoers.d_lima /etc/sudoers.d/lima
+rm etc_sudoers.d_lima
+```
 
 #### Linux: lima-privileged-net
 
@@ -137,9 +144,9 @@ pieces above:
 
 ```mermaid
 flowchart LR
-    HOST["host client<br/>kubectl"] -->|"lima-ns-cluster-lb.local"| RES["mDNS resolver<br/>mDNSResponder (macOS)<br/>Avahi / systemd-resolved (Linux)"]
-    RES --> LB["LB VM<br/>HAProxy"]
-    LB -->|":6443"| CP["control-plane VMs"]
+    HOST[kubectl] -->|*.local| RES[mDNS resolver]
+    RES --> LB[HAProxy]
+    LB -->|:6443| CP[control plane]
 ```
 
 The host sees the advertisement on the `vzNAT` and `shared` networks.
@@ -170,14 +177,14 @@ inside the cluster without mDNS.
 
 ```mermaid
 flowchart TB
-    POD["pod client<br/>kubelet, bootstrap provider"] -->|"lima-ns-cluster-lb.local:6443"| DNS["CoreDNS<br/>rewrite regex"]
-    DNS --> SVC["headless Service<br/>cali-system"]
-    SVC --> SLICE["EndpointSlice<br/>one address: the LB lease"]
-    SLICE --> LB["LB VM (HAProxy)<br/>leased address"]
-    LB -->|":6443"| CP["control-plane VMs"]
-    REC["LimaCluster controller"] -.keeps in sync.-> SVC
-    REC -.keeps in sync.-> SLICE
-    REC -.patches Corefile.-> DNS
+    POD[pods] -->|"*.local:6443"| DNS[CoreDNS]
+    DNS --> SVC[headless Service]
+    SVC --> SLICE[EndpointSlice]
+    SLICE --> LB[HAProxy]
+    LB -->|":6443"| CP[control plane]
+    REC[LimaCluster controller] -.-> DNS
+    REC -.-> SVC
+    REC -.-> SLICE
 ```
 
 The headless Service and its EndpointSlice are named after the load

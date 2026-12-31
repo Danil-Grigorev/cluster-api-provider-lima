@@ -1,6 +1,6 @@
 # Installation
 
-Install the host-side agent and apply the provider CR in two commands:
+Install the host-side agent, apply the provider CR, and verify it:
 
 1. Install `limactl-agent` on the host:
 

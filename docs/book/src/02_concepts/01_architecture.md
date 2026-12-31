@@ -72,7 +72,10 @@ All topologies use the same manager and adapter. They differ only in how the pod
 
 ```mermaid
 flowchart LR
-    POD["manager pod"] --> M["hostPath /tmp/lima-agent"] --> AGENT["limactl-agent"] --> L["limactl"] --> VM["VM"]
+    POD[manager pod] --> SOCK["/tmp/lima-agent"]
+    SOCK --> AGENT[limactl-agent]
+    AGENT --> L[limactl]
+    L --> VM[VM]
 ```
 
 `make deploy` automates the loop: kind cluster → build/load image → start agent → apply manager. On the host the manager uses the identical socket path. `make run` starts the agent if needed.
