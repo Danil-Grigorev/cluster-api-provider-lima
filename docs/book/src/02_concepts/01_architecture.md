@@ -63,7 +63,12 @@ Machine provisioning walks the whole chain: a status check finds no instance, th
 
 ## Install and autostart
 
-`limactl-agent install` registers the daemon with the host service manager so it starts automatically. Host package requirements (qemu, privileged network helpers) are listed in [Prerequisites](../01_getting_started/01_prerequisites.md).
+`limactl-agent install` registers the agent with the host service manager and starts it. Both registrations are user services set to run at load.
+- macOS: launchd, job label `com.github.cluster-api-provider-lima.agent`, plist at `~/Library/LaunchAgents/`.
+- Linux: systemd user unit `limactl-agent` at `~/.config/systemd/user/`.
+Install stops and removes an existing registration before writing the new one. It resolves `limactl` and qemu from PATH and passes both to the unit.
+With `--provider`, install scaffolds the `InfrastructureProvider` CR into `--namespace` (default `cali-system`), creating the namespace when missing. `limactl-agent uninstall` stops and removes the registration.
+Host package requirements (qemu, privileged network helpers) are listed in [Prerequisites](../01_getting_started/01_prerequisites.md).
 
 `vmType` flows into the instance via `StartRequest.TemplateYAML`, rendered by Lima's own marshaller in `marshalLimaTemplate`.
 
