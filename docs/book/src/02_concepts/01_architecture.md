@@ -56,7 +56,6 @@ type Client interface {
   - Broken instances report their errors in `Instance.Errors`.
 - Agent and adapter share the wire types (`StartRequest`, `InstanceStatus`) from `cloud/limactl`.
 - `Prepare` creates an instance from the template, fills the host download cache, then deletes it without booting. See the [LimaVMTemplate controller](../04_internals/01_limavmtemplate.md).
-- There is no local/exec implementation: two implementations drift in semantics, and the controller must not depend on how it was deployed.
 
 ## Request flow
 
