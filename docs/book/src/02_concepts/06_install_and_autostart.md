@@ -2,13 +2,11 @@
 
 `limactl-agent install` registers the agent with the host service manager and starts it. Registration goes through kardianos/service with `UserService` and `RunAtLoad` set, so the agent runs at login and is kept alive.
 
-Install resolves the agent binary via `os.Executable` and resolves `limactl` and the qemu emulator for the host arch from PATH at install time, baking both into the registration: limactl as the flag value, the qemu directory prepended to the unit PATH. The registration runs the binary with `--limactl` and `--op-timeout` (default `15m0s`). Any existing registration is stopped and removed before the new one is written.
-
 Host package requirements (qemu, privileged network helpers) are listed in [Prerequisites](../01_getting_started/01_prerequisites.md).
 
 ## macOS
 
-The agent registers as a launchd user agent, label `com.github.cluster-api-provider-lima.agent`, plist at `~/Library/LaunchAgents/com.github.cluster-api-provider-lima.agent.plist`. The rendered plist, paths and args varying by host:
+The agent registers as a launchd user agent, label `com.github.cluster-api-provider-lima.agent`, plist at `~/Library/LaunchAgents/com.github.cluster-api-provider-lima.agent.plist`. This installs the following service, rendered with host-specific paths and args:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
