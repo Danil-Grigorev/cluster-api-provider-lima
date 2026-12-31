@@ -49,3 +49,7 @@ test/logs/
 
 # Generated mdbook output
 /docs/book/book/
+
+# mdbook-mermaid JS assets generated at build time
+/docs/book/mermaid-init.js
+/docs/book/mermaid.min.js
