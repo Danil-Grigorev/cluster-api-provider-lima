@@ -1,18 +1,6 @@
 # VM templates
 
-CALI has three template CRDs, and they answer three different questions:
-
-| CRD | Question | Location |
-|---|---|---|
-| `LimaVMTemplate` | What does a Lima guest look like? | `api/v1alpha1/limavmtemplate_types.go` |
-| `LimaMachineTemplate` | What resources does a machine get? | `api/v1alpha1/limamachinetemplate_types.go` |
-| `LimaClusterTemplate` | What infrastructure does the CAPI cluster get? | `api/v1alpha1/limaclustertemplate_types.go` |
-
-`LimaMachineTemplate` and `LimaClusterTemplate` are ordinary CAPI
-templates: they embed a `LimaMachineSpec` / `LimaClusterSpec` and are
-referenced from a [`ClusterClass`](https://cluster-api.sigs.k8s.io/reference/glossary#clusterclass) topology. `LimaVMTemplate` is the
-distinctive one: a declarative Lima instance template that gets rendered,
-pre-cached, and substituted into real instances.
+CALI has three template CRDs. `LimaMachineTemplate` and `LimaClusterTemplate` follow the CAPI infrastructure contract templates ([infra-machine](https://cluster-api.sigs.k8s.io/developer/providers/contracts/infra-machine), [infra-cluster](https://cluster-api.sigs.k8s.io/developer/providers/contracts/infra-cluster)): they embed a `LimaMachineSpec` / `LimaClusterSpec` and are referenced from a [`ClusterClass`](https://cluster-api.sigs.k8s.io/reference/glossary#clusterclass) topology. `LimaVMTemplate` is CALI-specific: a declarative Lima instance template that gets rendered, pre-cached, and substituted into real instances.
 
 ## LimaVMTemplate
 
