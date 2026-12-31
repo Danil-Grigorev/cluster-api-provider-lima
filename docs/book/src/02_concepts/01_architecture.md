@@ -56,84 +56,11 @@ type Client interface {
   - Broken instances report their errors in `Instance.Errors`.
 - Agent and adapter share the wire types (`StartRequest`, `InstanceStatus`) from `cloud/limactl`.
 - `Prepare` creates an instance from the template, fills the host download cache, then deletes it without booting. See the [LimaVMTemplate controller](../04_internals/01_limavmtemplate.md).
+- The instance template reaches the agent as `StartRequest.TemplateYAML`, rendered by Lima's own marshaller in `marshalLimaTemplate`.
 
 ## Request flow
 
 Machine provisioning walks the whole chain: a status check finds no instance, the template resolves to YAML, `Start` returns `202`, and the reconciler polls `GetStatus` until the instance reports `Running` and reports addresses. The interaction across real components is drawn in [LimaMachine](../04_internals/02_limamachine.md).
-
-## Install and autostart
-
-`limactl-agent install` registers the agent with the host service manager and starts it. Registration goes through kardianos/service with `UserService` and `RunAtLoad` set.
-- macOS: launchd user agent, label `com.github.cluster-api-provider-lima.agent`, plist at `~/Library/LaunchAgents/com.github.cluster-api-provider-lima.agent.plist`.
-- Linux: systemd user unit `limactl-agent` at `~/.config/systemd/user/limactl-agent.service`.
-The unit runs the binary resolved by `os.Executable` and receives `--limactl` and `--op-timeout` (default `15m0s`). Install resolves `limactl` and the qemu emulator for the host arch from PATH at install time and bakes both into the registration: limactl as the flag value, the qemu directory prepended to the unit PATH.
-The macOS plist renders like this, paths and args varying by host:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Disabled</key>
-	<false/>
-	<key>EnvironmentVariables</key>
-	<dict>
-		<key>PATH</key>
-		<string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-	</dict>
-	<key>KeepAlive</key>
-	<true/>
-	<key>Label</key>
-	<string>com.github.cluster-api-provider-lima.agent</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>/usr/local/bin/limactl-agent</string>
-		<string>--limactl</string>
-		<string>/opt/homebrew/bin/limactl</string>
-		<string>--op-timeout</string>
-		<string>15m0s</string>
-	</array>
-	<key>RunAtLoad</key>
-	<true/>
-	<key>SessionCreate</key>
-	<false/>
-	<key>StandardErrorPath</key>
-	<string>/Users/alice/com.github.cluster-api-provider-lima.agent.err.log</string>
-	<key>StandardOutPath</key>
-	<string>/Users/alice/com.github.cluster-api-provider-lima.agent.out.log</string>
-	</dict>
-</plist>
-```
-
-The Linux unit renders like this:
-
-```ini
-[Unit]
-Description=Host-side agent for cluster-api-provider-lima
-ConditionFileIsExecutable=/usr/local/bin/limactl-agent
-
-[Service]
-StartLimitInterval=5
-StartLimitBurst=10
-ExecStart=/usr/local/bin/limactl-agent "--limactl" "/usr/local/bin/limactl" "--op-timeout" "15m0s"
-Restart=always
-RestartSec=120
-EnvironmentFile=-/etc/sysconfig/limactl-agent
-
-Environment=PATH=/usr/bin:/usr/local/bin:/usr/bin:/bin
-[Install]
-WantedBy=multi-user.target
-```
-
-Install stops and removes an existing registration before writing the new one.
-
-`--provider` scaffolds the `InfrastructureProvider` CR into `--namespace` (default `cali-system`), creating the namespace when missing.
-
-`limactl-agent uninstall` stops, disables and removes the registration.
-
-Host package requirements (qemu, privileged network helpers) are listed in [Prerequisites](../01_getting_started/01_prerequisites.md).
-
-`vmType` flows into the instance via `StartRequest.TemplateYAML`, rendered by Lima's own marshaller in `marshalLimaTemplate`.
 
 ## Deployment topologies
 
@@ -168,5 +95,6 @@ Agent operations are asynchronous: VM lifecycle takes minutes. The agent tracks 
 Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
 [Installation](../01_getting_started/02_installation.md),
 [Networking](02_networking.md),
+[Install and autostart](06_install_and_autostart.md),
 [Internals](../04_internals/00.md),
 [Developer guide](../03_developer/index.md).
