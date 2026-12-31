@@ -1,6 +1,5 @@
 [book]
 language = "en"
-multilingual = false
 src = "src"
 title = "cluster-api-provider-lima"
 description = "CAPI infrastructure provider for Lima VMs"
@@ -10,6 +9,7 @@ command = "mdbook-toc"
 marker = "[[_TOC_]]"
 
 [preprocessor.fs-summary]
+optional = true
 clean-paths = false
 
 # the link checker must run after the summary has been generated
@@ -21,6 +21,6 @@ command = "mdbook-mermaid"
 
 [output.html]
 git-repository-url = "https://github.com/Danil-Grigorev/cluster-api-provider-lima"
-git-repository-icon = "fa-github"
+git-repository-icon = "fab-github"
 site-url = "/cluster-api-provider-lima/"
 additional-js = ["mermaid.min.js", "mermaid-init.js"]
