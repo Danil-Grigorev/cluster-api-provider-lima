@@ -222,11 +222,9 @@ A `rewrite` plugin is appended to the `.:53` server block of the
 rewrite name regex ^lima-(.*)\.local\.?$ lima-{1}.cali-system.svc.cluster.local.
 ```
 
-So `lima-default-quick-start-lb.local` rewrites to the Service, and
+So `lima-default-quick-start-lb.local` rewrites to `lima-default-quick-start-lb.cali-system.svc.cluster.local`, and
 CoreDNS answers from the EndpointSlice with the LB VM's leased address.
-The name matches the control plane certificates' SANs (see [Guest DNS](#guest-dns)). Service and
-EndpointSlice carry an owner reference to the LimaCluster, so they are removed with the cluster even if the explicit cleanup is missed. The rewrite rule goes with
-the Corefile it was patched into.
+The name matches the control plane certificates' SANs (see [Guest DNS](#guest-dns)).
 
 > **Note:** Why the rewrite instead of a proxy: an in-cluster proxy worked, but it was only reachable from inside the cluster, or had to be delegated further down, which hurts scalability in theory. Practically it matters more that the CAPI-generated child kubeconfig normally carries a proxy URL. Requiring users to strip it to work purely on local mDNS is a worse UX. The rewrite resolves everything in place.
 
