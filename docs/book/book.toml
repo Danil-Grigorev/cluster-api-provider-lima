@@ -21,6 +21,6 @@ command = "mdbook-mermaid"
 
 [output.html]
 git-repository-url = "https://github.com/Danil-Grigorev/cluster-api-provider-lima"
-git-repository-icon = "fab-github"
+git-repository-icon = "fab fa-github"
 site-url = "/cluster-api-provider-lima/"
 additional-js = ["mermaid.min.js", "mermaid-init.js"]
