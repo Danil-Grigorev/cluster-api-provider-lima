@@ -55,25 +55,19 @@ component installed in advance. Lima does not install it for you.
 
 #### macOS: socket_vmnet
 
-Build `socket_vmnet` from source as root into `/opt/socket_vmnet`.
+Install the latest `socket_vmnet` release into `/opt/socket_vmnet`. The commands follow [From binary](https://github.com/lima-vm/socket_vmnet#from-binary) in the upstream README.
 
 > **Note:** The Homebrew installation is not recommended by Lima: it only works with password-less sudo, and `limactl sudoers` rejects a binary in a user-writable location.
 
-```sh
-git clone https://github.com/lima-vm/socket_vmnet
-cd socket_vmnet
-# Replace with the latest release tag
-git checkout v1.2.2
-make
-sudo make PREFIX=/opt/socket_vmnet install.bin
+```bash
+VERSION="$(curl -fsSL https://api.github.com/repos/lima-vm/socket_vmnet/releases/latest | jq -r .tag_name)"
+FILE="socket_vmnet-${VERSION:1}-$(uname -m).tar.gz"
 
-limactl sudoers > etc_sudoers.d_lima
-less etc_sudoers.d_lima  # verify that the file looks correct
-sudo install -o root etc_sudoers.d_lima /etc/sudoers.d/lima
-rm etc_sudoers.d_lima
+curl -OSL "https://github.com/lima-vm/socket_vmnet/releases/download/${VERSION}/${FILE}"
+sudo tar Cxzvf / "${FILE}" opt/socket_vmnet
 ```
 
-Use the latest [release tag](https://github.com/lima-vm/socket_vmnet/releases) in place of `v1.2.2`.
+Lima still needs the sudoers rules. `limactl sudoers` writes them to a local file. Review the file with `less`, then install it into `/etc/sudoers.d/lima` as root with `sudo install -o root`, and remove the local copy.
 
 #### Linux: lima-privileged-net
 
