@@ -1,12 +1,12 @@
 # Install and autostart
 
-`limactl-agent install` registers the agent with the host service manager and starts it. Registration goes through kardianos/service with `UserService` and `RunAtLoad` set, so the agent runs at login and is kept alive.
+`limactl-agent install` registers the agent with the host service manager and starts it. Registration uses a user service with `RunAtLoad` enabled, so the agent runs at login and is kept alive.
 
-Host package requirements (qemu, privileged network helpers) are listed in [Prerequisites](../01_getting_started/01_prerequisites.md).
+Host package requirements are listed in [Prerequisites](../01_getting_started/01_prerequisites.md).
 
 ## macOS
 
-The agent registers as a launchd user agent, label `com.github.cluster-api-provider-lima.agent`, plist at `~/Library/LaunchAgents/com.github.cluster-api-provider-lima.agent.plist`. This installs the following service, rendered with host-specific paths and args:
+The agent registers as a launchd user agent with label `com.github.cluster-api-provider-lima.agent` and plist at `~/Library/LaunchAgents/com.github.cluster-api-provider-lima.agent.plist`. The rendered service is:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,7 +46,7 @@ The agent registers as a launchd user agent, label `com.github.cluster-api-provi
 
 ## Linux
 
-The agent registers as a systemd user unit `limactl-agent` at `~/.config/systemd/user/limactl-agent.service`. The rendered unit:
+The agent registers as a systemd user unit `limactl-agent` at `~/.config/systemd/user/limactl-agent.service`. The rendered unit is:
 
 ```ini
 [Unit]
@@ -72,4 +72,4 @@ WantedBy=multi-user.target
 
 ## Uninstall
 
-`limactl-agent uninstall` stops, disables and removes the registration. With no registration file present it does nothing.
+`limactl-agent uninstall` stops the agent and removes its registration. With no registration file present, it does nothing.

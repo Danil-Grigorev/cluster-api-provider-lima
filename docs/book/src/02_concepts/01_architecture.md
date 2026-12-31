@@ -2,9 +2,9 @@
 
 ## Overview
 
-`cluster-api-provider-lima` (CALI) is a Cluster API infrastructure provider that provisions [Lima](https://lima-vm.io) virtual machines.
+`cluster-api-provider-lima` (CALI) is a Cluster API infrastructure provider for [Lima](https://lima-vm.io) VMs.
 
-**Lima has no daemon or API of its own.** `limactl` is a CLI managing per-user instances through host agents and files under `~/.lima`. CALI fills the daemon gap with `limactl-agent`, a host-side service exposing the operations the provider needs. The controller never talks to Lima directly.
+Lima exposes instances through `limactl` and files under `~/.lima`. CALI fills the gap with `limactl-agent`, a host-side service that exposes the required operations over a Unix socket. The controller does not invoke `limactl` directly.
 
 ```mermaid
 flowchart TB
@@ -22,53 +22,46 @@ flowchart TB
     ADAPTER -- socket --> AGENT
 ```
 
-The single integration point is a Unix socket at the fixed path `/tmp/lima-agent/agent.sock`. The same path holds inside a dev kind node.
+The adapter connects to the agent at `/tmp/lima-agent/agent.sock`. The dev kind node uses the same path.
 
 ## Components
 
 | Component | Location | Role |
 |---|---|---|
-| CRDs | `api/v1alpha1` | `LimaCluster`, `LimaClusterTemplate`, `LimaMachine`, `LimaMachineTemplate`, `LimaVMTemplate` |
-| Provider contract | `cloud/limactl` | `Client` interface, wire types. Instances are upstream `limatype.Instance` |
-| Adapter | `cloud/limactl/adapter` | The only `Client` implementation |
-| limactl-agent | `cmd/limactl-agent` | Host daemon: reads instances via Lima's `pkg/store`. It runs `limactl` for start/delete |
-| Reconcilers | `controllers` | Provision/delete Lima instances for `LimaMachine` and `LimaCluster` objects |
-| Manifests | `config`, `deploy` | kustomize CRDs/RBAC/manager, kind setup |
+| CRDs | `api/v1alpha1` | Lima API types |
+| Provider contract | `cloud/limactl` | Client interface and wire types |
+| Adapter | `cloud/limactl/adapter` | Socket HTTP implementation |
+| limactl-agent | `cmd/limactl-agent` | Host daemon |
+| Reconcilers | `controllers` | CR reconciliation |
+| Manifests | `config`, `deploy` | Deployment and kind setup |
 
 ## The contract
 
-`cloud/limactl.Client` (see `cloud/limactl/limactl.go`) is the seam everything is built around:
+`cloud/limactl.Client` in `cloud/limactl/limactl.go` is the seam between reconcilers and the agent.
 
-```go
-type Client interface {
-	GetStatus(ctx context.Context, name string) (*InstanceStatus, error)
-	Start(ctx context.Context, name string, req StartRequest) error
-	Prepare(ctx context.Context, name string, req StartRequest) error
-	Delete(ctx context.Context, name string) error
-	WriteLBConfig(ctx context.Context, name, config string) error
-	HostDefaults(ctx context.Context) (*HostDefaults, error)
-}
-```
+- `GetStatus` returns instance and operation state.
+- `Start` and `Prepare` start asynchronous operations.
+- `Delete` stops and removes an instance.
+- `WriteLBConfig` updates the load balancer configuration.
+- `HostDefaults` returns host-derived defaults.
 
-- The reconcilers depend only on this interface. They never invoke `limactl`. The adapter is the sole production implementation. Tests use fakes.
-- Instance data is upstream's `limatype.Instance`, what `limactl list --json` marshals.
-  - The agent reads instances in-process via Lima's `pkg/store`.
-  - Broken instances report their errors in `Instance.Errors`.
-- Agent and adapter share the wire types (`StartRequest`, `InstanceStatus`) from `cloud/limactl`.
-- `Prepare` creates an instance from the template, fills the host download cache, then deletes it without booting. See the [LimaVMTemplate controller](../04_internals/01_limavmtemplate.md).
-- The instance template reaches the agent as `StartRequest.TemplateYAML`, rendered by Lima's own marshaller in `marshalLimaTemplate`.
+Reconcilers use this interface and do not invoke `limactl` directly. The adapter is the only production implementation. Tests use fakes.
+
+Instance data uses upstream `limatype.Instance`. The agent reads instances through Lima's `pkg/store`. Broken instances report errors in `Instance.Errors`. The agent and adapter share wire types from `cloud/limactl`.
+
+`Prepare` creates a throwaway instance, downloads base images, and deletes it without booting. See [LimaVMTemplate controller](../04_internals/01_limavmtemplate.md). `StartRequest.TemplateYAML` carries the rendered template from `marshalLimaTemplate`.
 
 ## Request flow
 
-Machine provisioning walks the whole chain: a status check finds no instance, the template resolves to YAML, `Start` returns `202`, and the reconciler polls `GetStatus` until the instance reports `Running` and reports addresses. The interaction across real components is drawn in [LimaMachine](../04_internals/02_limamachine.md).
+See [LimaMachine](../04_internals/02_limamachine.md) for the provisioning sequence.
 
 ## Deployment topologies
 
-All topologies use the same manager and adapter. They differ only in how the pod reaches `/tmp/lima-agent`.
+All topologies use the same manager and adapter. They differ only in how the manager pod reaches `/tmp/lima-agent`.
 
 ### kind cluster (macOS primary dev setup)
 
-`deploy/kind-config.yaml` bind-mounts the socket into the node at the same path, and the manager pod mounts it from the node. Host, node and pod all agree on one socket location.
+`deploy/kind-config.yaml` bind-mounts the socket file into the node at the same path, and the manager pod mounts it from the node.
 
 ```mermaid
 flowchart LR
@@ -78,26 +71,18 @@ flowchart LR
     L --> VM[VM]
 ```
 
-`make deploy` automates the loop: kind cluster → build/load image → start agent → apply manager. On the host the manager uses the identical socket path. `make run` starts the agent if needed.
+`make deploy` creates the kind cluster, installs the CAPI operator, builds and loads the image, and applies the manager. `kind-cluster` starts the agent before kind is created. `make run` starts the agent if needed.
 
 > **Warning:** The agent runs as the normal user. Lima refuses root.
 
 ## Security model
 
-- No authentication. The socket file mode makes filesystem permissions the access control.
-- Instance names are derived from the owning object, never taken raw from user input. The agent rejects names containing path separators.
+> **Warning:** The agent has no authentication and creates its socket with mode `0666`. Use host or container isolation to restrict access.
 
-## Cluster endpoint: LB VM and DNS
+## Cluster endpoint
 
-Each CAPI cluster gets a dedicated HAProxy VM (`<namespace>-<cluster>-lb`) that fronts the control plane on `:6443`. The controller keeps in-cluster DNS resolution in sync with it. The full explanation lives in [Networking → The load balancer VM](02_networking.md#the-load-balancer-vm), with [Guest DNS](02_networking.md#guest-dns) and [in-cluster resolution](02_networking.md#in-cluster-resolution-service-endpointslice-coredns-rewrite).
+Each CAPI cluster gets a dedicated HAProxy VM (`<namespace>-<cluster>-lb`) fronting the control plane on `:6443`. See [Networking](02_networking.md) for the load balancer, guest DNS, and in-cluster resolution.
 
 ## Async semantics
 
-Agent operations are asynchronous: VM lifecycle takes minutes. The agent tracks the last operation per instance in memory. Nothing is persisted. After a restart clients re-derive state from Lima's store. `ErrBusy` (requeue) replaces blocking. Only a delete preempts an in-flight operation. Anything else in flight answers `409`, which the adapter maps to `ErrBusy`. History lives in the controller's reconcile loop, which polls `GetStatus`.
-
-Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
-[Installation](../01_getting_started/02_installation.md),
-[Networking](02_networking.md),
-[Install and autostart](05_install_and_autostart.md),
-[Internals](../04_internals/index.md),
-[Developer guide](../03_developer/index.md).
+Agent operations are asynchronous. The agent tracks the last operation per instance in memory and re-derives instance state from Lima's store after a restart. Delete preempts an in-flight operation. Other overlapping operations return `409`, which the adapter maps to `ErrBusy` for requeue. The controller polls `GetStatus`.

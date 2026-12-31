@@ -1,21 +1,8 @@
 # Networking
 
-How CALI's VMs get onto the network, how the cluster load balancer is
-reached, and how host-side clients talk to a workload cluster that lives
-behind Lima's rootless networks.
+CALI attaches workload VMs to `user-v2` and gives each cluster load balancer a host-reachable network. Host clients use mDNS. Cluster clients use CoreDNS.
 
 ## Managed networks
-
-Lima instances attach to networks declared in their template's
-[`networks:`](https://lima-vm.io/docs/config/network/) list. CALI declares networks per instance:
-
-- **LimaMachine** (every workload node) joins only `user-v2`.
-- **LimaCluster's load balancer** joins `user-v2` plus one host-dependent
-  network:
-  - The effective VM type is `spec.vmType` or, when unset, the host
-    default.
-  - For `qemu` the `shared` managed network is added.
-  - For `vz` the `vzNAT` network is added instead.
 
 ```mermaid
 flowchart TB
@@ -36,28 +23,23 @@ flowchart TB
     DEC -->|vz| VZ
 ```
 
-### Where the networks come from
+### Network sources
 
-- [`user-v2`](https://lima-vm.io/docs/config/network/user-v2/) is rootless and built in: Lima runs it in-process via
-  gvisor-tap-vsock, per user, with no privileged helper.
-- `shared` (and the other privileged [managed networks](https://lima-vm.io/docs/config/network/managed/)) are defined in
-  `~/.lima/_config/networks.yaml` and need a privileged helper component installed in advance:
-  - [`socket_vmnet`](https://github.com/lima-vm/socket_vmnet) on macOS
-  - [`lima-privileged-net`](https://lima-vm.io/docs/config/network/managed/linux/) on Linux
-
-  Installing them is described below.
-- [`vzNAT`](https://lima-vm.io/docs/config/network/vznat/) needs nothing: macOS provides DHCP for vz VMs on its own.
+- [`user-v2`](https://lima-vm.io/docs/config/network/user-v2/) is built in and rootless. Lima runs it in-process with gvisor-tap-vsock.
+- `shared` and other privileged [managed networks](https://lima-vm.io/docs/config/network/managed/) are defined in `~/.lima/_config/networks.yaml`. They require [`socket_vmnet`](https://github.com/lima-vm/socket_vmnet) on macOS or [`lima-privileged-net`](https://lima-vm.io/docs/config/network/managed/linux/) on Linux.
+- [`vzNAT`](https://lima-vm.io/docs/config/network/vznat/) needs no privileged helper.
 
 ### Installing the privileged helpers
 
-`shared` and the other privileged managed networks need a helper
-component installed in advance. Lima does not install it for you.
+`shared` and other privileged managed networks need a helper before the first instance starts. Lima does not install it.
+
+> **Warning:** The installation and sudoers commands below use `sudo` and write to system paths. Review them before running them.
 
 #### macOS: socket_vmnet
 
-Install the latest `socket_vmnet` release into `/opt/socket_vmnet`. The commands follow [From binary](https://github.com/lima-vm/socket_vmnet#from-binary) in the upstream README.
+Install the latest `socket_vmnet` release into `/opt/socket_vmnet` using [From binary](https://github.com/lima-vm/socket_vmnet#from-binary) in the upstream README.
 
-> **Note:** The Homebrew installation is not recommended by Lima: it only works with password-less sudo, and `limactl sudoers` rejects a binary in a user-writable location.
+> **Note:** Homebrew installation is not recommended by Lima. It requires password-less `sudo`, and `limactl sudoers` rejects a user-writable installation.
 
 ```bash
 VERSION="$(curl -fsSL https://api.github.com/repos/lima-vm/socket_vmnet/releases/latest | jq -r .tag_name)"
@@ -67,7 +49,7 @@ curl -OSL "https://github.com/lima-vm/socket_vmnet/releases/download/${VERSION}/
 sudo tar Cxzvf / "${FILE}" opt/socket_vmnet
 ```
 
-Lima still needs the sudoers rules:
+Generate and install the sudoers rules:
 
 ```sh
 limactl sudoers > etc_sudoers.d_lima
@@ -78,69 +60,47 @@ rm etc_sudoers.d_lima
 
 #### Linux: lima-privileged-net
 
-The same shared/host/bridged networks are provided by
-`lima-privileged-net`, a privileged helper that ships with Lima
-(>= 2.3) and is installed to `<PREFIX>/libexec/lima/privileged/` by
-`sudo make install`. It needs `dnsmasq` for DHCP and DNS:
+Lima 2.3 or later provides `lima-privileged-net`. It requires `dnsmasq` and supports only QEMU.
 
-```sh
-# install dnsmasq with your package manager, then:
-limactl sudoers > etc_sudoers.d_lima
-less etc_sudoers.d_lima  # verify that the file looks correct
-sudo install -o root -m 0440 etc_sudoers.d_lima /etc/sudoers.d/lima
-rm etc_sudoers.d_lima
-```
+1. Install `dnsmasq` with your package manager.
+2. Install Lima with `sudo make install` using your chosen prefix. The helper is installed under `<PREFIX>/libexec/lima/privileged/`.
+3. Generate and install the sudoers rules:
+
+    ```sh
+    limactl sudoers > etc_sudoers.d_lima
+    less etc_sudoers.d_lima  # verify that the file looks correct
+    sudo install -o root -m 0440 etc_sudoers.d_lima /etc/sudoers.d/lima
+    rm etc_sudoers.d_lima
+    ```
 
 #### vz driver: nothing to do
 
-`vmType: vz` instances use the `vzNAT` network, which needs neither
-`socket_vmnet` nor a sudoers file. If you only use `vz`, skip this
-section.
+`vmType: vz` uses `vzNAT`, which needs neither `socket_vmnet` nor a sudoers file. If you only use `vz`, skip the helper installation.
 
 ### Address leases
 
-Each instance gets an address on every network it joins, assigned by the
-network's DHCP. The provider waits for the `user-v2` lease before
-reporting a machine's addresses, then publishes every network IP as an
-`InternalIP` and the instance hostname as an `InternalDNS` of
-`<hostname>.internal`.
+The provider waits for the `user-v2` lease before reporting a machine's addresses. It publishes every network IP as an `InternalIP` and the instance hostname as an `InternalDNS` of `<hostname>.internal`.
 
 ## The load balancer VM
 
-Each CAPI cluster gets a dedicated HAProxy VM named
-`<namespace>-<cluster>-lb`, for example `default-quick-start-lb`. It is
-created and deleted with the `LimaCluster`.
+Each CAPI cluster gets a dedicated HAProxy VM named `<namespace>-<cluster>-lb`, for example `default-quick-start-lb`. It is created and deleted with the `LimaCluster`.
 
-The controller writes the HAProxy config into the VM. Backends are the
-control-plane VMs on port 6443. HAProxy reloads
-whenever the config changes. The published address lands on
-`LimaCluster.status.loadBalancerAddress`.
+The controller writes the HAProxy config with the control-plane VMs as backends on port 6443. HAProxy reloads when the config changes. The published address lands on `LimaCluster.status.loadBalancerAddress`.
 
 ## Guest DNS
 
-The control plane endpoint published on the `LimaCluster` is the load
-balancer's guest DNS name `lima-<namespace>-<cluster>-lb.local` on
-port 6443.
+The control plane endpoint is `lima-<namespace>-<cluster>-lb.local` on port 6443.
 
-Every guest resolves this name: Lima's `user-v2` network maps each
-instance hostname to its lease address under `<hostname>.internal`, and
-CALI aliases the stable `.local` name onto it in every guest.
-
-This matters because bootstrap and control plane providers issue certificates covering the cluster's `spec.controlPlaneEndpoint`. The endpoint is the load balancer's own guest DNS name, so kubelets resolve and validate it against the SANs.
+Lima's `user-v2` network maps instance hostnames to lease addresses under `<hostname>.internal`. CALI adds the stable `.local` alias in every guest. This lets bootstrap and control plane providers resolve the endpoint and validate it against the certificate SANs.
 
 ## Reaching the cluster from the host
 
-The published endpoint is the load balancer's mDNS name, and the
-workload kubeconfig uses it as its server address, so clients on the
-host resolve `lima-<namespace>-<cluster>-lb.local` as well. That
-resolution goes through the host's mDNS resolver, not the guest-side
-pieces above:
+The workload kubeconfig uses the same `.local` endpoint. Host clients resolve it through the host's mDNS resolver:
 
-1. The guest advertises its hostname over mDNS. Lima turns on
-   `systemd-resolved`'s mDNS inside every guest for this.
+1. Guests advertise their hostnames over mDNS. Lima enables mDNS in `systemd-resolved` inside every guest.
 2. The host resolver answers `*.local`:
-   - macOS: `mDNSResponder` is built in. Nothing to do.
-   - Linux: no mDNS daemon by default. Install one (see below).
+   - macOS: `mDNSResponder` is built in.
+   - Linux: install an mDNS resolver as described below or enable mDNS in `systemd-resolved`.
 
 ```mermaid
 flowchart LR
@@ -149,9 +109,7 @@ flowchart LR
     LB -->|:6443| CP[control plane]
 ```
 
-The host sees the advertisement on the `vzNAT` and `shared` networks.
-`user-v2` carries no mDNS multicast, which is why guest-to-guest
-lookups go through the interface DNS instead.
+The host sees advertisements on `vzNAT` and `shared`. `user-v2` does not carry mDNS multicast, so guest-to-guest lookups use interface DNS.
 
 ### Linux: install an mDNS resolver
 
@@ -163,17 +121,13 @@ sudo apt install avahi-daemon
 sudo dnf install avahi-daemon
 ```
 
-`systemd-resolved` with mDNS enabled works instead: set
-`MulticastDNS=yes` under `[Resolve]` in
-`/etc/systemd/resolved.conf` and restart the service.
+Alternatively, set `MulticastDNS=yes` under `[Resolve]` in `/etc/systemd/resolved.conf` and restart `systemd-resolved`.
 
-Inside pods none of this is needed: they resolve the endpoint through
-the CoreDNS rewrite below, which never touches host mDNS.
+Pods use the CoreDNS rewrite below and do not use host mDNS.
 
 ## In-cluster resolution: Service, EndpointSlice, CoreDNS rewrite
 
-The controller keeps three objects in sync so the endpoint resolves
-inside the cluster without mDNS.
+The controller maintains a headless Service, an EndpointSlice, and a CoreDNS rewrite so the endpoint resolves without host mDNS.
 
 ```mermaid
 flowchart TB
@@ -187,10 +141,7 @@ flowchart TB
     REC -.-> SLICE
 ```
 
-The headless Service and its EndpointSlice are named after the load
-balancer's hostname (`lima-<namespace>-<cluster>-lb`) in `cali-system`.
-Example for the `quick-start` cluster in namespace `default` with a
-`vzNAT` lease of `192.168.104.2`:
+The headless Service and its EndpointSlice are named after the load balancer's hostname (`lima-<namespace>-<cluster>-lb`) in `cali-system`. Example for the `quick-start` cluster in namespace `default` with a `vzNAT` lease of `192.168.104.2`:
 
 ```yaml
 apiVersion: v1
@@ -222,20 +173,12 @@ endpoints:
       - 192.168.104.2
 ```
 
-A `rewrite` plugin is appended to the `.:53` server block of the
-`kube-system/coredns` ConfigMap:
+A `rewrite` plugin is appended to the `.:53` server block of the `kube-system/coredns` ConfigMap:
 
-```
+```text
 rewrite name regex ^lima-(.*)\.local\.?$ lima-{1}.cali-system.svc.cluster.local.
 ```
 
-So `lima-default-quick-start-lb.local` rewrites to `lima-default-quick-start-lb.cali-system.svc.cluster.local`, and
-CoreDNS answers from the EndpointSlice with the LB VM's leased address.
-The name matches the control plane certificates' SANs (see [Guest DNS](#guest-dns)).
+This maps `lima-default-quick-start-lb.local` to `lima-default-quick-start-lb.cali-system.svc.cluster.local`. CoreDNS answers from the EndpointSlice with the LB VM's leased address. The name matches the control plane certificates' SANs. See [Guest DNS](#guest-dns).
 
-> **Note:** Why the rewrite instead of a proxy: an in-cluster proxy worked, but it was only reachable from inside the cluster, or had to be delegated further down, which hurts scalability in theory. Practically it matters more that the CAPI-generated child kubeconfig normally carries a proxy URL. Requiring users to strip it to work purely on local mDNS is a worse UX. The rewrite resolves everything in place.
-
-Related: [Prerequisites](../01_getting_started/01_prerequisites.md),
-[Architecture](01_architecture.md),
-[VM templates](03_vm_templates.md),
-[Example cluster](04_example_cluster.md).
+> **Note:** The rewrite preserves the `.local` name expected by the control plane certificates.

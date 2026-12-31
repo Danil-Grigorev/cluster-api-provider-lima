@@ -1,23 +1,9 @@
 # cluster-api-provider-lima
 
-CAPI infrastructure provider for Lima VMs (CALI). A host-side daemon,
-limactl-agent, manages Lima over a Unix socket.
+CAPI infrastructure provider for Lima VMs (CALI). A host-side daemon, `limactl-agent`, manages Lima over a Unix socket.
 
 ## Quickstart
 
-It installs into any [Cluster API](https://cluster-api.sigs.k8s.io/) management cluster. The host agent and the [provider CR](https://cluster-api-operator.sigs.k8s.io/user/concepts)
-go in with two commands. See [Installation](01_getting_started/02_installation.md). Creating a `LimaVMTemplate` is
-optional. Sane defaults work without one (see
-[VM templates](02_concepts/03_vm_templates.md)).
+Install the host agent and provider CR using [Installation](01_getting_started/02_installation.md). A [LimaVMTemplate](02_concepts/03_vm_templates.md) is optional. The default Lima template works without one.
 
-Then create the cluster resources and scale up. The full annotated
-topology lives in [example cluster](02_concepts/04_example_cluster.md).
-
-Related chapters: [Prerequisites](01_getting_started/01_prerequisites.md),
-[Installation](01_getting_started/02_installation.md),
-[Architecture](02_concepts/01_architecture.md),
-[Developer guide](03_developer/index.md),
-[Networking](02_concepts/02_networking.md),
-[VM templates](02_concepts/03_vm_templates.md),
-[Internals](04_internals/index.md),
-[Example cluster](02_concepts/04_example_cluster.md).
+Create the cluster resources and scale up with [Example cluster](02_concepts/04_example_cluster.md).
