@@ -41,7 +41,7 @@ flowchart TB
 - [`user-v2`](https://lima-vm.io/docs/config/network/user-v2/) is rootless and built in: Lima runs it in-process via
   gvisor-tap-vsock, per user, with no privileged helper.
 - `shared` (and the other privileged [managed networks](https://lima-vm.io/docs/config/network/managed/)) are defined in
-  `~/.lima/_config/networks.yaml` and need a privileged helper component:
+  `~/.lima/_config/networks.yaml` and need a privileged helper component installed in advance:
   - [`socket_vmnet`](https://github.com/lima-vm/socket_vmnet) on macOS
   - [`lima-privileged-net`](https://lima-vm.io/docs/config/network/managed/linux/) on Linux
 
@@ -51,7 +51,7 @@ flowchart TB
 ### Installing the privileged helpers
 
 `shared` and the other privileged managed networks need a helper
-component that Lima does not install for you.
+component installed in advance. Lima does not install it for you.
 
 #### macOS: socket_vmnet
 
