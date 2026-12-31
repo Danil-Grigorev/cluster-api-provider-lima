@@ -15,16 +15,17 @@ flowchart TD
     I --> J["Publish endpoint :6443"]
 ```
 
-The finalizer `limacluster.infrastructure.cluster.x-k8s.io` guards deletion of the LB instance itself. The Service and EndpointSlice carry controller owner references on the `LimaCluster`, so Kubernetes garbage collection cascades their removal — no explicit deletion is needed. Without the cluster label, deletion drops the finalizer immediately.
+The finalizer `limacluster.infrastructure.cluster.x-k8s.io` guards deletion of the LB instance itself. `reconcileDelete` deletes the Service and EndpointSlice explicitly before deleting the LB instance. Without the cluster label, deletion drops the finalizer immediately.
 
 > **Note:** The CoreDNS rewrite rule stays in the ConfigMap after the `LimaCluster` is deleted.
 
 ```mermaid
 flowchart LR
-    A["DeletionTimestamp"] --> C["Delete LB instance"]
+    A["DeletionTimestamp"] --> B["Delete Service + EndpointSlice"]
+    B --> C["Delete LB instance"]
     C --> D{"Instance gone?"}
     D -->|no| C
     D -->|yes| E["Drop finalizer"]
 ```
 
-The Service and EndpointSlice live in `cali-system`, owned by the `LimaCluster`. The rewrite rule patches the `coredns` ConfigMap. See [The load balancer VM](../02_concepts/02_networking.md#the-load-balancer-vm) and [In-cluster resolution](../02_concepts/02_networking.md#in-cluster-resolution-service-endpointslice-coredns-rewrite).
+The Service and EndpointSlice live in `cali-system`. The rewrite rule patches the `coredns` ConfigMap. See [The load balancer VM](../02_concepts/02_networking.md#the-load-balancer-vm) and [In-cluster resolution](../02_concepts/02_networking.md#in-cluster-resolution-service-endpointslice-coredns-rewrite).

@@ -37,7 +37,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	corev1apply "k8s.io/client-go/applyconfigurations/core/v1"
 	discoveryv1apply "k8s.io/client-go/applyconfigurations/discovery/v1"
-	metav1apply "k8s.io/client-go/applyconfigurations/meta/v1"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -356,15 +355,7 @@ func (r *LimaClusterReconciler) ensureLBDNS(ctx context.Context, limacluster *in
 
 	svcName := hostname.FromInstName(lbName)
 
-	ownerRef := metav1apply.OwnerReference().
-		WithAPIVersion(infrav1alpha1.GroupVersion.String()).
-		WithKind(infrav1alpha1.LimaClusterKind).
-		WithName(limacluster.Name).
-		WithUID(limacluster.UID).
-		WithController(true)
-
 	svc := corev1apply.Service(svcName, lbDNSNamespace).
-		WithOwnerReferences(ownerRef).
 		WithLabels(map[string]string{
 			clusterv1.ClusterNameLabel: limacluster.Name,
 		}).
@@ -379,7 +370,6 @@ func (r *LimaClusterReconciler) ensureLBDNS(ctx context.Context, limacluster *in
 	}
 
 	slice := discoveryv1apply.EndpointSlice(svcName, lbDNSNamespace).
-		WithOwnerReferences(ownerRef).
 		WithLabels(map[string]string{
 			clusterv1.ClusterNameLabel:   limacluster.Name,
 			discoveryv1.LabelServiceName: svcName,
@@ -455,6 +445,24 @@ func (r *LimaClusterReconciler) ensureCoreDNSRewrite(ctx context.Context) error 
 	return nil
 }
 
+// deleteLBDNS removes the DNS objects of the load balancer.
+func (r *LimaClusterReconciler) deleteLBDNS(ctx context.Context, lbName string) error {
+	svcName := hostname.FromInstName(lbName)
+
+	objects := []client.Object{
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: svcName, Namespace: lbDNSNamespace}},
+		&discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: svcName, Namespace: lbDNSNamespace}},
+	}
+
+	for _, obj := range objects {
+		if err := r.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // publishControlPlaneEndpoint publishes the control plane endpoint on the LimaCluster.
 func publishControlPlaneEndpoint(limacluster *infrav1alpha1.LimaCluster, host string) {
 	limacluster.Spec.ControlPlaneEndpoint.Host = cmp.Or(limacluster.Spec.ControlPlaneEndpoint.Host, host)
@@ -477,6 +485,10 @@ func setClusterReadyCondition(limacluster *infrav1alpha1.LimaCluster, status met
 
 // reconcileDelete removes the load balancer instance.
 func (r *LimaClusterReconciler) reconcileDelete(ctx context.Context, limacluster *infrav1alpha1.LimaCluster) (ctrl.Result, error) {
+	if err := r.deleteLBDNS(ctx, LBInstanceName(limacluster)); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	return r.Lima.reconcileDeleteInstance(ctx, LBInstanceName(limacluster), ClusterFinalizer, limacluster)
 }
 
